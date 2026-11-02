@@ -1,0 +1,135 @@
+﻿<?xml version="1.0" encoding="utf-8" standalone="no"?>
+<!DOCTYPE datafile PUBLIC "-//Logiqx//DTD ROM Management Datafile//EN" "http://www.logiqx.com/Dats/datafile.dtd">
+<datafile>
+  <header>
+    <name>Nintendo Game Boy</name>
+    <description>Information from ScreenScraper.fr database</description>
+    <version>1.0</version>
+    <date>2026/11/2 15:47</date>
+    <author>Skraper</author>
+    <url>https://www.screenscraper.fr</url>
+  </header>
+  <game name="Metroid II : Return of Samus">
+    <description>This is the sequel to the very popular Metroid for the NES.  In Metroid 2, you control Samus Aran in her quest to rid the planet SR388 of the Metroid parasites.  After killing the space pirate Mother Brain in the original Metroid, Samus must take on this adventure to prevent the Metroids from multiplying throughout the galaxy.  Samus soon finds out that the Metroids have mutated, making them much more difficult to defeat.
+</description>
+    <year>1992</year>
+    <manufacturer>Nintendo</manufacturer>
+    <rom name="Metroid II - Return of Samus [密特罗德II 萨姆斯归来][WORLD].gb" size="262144" />
+  </game>
+  <game name="Super Mario Land 2 : 6 Golden Coins">
+    <description>Second in the Game Boy's line of Mario games, this one takes the evolutionary steps that Super Mario 3 for the NES took with it's predecessors. New graphics, power-ups, challenges, and a completely original storyline. A bad version of Mario, Wario, takes over Mario's castle and locks him out using 6 golden coins. Mario must search for said coins all over Mario Land to take back his castle and go one-on-one with Wario himself.
+</description>
+    <year>1992</year>
+    <manufacturer>Nintendo</manufacturer>
+    <rom name="Super Mario Land 2 - 6 Golden Coins [超级马力欧大陆2 六枚金币][EN].gb" size="524288" />
+  </game>
+  <game name="The Legend of Zelda : Link's Awakening">
+    <description>After being attacked at sea, Link's ship sinks, and he finds himself stranded on Koholint Island. He awakens to see a beautiful woman looking down at him. He soon learns the island has a giant egg on top of a mountain that the Wind Fish inhabits deep inside. Link is told to "awaken the wind fish and all will be answered," so Link sets out on another quest.</description>
+    <year>1993</year>
+    <manufacturer>Nintendo</manufacturer>
+    <rom name="The Legend of Zelda - Link's Awakening [塞尔达传说 梦见岛][EN].gb" size="524288" />
+  </game>
+  <game name="Pocket Monsters : Aka">
+    <description>You begin your journey in Pallet Town as a young boy. After a dangerous brush with wild Pokémon, Professor Oak teaches you how to capture Pokémon, and then sends you on your way as a fledgling Trainer. During your journey through Kanto, you must capture Pokémon to record their information in your Pokédex, as well as become a better Trainer by competing in Gyms scattered throughout the region. Once you've proven your mettle as a Pokémon Trainer, it's time to take on the Elite Four, a crack group of Trainers that will put all of your learned skills to the test.</description>
+    <year>1996</year>
+    <manufacturer>Nintendo</manufacturer>
+    <rom name="Pocket Monsters - Aka [口袋妖怪 红][CHT].gb" size="1048576" />
+  </game>
+  <game name="Hoshi no Kirby">
+    <description>Dedede, King of Dream Land, is a penguin-like creature who is too gluttonous for his own good. Gathering food for his midnight feast, he got carried away and ended up taking all the food from the inhabitants of his country. One of them, a pink little guy named Kirby, decides to travel all the way to King Dedede's palace and retrieve the lost food by any means.
+
+Kirby's Dream Land is a side-scrolling platform action game, and the first in the Kirby series. Although the protagonist appears to be a weak little marshmallow, he is actually quite powerful: he has the ability to suck up his enemies like a vacuum, and then shoot them out at other enemies.  Kirby can also swallow air and inflate himself, which allows him to fly. There are four levels in the game; no save feature is available.</description>
+    <year>1992</year>
+    <manufacturer>Nintendo</manufacturer>
+    <rom name="Kirby's Dream Land [星之卡比][CHS].gb" size="262144" />
+  </game>
+  <game name="Super Mario Land">
+    <description>Once upon a time, there was a peaceful world called Sarasaland. In this world there were 4 kingdoms named Birabuto, Muda, Easton and Chai. One day, the skies of Sarasaland were suddenly covered by a huge black cloud. From a crack in this cloud, the unknown space monster Tatanga emerged to try to conquer Sarasaland. Tatanga hypnotized the people of all the kingdoms so that he could control them in any way he liked. In this way he took over Sarasaland. Now, he wants to marry Princess Daisy of Sarasaland and make her his queen. Mario came to know of these events, and he has started on a journey to the Chai Kingdom where Princess Daisy is held captive, in order to restore peace to Sarasaland. Can Mario defeat Tatanga, release people from his interstellar hypnosis, and rescue Princess Daisy? It's all up to you and Mario's skill. Go for it Mario!</description>
+    <year>1989</year>
+    <manufacturer>Nintendo</manufacturer>
+    <rom name="Super Mario Land [超级马力欧大陆][WORLD].gb" size="65536" />
+  </game>
+  <game name="Kirby's Dream Land 2">
+    <description>The lovable Kirby returns to the Game Boy! This time the bridges connecting the rainbow bridges have disappeared and King Dedede is to blame as always...or is he? The evil Dark Matter has him under his control and plans to turn Dream Land into a dark world. Kirby's goal is get the fabled rainbow sword and defeat him!
+
+Gameplay consists of a platform game. Kirby is like no other platform character of its time because he can fly with no power-ups, and he can swallow enemies and get their powers. In addition to that, Kirby can now team up with his friends: Rick the hamster, Kine the fish, and Coo the owl. Each team-up has it's advantages and disadvantages, but Kirby can still swallow enemies, making more different powers available depending on the power/friend combination.</description>
+    <year>1995</year>
+    <manufacturer>Nintendo</manufacturer>
+    <rom name="Kirby's Dream Land 2 [星之卡比2][EN].gb" size="524288" />
+  </game>
+  <game name="Kaeru no Tame ni Kane wa Naru">
+    <description>Prince Richard and Prince Sablé have been rivals since they were young.  When news arrives of a princess in a far-off kingdom who requires rescuing, Richard dashes off in the hopes of saving her before Sablé manages to.  Left to catch up, Sablé explores the land, and soon becomes cursed, turning into a frog whenever a strange bell is heard.  Sablé must remove the curse and rescue the princess.
+
+Kaeru No Tame Ni Kane Wa Naru is an action-adventure game.  The game plays in two modes: a top-down view (where most exploration and battle is done), and a side-scrolling view (where more puzzle solving is done than battles).  Battling is not actually performed by the player, instead it is all automatic.  If you bump into an enemy, you will see a dust cloud appear, and the pair will scuffle, with each character's health draining.  Whoever loses all their health first loses the battle.  Sablé can increase his battle advantage by collecting heart containers (to increase his life bar), and power ups that increase statistics like power and defense.
+
+Another feature of Kaeru No Tame Ni Kane Wa Naru is Sablé's ability to transform into a frog at certain points in the game.  This allows him to access areas that he previously could not.  The main goal of the game is to conquer a huge castle, however, sections are sealed off until you complete parts of the story, allowing you to explore it in small parts at a time.</description>
+    <year>1992</year>
+    <manufacturer>Nintendo</manufacturer>
+    <rom name="Kaeru no Tame ni Kane wa Naru [钟为蛙鸣][EN].gb" size="524288" />
+  </game>
+  <game name="Kaeru no Tame ni Kane wa Naru">
+    <description>Prince Richard and Prince Sablé have been rivals since they were young.  When news arrives of a princess in a far-off kingdom who requires rescuing, Richard dashes off in the hopes of saving her before Sablé manages to.  Left to catch up, Sablé explores the land, and soon becomes cursed, turning into a frog whenever a strange bell is heard.  Sablé must remove the curse and rescue the princess.
+
+Kaeru No Tame Ni Kane Wa Naru is an action-adventure game.  The game plays in two modes: a top-down view (where most exploration and battle is done), and a side-scrolling view (where more puzzle solving is done than battles).  Battling is not actually performed by the player, instead it is all automatic.  If you bump into an enemy, you will see a dust cloud appear, and the pair will scuffle, with each character's health draining.  Whoever loses all their health first loses the battle.  Sablé can increase his battle advantage by collecting heart containers (to increase his life bar), and power ups that increase statistics like power and defense.
+
+Another feature of Kaeru No Tame Ni Kane Wa Naru is Sablé's ability to transform into a frog at certain points in the game.  This allows him to access areas that he previously could not.  The main goal of the game is to conquer a huge castle, however, sections are sealed off until you complete parts of the story, allowing you to explore it in small parts at a time.</description>
+    <year>1992</year>
+    <manufacturer>Nintendo</manufacturer>
+    <rom name="Kaeru no Tame ni Kane wa Naru [钟为蛙鸣][JP].gb" size="524288" />
+  </game>
+  <game name="Super Mario Land 2 : 6 Tsu no Kinka">
+    <description>Second in the Game Boy's line of Mario games, this one takes the evolutionary steps that Super Mario 3 for the NES took with it's predecessors. New graphics, power-ups, challenges, and a completely original storyline. A bad version of Mario, Wario, takes over Mario's castle and locks him out using 6 golden coins. Mario must search for said coins all over Mario Land to take back his castle and go one-on-one with Wario himself.
+</description>
+    <year>1992</year>
+    <manufacturer>Nintendo</manufacturer>
+    <rom name="Super Mario Land 2 - 6-tsu no Kinka [超级马力欧大陆2 六枚金币][JP].gb" size="524288" />
+  </game>
+  <game name="Hoshi no Kirby 2">
+    <description>The lovable Kirby returns to the Game Boy! This time the bridges connecting the rainbow bridges have disappeared and King Dedede is to blame as always...or is he? The evil Dark Matter has him under his control and plans to turn Dream Land into a dark world. Kirby's goal is get the fabled rainbow sword and defeat him!
+
+Gameplay consists of a platform game. Kirby is like no other platform character of its time because he can fly with no power-ups, and he can swallow enemies and get their powers. In addition to that, Kirby can now team up with his friends: Rick the hamster, Kine the fish, and Coo the owl. Each team-up has it's advantages and disadvantages, but Kirby can still swallow enemies, making more different powers available depending on the power/friend combination.</description>
+    <year>1995</year>
+    <manufacturer>Nintendo</manufacturer>
+    <rom name="Hoshi no Kirby 2 [星之卡比2][JP].gb" size="524288" />
+  </game>
+  <game name="Wario Land : Super Mario Land 3">
+    <description>Wario, Mario's greedy rival from Super Mario Land 2: 6 Golden Coins, is more determined than ever to get a castle after being booted out of Mario's. He has heard that the pirates of Kitchen Island have a golden Statue of Princess Toadstool that's worth a king's ransom! Wario figures that if he swipes the Princess' statue for himself, as well as all the other loot the pirates have hoarded, he'll have more than enough cash for a castle that's even bigger and better than Mario's!</description>
+    <year>1994</year>
+    <manufacturer>Nintendo</manufacturer>
+    <rom name="Super Mario Land 3 - Wario Land [超级马力欧大陆3 瓦力欧大陆][WORLD].gb" size="524288" />
+  </game>
+  <game name="Hoshi no Kirby">
+    <description>Dedede, King of Dream Land, is a penguin-like creature who is too gluttonous for his own good. Gathering food for his midnight feast, he got carried away and ended up taking all the food from the inhabitants of his country. One of them, a pink little guy named Kirby, decides to travel all the way to King Dedede's palace and retrieve the lost food by any means.
+
+Kirby's Dream Land is a side-scrolling platform action game, and the first in the Kirby series. Although the protagonist appears to be a weak little marshmallow, he is actually quite powerful: he has the ability to suck up his enemies like a vacuum, and then shoot them out at other enemies.  Kirby can also swallow air and inflate himself, which allows him to fly. There are four levels in the game; no save feature is available.</description>
+    <year>1992</year>
+    <manufacturer>Nintendo</manufacturer>
+    <rom name="Hoshi no Kirby [星之卡比][JP].gb" size="262144" />
+  </game>
+  <game name="Super Mario Land">
+    <description>Once upon a time, there was a peaceful world called Sarasaland. In this world there were 4 kingdoms named Birabuto, Muda, Easton and Chai. One day, the skies of Sarasaland were suddenly covered by a huge black cloud. From a crack in this cloud, the unknown space monster Tatanga emerged to try to conquer Sarasaland. Tatanga hypnotized the people of all the kingdoms so that he could control them in any way he liked. In this way he took over Sarasaland. Now, he wants to marry Princess Daisy of Sarasaland and make her his queen. Mario came to know of these events, and he has started on a journey to the Chai Kingdom where Princess Daisy is held captive, in order to restore peace to Sarasaland. Can Mario defeat Tatanga, release people from his interstellar hypnosis, and rescue Princess Daisy? It's all up to you and Mario's skill. Go for it Mario!</description>
+    <year>1989</year>
+    <manufacturer>Nintendo</manufacturer>
+    <rom name="Super Mario Land [超级马力欧大陆][CHT].gb" size="131072" />
+  </game>
+  <game name="Zelda no Densetsu : Yume o Miru Shima">
+    <description>After being attacked at sea, Link's ship sinks, and he finds himself stranded on Koholint Island. He awakens to see a beautiful woman looking down at him. He soon learns the island has a giant egg on top of a mountain that the Wind Fish inhabits deep inside. Link is told to "awaken the wind fish and all will be answered," so Link sets out on another quest.</description>
+    <year>1993</year>
+    <manufacturer>Nintendo</manufacturer>
+    <rom name="Zelda no Densetsu - Yume o Miru Shima [塞尔达传说 梦见岛][JP].gb" size="524288" />
+  </game>
+  <game name="Pocket Monsters : Aka">
+    <description>You begin your journey in Pallet Town as a young boy. After a dangerous brush with wild Pokémon, Professor Oak teaches you how to capture Pokémon, and then sends you on your way as a fledgling Trainer. During your journey through Kanto, you must capture Pokémon to record their information in your Pokédex, as well as become a better Trainer by competing in Gyms scattered throughout the region. Once you've proven your mettle as a Pokémon Trainer, it's time to take on the Elite Four, a crack group of Trainers that will put all of your learned skills to the test.</description>
+    <year>1996</year>
+    <manufacturer>Nintendo</manufacturer>
+    <rom name="Pocket Monsters - Aka [精灵宝可梦 红][CHS].gb" size="1048576" />
+  </game>
+  <game name="Hoshi no Kirby">
+    <description>Dedede, King of Dream Land, is a penguin-like creature who is too gluttonous for his own good. Gathering food for his midnight feast, he got carried away and ended up taking all the food from the inhabitants of his country. One of them, a pink little guy named Kirby, decides to travel all the way to King Dedede's palace and retrieve the lost food by any means.
+
+Kirby's Dream Land is a side-scrolling platform action game, and the first in the Kirby series. Although the protagonist appears to be a weak little marshmallow, he is actually quite powerful: he has the ability to suck up his enemies like a vacuum, and then shoot them out at other enemies.  Kirby can also swallow air and inflate himself, which allows him to fly. There are four levels in the game; no save feature is available.</description>
+    <year>1992</year>
+    <manufacturer>Nintendo</manufacturer>
+    <rom name="Kirby's Dream Land [星之卡比][EN].gb" size="262144" />
+  </game>
+</datafile>
