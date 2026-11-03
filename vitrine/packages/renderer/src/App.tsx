@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
+import { Volume2, VolumeX, Radio } from 'lucide-react';
 import { Stage3D } from './components/Stage3D';
 import { DirectoryPanel } from './components/DirectoryPanel';
 import { DualScreenSimulator } from './components/DualScreenSimulator';
@@ -6,6 +7,7 @@ import { VariantModal } from './components/VariantModal';
 import { ManualModal } from './components/ManualModal';
 import { HallModal, PLATFORM_DATA } from './components/HallModal';
 import { GAME_CATALOG, FAMICOM_CATALOG, getCatalogByPlatform, GameWork } from './data/games';
+import { sound } from './utils/audioEngine';
 import './styles/index.css';
 
 export const App: React.FC = () => {
@@ -18,6 +20,8 @@ export const App: React.FC = () => {
   const [isManualOpen, setIsManualOpen] = useState<boolean>(false);
   const [isHallOpen, setIsHallOpen] = useState<boolean>(false);
   const [isScanning, setIsScanning] = useState<boolean>(false);
+  const [isMuted, setIsMuted] = useState<boolean>(false);
+  const [isAmbientOn, setIsAmbientOn] = useState<boolean>(false);
 
   // 收藏集合
   const [favorites, setFavorites] = useState<Set<string>>(() => {
@@ -116,6 +120,7 @@ export const App: React.FC = () => {
       // H 键：打开大厅全景模式 (Mockup 02)
       if (e.key === 'h' || e.key === 'H') {
         e.preventDefault();
+        sound.playModalOpen();
         setIsHallOpen(true);
         return;
       }
@@ -123,6 +128,7 @@ export const App: React.FC = () => {
       // Q 键 / PageUp：切换到上一机种展区
       if (e.key === 'q' || e.key === 'Q' || e.key === 'PageUp') {
         e.preventDefault();
+        sound.playWoodSlide();
         const platformIds = PLATFORM_DATA.map((p) => p.id);
         const curIdx = platformIds.indexOf(activePlatform);
         const prevIdx = curIdx > 0 ? curIdx - 1 : platformIds.length - 1;
@@ -133,6 +139,7 @@ export const App: React.FC = () => {
       // E 键 / PageDown：切换到下一机种展区
       if (e.key === 'e' || e.key === 'E' || e.key === 'PageDown') {
         e.preventDefault();
+        sound.playWoodSlide();
         const platformIds = PLATFORM_DATA.map((p) => p.id);
         const curIdx = platformIds.indexOf(activePlatform);
         const nextIdx = curIdx < platformIds.length - 1 ? curIdx + 1 : 0;
@@ -142,6 +149,7 @@ export const App: React.FC = () => {
 
       if (e.key === 'Tab') {
         e.preventDefault();
+        sound.playWoodSlide();
         setViewMode((prev) => (prev === 'multi' ? 'single' : 'multi'));
         return;
       }
@@ -150,7 +158,10 @@ export const App: React.FC = () => {
         e.preventDefault();
         const currentIndex = works.findIndex((g) => String(g.id) === String(selectedId));
         const prevIndex = currentIndex > 0 ? currentIndex - 1 : works.length - 1;
-        if (works[prevIndex]) setSelectedId(String(works[prevIndex].id));
+        if (works[prevIndex]) {
+          sound.playSelect();
+          setSelectedId(String(works[prevIndex].id));
+        }
         return;
       }
 
@@ -158,7 +169,10 @@ export const App: React.FC = () => {
         e.preventDefault();
         const currentIndex = works.findIndex((g) => String(g.id) === String(selectedId));
         const nextIndex = currentIndex < works.length - 1 ? currentIndex + 1 : 0;
-        if (works[nextIndex]) setSelectedId(String(works[nextIndex].id));
+        if (works[nextIndex]) {
+          sound.playSelect();
+          setSelectedId(String(works[nextIndex].id));
+        }
         return;
       }
 
@@ -166,31 +180,40 @@ export const App: React.FC = () => {
         e.preventDefault();
         const currentIndex = works.findIndex((g) => String(g.id) === String(selectedId));
         const prevIndex = currentIndex > 0 ? currentIndex - 1 : works.length - 1;
-        if (works[prevIndex]) setSelectedId(String(works[prevIndex].id));
+        if (works[prevIndex]) {
+          sound.playSelect();
+          setSelectedId(String(works[prevIndex].id));
+        }
         return;
       }
       if (e.key === 'ArrowRight') {
         e.preventDefault();
         const currentIndex = works.findIndex((g) => String(g.id) === String(selectedId));
         const nextIndex = currentIndex < works.length - 1 ? currentIndex + 1 : 0;
-        if (works[nextIndex]) setSelectedId(String(works[nextIndex].id));
+        if (works[nextIndex]) {
+          sound.playSelect();
+          setSelectedId(String(works[nextIndex].id));
+        }
         return;
       }
 
       if (e.key === 'a' || e.key === 'A' || e.key === 'Enter') {
         e.preventDefault();
+        sound.playCartridgeSnap();
         setIsVariantOpen(true);
         return;
       }
 
       if (e.key === 'y' || e.key === 'Y') {
         e.preventDefault();
+        sound.playPaperFlip();
         setIsManualOpen(true);
         return;
       }
 
       if (e.key === 'x' || e.key === 'X') {
         e.preventDefault();
+        sound.playSelect();
         toggleFavorite(selectedId);
         return;
       }
@@ -268,8 +291,60 @@ export const App: React.FC = () => {
 
       {/* 右上角单行/多行切换钮与 RP Duo 双屏模拟钮 */}
       <div style={{ position: 'absolute', top: 28, right: 44, zIndex: 30, display: 'flex', gap: 10 }}>
+        {/* 音效与空间氛围控制 (Stage 5.1) */}
+        <div className="glass-panel" style={{ padding: '3px 6px', borderRadius: 14, display: 'flex', alignItems: 'center', gap: 4 }}>
+          <button
+            onClick={() => {
+              const nextMuted = !isMuted;
+              setIsMuted(nextMuted);
+              sound.setMuted(nextMuted);
+              if (!nextMuted) sound.playSelect();
+            }}
+            title={isMuted ? '点击开启声音' : '静音'}
+            style={{
+              background: 'transparent',
+              border: 'none',
+              color: isMuted ? 'rgba(255,255,255,0.3)' : '#E8A75D',
+              cursor: 'pointer',
+              display: 'flex',
+              alignItems: 'center',
+              padding: '4px 6px',
+              borderRadius: 8,
+            }}
+          >
+            {isMuted ? <VolumeX size={16} /> : <Volume2 size={16} />}
+          </button>
+
+          <button
+            onClick={() => {
+              const active = sound.toggleAmbient();
+              setIsAmbientOn(active);
+            }}
+            title="展厅 55Hz 变压器低频暖光底噪与微弱空间白噪"
+            style={{
+              background: isAmbientOn ? 'rgba(232,167,93,0.18)' : 'transparent',
+              border: isAmbientOn ? '1px solid rgba(232,167,93,0.35)' : '1px solid transparent',
+              color: isAmbientOn ? '#FAF4EC' : 'rgba(214,202,188,0.6)',
+              cursor: 'pointer',
+              display: 'flex',
+              alignItems: 'center',
+              gap: 4,
+              fontSize: 11,
+              fontWeight: 600,
+              padding: '3px 8px',
+              borderRadius: 8,
+            }}
+          >
+            <Radio size={13} color={isAmbientOn ? '#E8A75D' : 'currentColor'} />
+            <span>{isAmbientOn ? '氛围音 ON' : '氛围音'}</span>
+          </button>
+        </div>
+
         <button
-          onClick={() => setIsHallOpen(true)}
+          onClick={() => {
+            sound.playModalOpen();
+            setIsHallOpen(true);
+          }}
           className="glass-panel"
           style={{
             padding: '5px 14px',
@@ -293,7 +368,10 @@ export const App: React.FC = () => {
           style={{ padding: '3px 4px', borderRadius: 16, display: 'flex', alignItems: 'center' }}
         >
           <button
-            onClick={() => setViewMode('single')}
+            onClick={() => {
+              sound.playWoodSlide();
+              setViewMode('single');
+            }}
             style={{
               padding: '5px 14px',
               borderRadius: 12,
@@ -309,7 +387,10 @@ export const App: React.FC = () => {
             ● 单行近景
           </button>
           <button
-            onClick={() => setViewMode('multi')}
+            onClick={() => {
+              sound.playWoodSlide();
+              setViewMode('multi');
+            }}
             style={{
               padding: '5px 14px',
               borderRadius: 12,

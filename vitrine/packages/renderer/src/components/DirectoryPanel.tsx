@@ -3,6 +3,7 @@ import { Star, RefreshCw, Landmark } from 'lucide-react';
 import { GameWork } from '../data/games';
 import { PLATFORM_DATA } from './HallModal';
 import { generateProceduralCoverUrl } from '../utils/proceduralCover';
+import { sound } from '../utils/audioEngine';
 
 interface DirectoryPanelProps {
   works: GameWork[];
@@ -135,7 +136,10 @@ export const DirectoryPanel: React.FC<DirectoryPanelProps> = ({
           return (
             <button
               key={plat.id}
-              onClick={() => onSelectPlatform(plat.id)}
+              onClick={() => {
+                sound.playWoodSlide();
+                onSelectPlatform(plat.id);
+              }}
               style={{
                 padding: '4px 10px',
                 borderRadius: 9,
@@ -192,7 +196,10 @@ export const DirectoryPanel: React.FC<DirectoryPanelProps> = ({
       >
         <div style={{ display: 'flex', gap: 6 }}>
           <button
-            onClick={() => setFilterMode('all')}
+            onClick={() => {
+              sound.playSelect();
+              setFilterMode('all');
+            }}
             style={{
               padding: '3px 10px',
               borderRadius: 10,
@@ -208,7 +215,10 @@ export const DirectoryPanel: React.FC<DirectoryPanelProps> = ({
             全部 {works.length}
           </button>
           <button
-            onClick={() => setFilterMode('fav')}
+            onClick={() => {
+              sound.playSelect();
+              setFilterMode('fav');
+            }}
             style={{
               padding: '3px 10px',
               borderRadius: 10,
@@ -224,7 +234,10 @@ export const DirectoryPanel: React.FC<DirectoryPanelProps> = ({
             收藏 {favorites.size}
           </button>
           <button
-            onClick={() => setFilterMode('multi')}
+            onClick={() => {
+              sound.playSelect();
+              setFilterMode('multi');
+            }}
             style={{
               padding: '3px 10px',
               borderRadius: 10,
@@ -241,7 +254,10 @@ export const DirectoryPanel: React.FC<DirectoryPanelProps> = ({
           </button>
         </div>
         <button
-          onClick={() => setSortAsc(!sortAsc)}
+          onClick={() => {
+            sound.playSelect();
+            setSortAsc(!sortAsc);
+          }}
           className="mono"
           style={{
             fontSize: 11,
@@ -278,7 +294,10 @@ export const DirectoryPanel: React.FC<DirectoryPanelProps> = ({
             <div
               key={item.id}
               ref={isAct ? activeItemRef : null}
-              onClick={() => onSelect(String(item.id))}
+              onClick={() => {
+                sound.playSelect();
+                onSelect(String(item.id));
+              }}
               style={{
                 height: 56,
                 borderRadius: 12,
@@ -362,7 +381,10 @@ export const DirectoryPanel: React.FC<DirectoryPanelProps> = ({
 
               {/* 收藏星标 */}
               <div
-                onClick={(e) => onToggleFavorite(String(item.id), e)}
+                onClick={(e) => {
+                  sound.playSelect();
+                  onToggleFavorite(String(item.id), e);
+                }}
                 style={{
                   padding: 4,
                   cursor: 'pointer',

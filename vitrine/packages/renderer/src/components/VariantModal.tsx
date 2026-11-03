@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { X, Play, FileText, CheckCircle2 } from 'lucide-react';
 import { GameWork, GameVariant } from '../data/games';
+import { sound } from '../utils/audioEngine';
 
 interface VariantModalProps {
   game: GameWork;
@@ -15,18 +16,37 @@ export const VariantModal: React.FC<VariantModalProps> = ({ game, onClose, onOpe
 
   const activeVariant: GameVariant = game.variants[selectedVariantIndex] || game.variants[0];
 
+  useEffect(() => {
+    sound.playModalOpen();
+    return () => {
+      sound.playModalClose();
+    };
+  }, []);
+
+  const handleClose = () => {
+    sound.playModalClose();
+    onClose();
+  };
+
+  const handleSelectVariant = (index: number) => {
+    sound.playCartridgeSnap();
+    setSelectedVariantIndex(index);
+  };
+
   // 键盘快捷键支持 (ESC/B 关闭, 左右切换版本, Enter/A 启动)
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape' || e.key === 'b' || e.key === 'B') {
         e.preventDefault();
-        onClose();
+        handleClose();
       } else if (e.key === 'ArrowLeft') {
         e.preventDefault();
-        setSelectedVariantIndex((prev) => (prev > 0 ? prev - 1 : game.variants.length - 1));
+        const prevIdx = selectedVariantIndex > 0 ? selectedVariantIndex - 1 : game.variants.length - 1;
+        handleSelectVariant(prevIdx);
       } else if (e.key === 'ArrowRight') {
         e.preventDefault();
-        setSelectedVariantIndex((prev) => (prev < game.variants.length - 1 ? prev + 1 : 0));
+        const nextIdx = selectedVariantIndex < game.variants.length - 1 ? selectedVariantIndex + 1 : 0;
+        handleSelectVariant(nextIdx);
       } else if (e.key === 'Enter' || e.key === 'a' || e.key === 'A') {
         e.preventDefault();
         handleLaunch();
@@ -37,6 +57,7 @@ export const VariantModal: React.FC<VariantModalProps> = ({ game, onClose, onOpe
   }, [game, selectedVariantIndex]);
 
   const handleLaunch = () => {
+    sound.playCartridgeSnap();
     setLaunching(true);
     setLaunchMessage(`已载入 ${activeVariant.regionLabel} ROM (${activeVariant.romCode})，模拟器调度中...`);
     setTimeout(() => {
@@ -64,7 +85,7 @@ export const VariantModal: React.FC<VariantModalProps> = ({ game, onClose, onOpe
         animation: 'fadeIn 0.2s ease-out',
       }}
       onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
+        if (e.target === e.currentTarget) handleClose();
       }}
     >
       <div
@@ -85,7 +106,7 @@ export const VariantModal: React.FC<VariantModalProps> = ({ game, onClose, onOpe
       >
         {/* 关闭按钮 */}
         <button
-          onClick={onClose}
+          onClick={handleClose}
           style={{
             position: 'absolute',
             top: 24,
@@ -146,7 +167,7 @@ export const VariantModal: React.FC<VariantModalProps> = ({ game, onClose, onOpe
             return (
               <div
                 key={v.id}
-                onClick={() => setSelectedVariantIndex(idx)}
+                onClick={() => handleSelectVariant(idx)}
                 style={{
                   display: 'flex',
                   flexDirection: 'column',

@@ -1,5 +1,6 @@
 import React, { useEffect } from 'react';
 import { X, ArrowRight, ShieldCheck, Sparkles, ChevronRight } from 'lucide-react';
+import { sound } from '../utils/audioEngine';
 
 export interface PlatformInfo {
   id: string;
@@ -88,19 +89,36 @@ export const HallModal: React.FC<HallModalProps> = ({
   onSelectPlatform,
   onClose,
 }) => {
+  useEffect(() => {
+    sound.playModalOpen();
+    return () => {
+      sound.playModalClose();
+    };
+  }, []);
+
+  const handleSelect = (platId: string) => {
+    sound.playWoodSlide();
+    onSelectPlatform(platId);
+    onClose();
+  };
+
+  const handleClose = () => {
+    sound.playModalClose();
+    onClose();
+  };
+
   // 键盘快捷键监听 (ESC 关闭，1~5 快速切换展区)
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape' || e.key === 'h' || e.key === 'H') {
         e.preventDefault();
-        onClose();
+        handleClose();
         return;
       }
       const num = parseInt(e.key, 10);
       if (num >= 1 && num <= PLATFORM_DATA.length) {
         e.preventDefault();
-        onSelectPlatform(PLATFORM_DATA[num - 1].id);
-        onClose();
+        handleSelect(PLATFORM_DATA[num - 1].id);
       }
     };
     window.addEventListener('keydown', handleKeyDown);
@@ -123,7 +141,7 @@ export const HallModal: React.FC<HallModalProps> = ({
         animation: 'fadeIn 0.22s ease-out',
       }}
       onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
+        if (e.target === e.currentTarget) handleClose();
       }}
     >
       <div
@@ -144,7 +162,7 @@ export const HallModal: React.FC<HallModalProps> = ({
       >
         {/* 关闭按钮 */}
         <button
-          onClick={onClose}
+          onClick={handleClose}
           style={{
             position: 'absolute',
             top: 28,
@@ -198,10 +216,7 @@ export const HallModal: React.FC<HallModalProps> = ({
             return (
               <div
                 key={p.id}
-                onClick={() => {
-                  onSelectPlatform(p.id);
-                  onClose();
-                }}
+                onClick={() => handleSelect(p.id)}
                 style={{
                   background: isCurrent
                     ? 'linear-gradient(155deg, rgba(46, 32, 22, 0.9) 0%, rgba(20, 14, 10, 0.95) 100%)'

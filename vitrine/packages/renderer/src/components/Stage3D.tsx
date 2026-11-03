@@ -3,8 +3,37 @@ import * as THREE from 'three';
 import { GameWork } from '../data/games';
 import { generateProceduralCoverUrl } from '../utils/proceduralCover';
 import { PLATFORM_DATA } from './HallModal';
+import { sound } from '../utils/audioEngine';
 import walnutPlate from '../assets/plate_walnut.jpg';
 import walnutZoomPlate from '../assets/plate_walnut_zoom.jpg';
+
+// 生成纸浆卡纸高频微凹凸法线贴图 (Stage 5.3 典藏材质精修)
+let cachedPaperBumpTex: THREE.CanvasTexture | null = null;
+function getProceduralPaperBumpTexture(): THREE.CanvasTexture {
+  if (cachedPaperBumpTex) return cachedPaperBumpTex;
+  const canvas = document.createElement('canvas');
+  canvas.width = 128;
+  canvas.height = 128;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    const imgData = ctx.createImageData(128, 128);
+    for (let i = 0; i < imgData.data.length; i += 4) {
+      // 细致温润的造纸纤维起伏
+      const val = 128 + Math.floor((Math.random() - 0.5) * 32);
+      imgData.data[i] = val;
+      imgData.data[i + 1] = val;
+      imgData.data[i + 2] = val;
+      imgData.data[i + 3] = 255;
+    }
+    ctx.putImageData(imgData, 0, 0);
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(4, 4);
+  cachedPaperBumpTex = tex;
+  return tex;
+}
 
 interface Stage3DProps {
   works: GameWork[];
@@ -141,6 +170,23 @@ export const Stage3D: React.FC<Stage3DProps> = ({
     shelfMesh.receiveShadow = true;
     scene.add(shelfMesh);
 
+    // 2700K 线性暖光内嵌灯带 (§4.3.1)
+    const ledGeo = new THREE.BoxGeometry(10.0, 0.005, 0.012);
+    const ledMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      emissive: 0xffb055,
+      emissiveIntensity: 3.6,
+      roughness: 0.2,
+    });
+    const ledMesh = new THREE.Mesh(ledGeo, ledMat);
+    ledMesh.position.set(0.35, -0.237, 0.24);
+    scene.add(ledMesh);
+
+    // 层架下沿柔和漫射射灯
+    const shelfDownLight = new THREE.PointLight(0xffa23a, 1.4, 2.0);
+    shelfDownLight.position.set(0.35, -0.27, 0.25);
+    scene.add(shelfDownLight);
+
     // 卡盒 Group 容器
     const boxesGroup = new THREE.Group();
     boxesGroupRef.current = boxesGroup;
@@ -175,8 +221,10 @@ export const Stage3D: React.FC<Stage3DProps> = ({
       if (hit && hit.userData.workId) {
         const clickedId = String(hit.userData.workId);
         if (clickedId === selectedIdRef.current) {
+          sound.playCartridgeSnap();
           onOpenVariantRef.current();
         } else {
+          sound.playSelect();
           onSelectRef.current(clickedId);
         }
       }
@@ -351,11 +399,14 @@ export const Stage3D: React.FC<Stage3DProps> = ({
     }
 
     const boxGeo = new THREE.BoxGeometry(boxW, boxH, boxD);
+    const paperBump = getProceduralPaperBumpTexture();
 
     const cardboardMat = new THREE.MeshStandardMaterial({
       color: 0x241a14,
-      roughness: 0.55,
+      roughness: 0.58,
       metalness: 0.05,
+      bumpMap: paperBump,
+      bumpScale: 0.0018,
     });
 
     const total = works.length;
@@ -364,6 +415,7 @@ export const Stage3D: React.FC<Stage3DProps> = ({
 
     works.forEach((game, index) => {
       const defaultVariant = game.variants?.[game.defaultVariantIndex] || game.variants?.[0];
+      const isFav = Boolean(game.isFavorite);
 
       // 提取或生成正面贴图
       let frontUrl = defaultVariant?.frontCover;
@@ -396,19 +448,39 @@ export const Stage3D: React.FC<Stage3DProps> = ({
       const frontTex = textureLoader.load(frontUrl);
       frontTex.colorSpace = THREE.SRGBColorSpace;
       frontTex.generateMipmaps = true;
-      const frontMat = new THREE.MeshStandardMaterial({ map: frontTex, roughness: 0.38, metalness: 0.05 });
+
+      // 阶段 5.3：典藏特装覆膜与微反光质感 (收藏绝品赋予局部高光亮膜/金属微光)
+      const frontMat = new THREE.MeshStandardMaterial({
+        map: frontTex,
+        bumpMap: paperBump,
+        bumpScale: isFav ? 0.0007 : 0.0014,
+        roughness: isFav ? 0.22 : 0.38,
+        metalness: isFav ? 0.16 : 0.04,
+      });
 
       const sideTex = textureLoader.load(sideUrl);
       sideTex.colorSpace = THREE.SRGBColorSpace;
       sideTex.generateMipmaps = true;
-      const sideMat = new THREE.MeshStandardMaterial({ map: sideTex, roughness: 0.38, metalness: 0.05 });
+      const sideMat = new THREE.MeshStandardMaterial({
+        map: sideTex,
+        bumpMap: paperBump,
+        bumpScale: 0.0012,
+        roughness: 0.36,
+        metalness: 0.04,
+      });
 
       let backMat = cardboardMat;
       if (defaultVariant?.backCover) {
         const backTex = textureLoader.load(defaultVariant.backCover);
         backTex.colorSpace = THREE.SRGBColorSpace;
         backTex.generateMipmaps = true;
-        backMat = new THREE.MeshStandardMaterial({ map: backTex, roughness: 0.42, metalness: 0.05 });
+        backMat = new THREE.MeshStandardMaterial({
+          map: backTex,
+          bumpMap: paperBump,
+          bumpScale: 0.0015,
+          roughness: 0.44,
+          metalness: 0.04,
+        });
       }
 
       const materials = [
