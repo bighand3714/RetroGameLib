@@ -1,11 +1,14 @@
 import * as path from 'node:path';
+import * as fs from 'node:fs';
 import { app, BrowserWindow, ipcMain, screen } from 'electron';
+import { VitrineDatabase } from './database.js';
 
 // 启用 Windows Per-Monitor V2 DPI 支持 (§4.9.1)
 app.commandLine.appendSwitch('high-dpi-support', '1');
 
 let mainWindow: BrowserWindow | null = null;
 let isFullscreen = false;
+let db: VitrineDatabase | null = null;
 
 // 16:9 标准尺寸预设表 (§4.9.1)
 const SCALE_PRESETS = {
@@ -14,6 +17,17 @@ const SCALE_PRESETS = {
   '1080p': { width: 1920, height: 1080 },
   '1440p': { width: 2560, height: 1440 }
 };
+
+function findProjectRoot(startDir: string): string {
+  let cur = startDir;
+  for (let i = 0; i < 7; i++) {
+    if (fs.existsSync(path.join(cur, 'roms'))) {
+      return cur;
+    }
+    cur = path.dirname(cur);
+  }
+  return path.resolve(startDir, '../../../../..');
+}
 
 function createMainWindow() {
   const primaryDisplay = screen.getPrimaryDisplay();
@@ -32,7 +46,7 @@ function createMainWindow() {
       preload: path.join(__dirname, '../preload/index.js'),
       contextIsolation: true,
       nodeIntegration: false,
-      sandbox: true
+      sandbox: false, // 允许 preload 安全通信
     }
   });
 
@@ -108,9 +122,43 @@ function applyPreset(presetKey: keyof typeof SCALE_PRESETS) {
 }
 
 app.whenReady().then(() => {
+  // 1. 初始化 SQLite 数据库与执行首次扫描
+  try {
+    const rootDir = findProjectRoot(__dirname);
+    const romsDir = path.join(rootDir, 'roms');
+    const dbPath = path.join(rootDir, 'vitrine.db');
+
+    db = new VitrineDatabase(dbPath, romsDir);
+    db.scanAll();
+  } catch (err) {
+    console.error('[Vitrine DB] Initialization error:', err);
+  }
+
   createMainWindow();
 
-  // IPC 监听窗口指令
+  // 2. 注册 IPC 数据库与扫描指令
+  ipcMain.handle('db:get-platforms', () => {
+    return db?.getPlatforms() || [];
+  });
+
+  ipcMain.handle('db:get-works', (_, platformId?: string) => {
+    return db?.getWorks(platformId) || [];
+  });
+
+  ipcMain.handle('db:toggle-favorite', (_, workId: number) => {
+    return db?.toggleFavorite(workId) || false;
+  });
+
+  ipcMain.handle('db:search-works', (_, keyword: string) => {
+    return db?.searchWorks(keyword) || [];
+  });
+
+  ipcMain.handle('db:rescan', () => {
+    db?.scanAll();
+    return true;
+  });
+
+  // 3. 注册窗口与模拟器指令
   ipcMain.on('window:set-preset', (_, preset) => {
     if (preset in SCALE_PRESETS) {
       applyPreset(preset as keyof typeof SCALE_PRESETS);

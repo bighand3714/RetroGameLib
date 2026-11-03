@@ -1,28 +1,38 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { Star, Image as ImageIcon } from 'lucide-react';
-import { GameWork, GAME_CATALOG } from '../data/games';
+import { Star, RefreshCw } from 'lucide-react';
+import { GameWork } from '../data/games';
 
 interface DirectoryPanelProps {
+  works: GameWork[];
   selectedId: string;
   onSelect: (id: string) => void;
   favorites: Set<string>;
   onToggleFavorite: (id: string, e?: React.MouseEvent) => void;
+  activePlatform: string;
+  onSelectPlatform: (platformId: string) => void;
+  onRescan?: () => void;
+  isScanning?: boolean;
 }
 
 export const DirectoryPanel: React.FC<DirectoryPanelProps> = ({
+  works,
   selectedId,
   onSelect,
   favorites,
   onToggleFavorite,
+  activePlatform,
+  onSelectPlatform,
+  onRescan,
+  isScanning,
 }) => {
   const [filterMode, setFilterMode] = useState<'all' | 'fav' | 'multi'>('all');
   const [sortAsc, setSortAsc] = useState<boolean>(true);
   const activeItemRef = useRef<HTMLDivElement>(null);
 
   // 过滤
-  let displayGames = GAME_CATALOG.filter((item) => {
+  let displayGames = works.filter((item) => {
     if (filterMode === 'fav') return favorites.has(item.id);
-    if (filterMode === 'multi') return item.variants.length > 1;
+    if (filterMode === 'multi') return item.variants && item.variants.length > 1;
     return true;
   });
 
@@ -55,20 +65,76 @@ export const DirectoryPanel: React.FC<DirectoryPanelProps> = ({
         boxShadow: '0 24px 70px rgba(0, 0, 0, 0.75), inset 0 1px 0 rgba(255, 235, 205, 0.15)',
       }}
     >
-      {/* 头部标题与年代 */}
-      <div style={{ fontSize: 11, letterSpacing: '2.5px', color: '#E8A75D', fontWeight: 700, textTransform: 'uppercase' }}>
-        藏品库房 · ARCHIVE
+      {/* 头部标题与机种切换 */}
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+        <div style={{ fontSize: 11, letterSpacing: '2.5px', color: '#E8A75D', fontWeight: 700, textTransform: 'uppercase' }}>
+          藏品库房 · ARCHIVE (SQLITE WAL)
+        </div>
+        {onRescan && (
+          <button
+            onClick={onRescan}
+            title="重新扫描本地 ROM 库"
+            style={{
+              background: 'transparent',
+              border: 'none',
+              color: 'rgba(232,167,93,0.8)',
+              cursor: 'pointer',
+              display: 'flex',
+              alignItems: 'center',
+              gap: 4,
+              fontSize: 11,
+            }}
+          >
+            <RefreshCw size={12} className={isScanning ? 'spin' : ''} />
+            <span>{isScanning ? '扫描中' : '刷新'}</span>
+          </button>
+        )}
       </div>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginTop: 4 }}>
-        <h2 className="serif" style={{ fontSize: 28, fontWeight: 700, color: '#FAF4EC', letterSpacing: '0.5px', margin: 0 }}>
+
+      {/* 机种切换胶囊 */}
+      <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
+        <button
+          onClick={() => onSelectPlatform('gb')}
+          style={{
+            padding: '4px 12px',
+            borderRadius: 10,
+            border: activePlatform === 'gb' ? '1px solid #E8A75D' : '1px solid rgba(255,255,255,0.1)',
+            background: activePlatform === 'gb' ? 'rgba(232,167,93,0.2)' : 'rgba(255,255,255,0.03)',
+            color: activePlatform === 'gb' ? '#FAF4EC' : 'rgba(214,202,188,0.6)',
+            fontSize: 12,
+            fontWeight: 700,
+            cursor: 'pointer',
+          }}
+        >
           GAME BOY
+        </button>
+        <button
+          onClick={() => onSelectPlatform('famicom')}
+          style={{
+            padding: '4px 12px',
+            borderRadius: 10,
+            border: activePlatform === 'famicom' ? '1px solid #E8A75D' : '1px solid rgba(255,255,255,0.1)',
+            background: activePlatform === 'famicom' ? 'rgba(232,167,93,0.2)' : 'rgba(255,255,255,0.03)',
+            color: activePlatform === 'famicom' ? '#FAF4EC' : 'rgba(214,202,188,0.6)',
+            fontSize: 12,
+            fontWeight: 700,
+            cursor: 'pointer',
+          }}
+        >
+          FAMICOM (FC)
+        </button>
+      </div>
+
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginTop: 10 }}>
+        <h2 className="serif" style={{ fontSize: 26, fontWeight: 700, color: '#FAF4EC', letterSpacing: '0.5px', margin: 0 }}>
+          {activePlatform === 'gb' ? 'GAME BOY 展区' : 'FAMICOM 红白机'}
         </h2>
-        <span className="mono" style={{ fontSize: 13, color: 'rgba(232,167,93,0.92)', fontWeight: 600 }}>
-          1989 – 1996
+        <span className="mono" style={{ fontSize: 12, color: 'rgba(232,167,93,0.92)', fontWeight: 600 }}>
+          {works.length} 款逻辑作品
         </span>
       </div>
-      <div style={{ fontSize: 12, color: 'rgba(226,214,200,0.72)', marginTop: 4 }}>
-        共 9 款作品（已合并 17 个多区/汉化 ROM） · 无栏杆全开放层板
+      <div style={{ fontSize: 11.5, color: 'rgba(226,214,200,0.72)', marginTop: 4 }}>
+        SQLite 动态索引库 · 多区版本归一合并 · 无栏杆开放层板
       </div>
 
       {/* 筛选标签条 */}
@@ -77,7 +143,7 @@ export const DirectoryPanel: React.FC<DirectoryPanelProps> = ({
           display: 'flex',
           justifyContent: 'space-between',
           alignItems: 'center',
-          marginTop: 14,
+          marginTop: 12,
           paddingBottom: 10,
           borderBottom: '1px solid rgba(255,238,214,0.08)',
         }}
@@ -97,7 +163,7 @@ export const DirectoryPanel: React.FC<DirectoryPanelProps> = ({
               transition: 'all 0.15s ease',
             }}
           >
-            全部 9
+            全部 {works.length}
           </button>
           <button
             onClick={() => setFilterMode('fav')}
@@ -129,7 +195,7 @@ export const DirectoryPanel: React.FC<DirectoryPanelProps> = ({
               transition: 'all 0.15s ease',
             }}
           >
-            多版本 7
+            多版本
           </button>
         </div>
         <button
@@ -164,7 +230,7 @@ export const DirectoryPanel: React.FC<DirectoryPanelProps> = ({
         {displayGames.map((item) => {
           const isAct = item.id === selectedId;
           const isFav = favorites.has(item.id);
-          const defaultVariant = item.variants[item.defaultVariantIndex] || item.variants[0];
+          const defaultVariant = item.variants?.[item.defaultVariantIndex] || item.variants?.[0];
 
           return (
             <div
@@ -201,19 +267,24 @@ export const DirectoryPanel: React.FC<DirectoryPanelProps> = ({
                   justifyContent: 'center',
                 }}
               >
-                <img
-                  src={defaultVariant.frontCover}
-                  alt={item.titleZh}
-                  style={{
-                    width: '100%',
-                    height: '100%',
-                    objectFit: 'cover',
-                  }}
-                  onError={(e) => {
-                    // 容错降级
-                    (e.target as HTMLElement).style.display = 'none';
-                  }}
-                />
+                {defaultVariant?.frontCover ? (
+                  <img
+                    src={defaultVariant.frontCover}
+                    alt={item.titleZh}
+                    style={{
+                      width: '100%',
+                      height: '100%',
+                      objectFit: 'cover',
+                    }}
+                    onError={(e) => {
+                      (e.target as HTMLElement).style.display = 'none';
+                    }}
+                  />
+                ) : (
+                  <div style={{ fontSize: 9, color: 'rgba(255,255,255,0.4)', textAlign: 'center' }}>
+                    {item.titleZh.slice(0, 2)}
+                  </div>
+                )}
               </div>
 
               {/* 标题与副标题 */}

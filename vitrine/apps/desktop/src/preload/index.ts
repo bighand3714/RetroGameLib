@@ -15,5 +15,11 @@ contextBridge.exposeInMainWorld('vitrine', {
     const handler = (_: any, data: any) => callback(data);
     ipcRenderer.on('display:topology-changed', handler);
     return () => ipcRenderer.removeListener('display:topology-changed', handler);
-  }
+  },
+  // 阶段 1：SQLite 真实数据与扫描检索 IPC 接口
+  getPlatforms: () => ipcRenderer.invoke('db:get-platforms'),
+  getWorks: (platformId?: string) => ipcRenderer.invoke('db:get-works', platformId),
+  toggleFavorite: (workId: number) => ipcRenderer.invoke('db:toggle-favorite', workId),
+  searchWorks: (keyword: string) => ipcRenderer.invoke('db:search-works', keyword),
+  rescan: () => ipcRenderer.invoke('db:rescan'),
 });
