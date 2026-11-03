@@ -2,6 +2,7 @@ import React, { useState, useRef, useEffect } from 'react';
 import { Star, RefreshCw, Landmark } from 'lucide-react';
 import { GameWork } from '../data/games';
 import { PLATFORM_DATA } from './HallModal';
+import { generateProceduralCoverUrl } from '../utils/proceduralCover';
 
 interface DirectoryPanelProps {
   works: GameWork[];
@@ -308,24 +309,35 @@ export const DirectoryPanel: React.FC<DirectoryPanelProps> = ({
                   justifyContent: 'center',
                 }}
               >
-                {defaultVariant?.frontCover ? (
-                  <img
-                    src={defaultVariant.frontCover}
-                    alt={item.titleZh}
-                    style={{
-                      width: '100%',
-                      height: '100%',
-                      objectFit: 'cover',
-                    }}
-                    onError={(e) => {
-                      (e.target as HTMLElement).style.display = 'none';
-                    }}
-                  />
-                ) : (
-                  <div style={{ fontSize: 9, color: 'rgba(255,255,255,0.4)', textAlign: 'center' }}>
-                    {item.titleZh.slice(0, 2)}
-                  </div>
-                )}
+                {(() => {
+                  const fallbackCover = generateProceduralCoverUrl({
+                    titleZh: item.titleZh,
+                    titleOriginal: item.titleOriginal,
+                    platformId: activePlatform,
+                    platformName: curPlatformInfo.name,
+                    year: item.releaseYear,
+                    accentColor: curPlatformInfo.accent,
+                    isSpine: false,
+                  });
+                  const coverSrc = defaultVariant?.frontCover || fallbackCover;
+                  return (
+                    <img
+                      src={coverSrc}
+                      alt={item.titleZh}
+                      style={{
+                        width: '100%',
+                        height: '100%',
+                        objectFit: 'cover',
+                      }}
+                      onError={(e) => {
+                        const target = e.currentTarget as HTMLImageElement;
+                        if (target.src !== fallbackCover) {
+                          target.src = fallbackCover;
+                        }
+                      }}
+                    />
+                  );
+                })()}
               </div>
 
               {/* 标题与副标题 */}

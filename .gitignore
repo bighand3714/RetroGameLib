@@ -1,0 +1,28 @@
+# Dependencies
+node_modules/
+.pnpm-store/
+
+# Build artifacts
+dist/
+build/
+out/
+release/
+*.tsbuildinfo
+
+# SQLite runtime database
+*.db
+*.db-wal
+*.db-shm
+
+# Vite & Bundler caches
+.vite/
+.cache/
+
+# Runtime data & temp
+*.log
+temp/
+coverage/
+
+# OS files
+.DS_Store
+Thumbs.db
