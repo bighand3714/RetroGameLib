@@ -7,6 +7,22 @@
   --glass-border: rgba(255, 235, 205, 0.08);
 }
 
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+  user-select: none;
+}
+
+body {
+  background-color: var(--bg-color);
+  color: var(--text-main);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  overflow: hidden;
+  width: 100vw;
+  height: 100vh;
+}
+
 .glass-panel {
   background: var(--glass-bg);
   backdrop-filter: blur(24px) saturate(1.2);
@@ -38,4 +54,34 @@
   font-size: 11px;
   font-weight: 600;
   color: #F6EFE6;
+}
+
+/* 自定义纤细滚动条 */
+.custom-scroll::-webkit-scrollbar {
+  width: 5px;
+}
+
+.custom-scroll::-webkit-scrollbar-track {
+  background: rgba(255, 255, 255, 0.03);
+  border-radius: 4px;
+}
+
+.custom-scroll::-webkit-scrollbar-thumb {
+  background: rgba(232, 167, 93, 0.35);
+  border-radius: 4px;
+}
+
+.custom-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(232, 167, 93, 0.6);
+}
+
+@keyframes fadeIn {
+  from {
+    opacity: 0;
+    transform: scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
 }

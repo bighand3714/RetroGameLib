@@ -42,10 +42,19 @@ function createMainWindow() {
   // 2. 加载渲染器
   // 开发期加载 Vite 服务端口，生产期加载 dist 静态资源
   const devUrl = 'http://localhost:5173';
-  mainWindow.loadURL(devUrl).catch(() => {
-    const prodFile = path.join(__dirname, '../../../packages/renderer/dist/index.html');
-    mainWindow?.loadFile(prodFile);
-  });
+  let retries = 0;
+  const loadContent = () => {
+    mainWindow?.loadURL(devUrl).catch(() => {
+      retries++;
+      if (retries < 15) {
+        setTimeout(loadContent, 400);
+      } else {
+        const prodFile = path.join(__dirname, '../../../packages/renderer/dist/index.html');
+        mainWindow?.loadFile(prodFile);
+      }
+    });
+  };
+  loadContent();
 
   mainWindow.once('ready-to-show', () => {
     mainWindow?.show();
@@ -68,6 +77,11 @@ function registerShortcuts() {
     if (input.key === 'F11' || (input.alt && input.key === 'Enter')) {
       event.preventDefault();
       toggleFullscreen();
+    }
+
+    if (input.key === 'F12') {
+      event.preventDefault();
+      mainWindow?.webContents.toggleDevTools();
     }
 
     // Ctrl+1 ~ Ctrl+4 快速切换 16:9 窗口尺寸档位
