@@ -1,6 +1,6 @@
 export interface GameVariant {
   id: string;
-  region: 'JP' | 'EN' | 'CHS' | 'CHT' | 'WORLD';
+  region: 'JP' | 'EN' | 'CHS' | 'CHT' | 'WORLD' | 'JU' | string;
   regionLabel: string;
   romCode: string;
   releaseDate: string;
@@ -465,3 +465,146 @@ export const GAME_CATALOG: GameWork[] = [
     ],
   },
 ];
+
+export const FAMICOM_CATALOG: GameWork[] = [
+  {
+    id: 'balloon-fight',
+    titleZh: '气球大战',
+    titleOriginal: 'Balloon Fight',
+    releaseYear: 1984,
+    developer: '任天堂情报开发本部 (EAD)',
+    publisher: '任天堂 (Nintendo)',
+    genre: '动作 / 飞行对战',
+    subInfo: '1984 · JU · 坂本贺勇 / 岩田聪',
+    isFavorite: false,
+    hasMap: false,
+    defaultVariantIndex: 0,
+    summary: '岩田聪亲自参与编写顺滑重力浮力算法的红白机早期神作。戳破敌人气球并避开吃人巨鱼。',
+    fanart: '/roms/famicom/media/fanart/Balloon Fight [气球大战][JU].jpg',
+    screenshot: '/roms/famicom/media/screenshot/Balloon Fight [气球大战][JU].png',
+    variants: [
+      {
+        id: 'balloon-fight-ju',
+        region: 'JU',
+        regionLabel: '日美版 · 原版',
+        romCode: 'HVC-BF',
+        releaseDate: '1984-11-14',
+        fileSize: '40 KB',
+        crc32: '9AE415BA',
+        frontCover: '/roms/famicom/media/box2dfront/Balloon Fight [气球大战][JU].png',
+        sideCover: '/roms/famicom/media/box2dside/Balloon Fight [气球大战][JU].png',
+        backCover: '/roms/famicom/media/box2dback/Balloon Fight [气球大战][JU].png',
+        cartridge: '/roms/famicom/media/support/Balloon Fight [气球大战][JU].png',
+        manualPdf: '/roms/famicom/media/manual/Balloon Fight [气球大战][JU].pdf',
+        description: '红白机早期银色横版纸盒包装，手柄双人合作其乐无穷。',
+      },
+    ],
+  },
+  {
+    id: 'portopia',
+    titleZh: '港口镇连续杀人事件',
+    titleOriginal: 'ポートピア連続殺人事件',
+    releaseYear: 1985,
+    developer: 'Chunsoft / 堀井雄二',
+    publisher: 'Enix',
+    genre: '文字推理冒险 (AVG)',
+    subInfo: '1985 · JP · 堀井雄二成名作',
+    isFavorite: true,
+    hasMap: false,
+    defaultVariantIndex: 0,
+    summary: '堀井雄二成名作，开创了日本主机平台指令式推理 AVG 的先河。“犯人はヤス”（凶手是亚思）名梗诞生地。',
+    fanart: '/roms/famicom/media/fanart/Portopia Renzoku Satsujin Jiken [港口镇连续杀人事件][JP].jpg',
+    screenshot: '/roms/famicom/media/screenshot/Portopia Renzoku Satsujin Jiken [港口镇连续杀人事件][JP].png',
+    variants: [
+      {
+        id: 'portopia-jp',
+        region: 'JP',
+        regionLabel: '日版 · 原装',
+        romCode: 'EFC-PR',
+        releaseDate: '1985-11-29',
+        fileSize: '64 KB',
+        crc32: '58A7D912',
+        frontCover: '/roms/famicom/media/box2dfront/Portopia Renzoku Satsujin Jiken [港口镇连续杀人事件][JP].png',
+        sideCover: '/roms/famicom/media/box2dside/Portopia Renzoku Satsujin Jiken [港口镇连续杀人事件][JP].png',
+        backCover: '/roms/famicom/media/box2dback/Portopia Renzoku Satsujin Jiken [港口镇连续杀人事件][JP].png',
+        cartridge: '/roms/famicom/media/support/Portopia Renzoku Satsujin Jiken [港口镇连续杀人事件][JP].png',
+        manualPdf: '/roms/famicom/media/manual/Portopia Renzoku Satsujin Jiken [港口镇连续杀人事件][JP].pdf',
+        description: '艾尼克斯经典黑红侦探包装，内含神户案情线索档案。',
+      },
+    ],
+  },
+  {
+    id: 'road-fighter',
+    titleZh: '火箭车',
+    titleOriginal: 'Road Fighter',
+    releaseYear: 1985,
+    developer: 'Konami',
+    publisher: 'Konami',
+    genre: '俯视高速竞速',
+    subInfo: '1985 · JP · 科乐美街机移植',
+    isFavorite: false,
+    hasMap: false,
+    defaultVariantIndex: 0,
+    summary: '科乐美街机名作移植红白机，在燃料耗尽前避开平民车辆、擦碰超人补给并以极速冲过终点。',
+    fanart: '/roms/famicom/media/fanart/Road Fighter [火箭车][JP].jpg',
+    screenshot: '/roms/famicom/media/screenshot/Road Fighter [火箭车][JP].png',
+    variants: [
+      {
+        id: 'road-fighter-jp',
+        region: 'JP',
+        regionLabel: '日版 · 原版',
+        romCode: 'RC-801',
+        releaseDate: '1985-07-11',
+        fileSize: '32 KB',
+        crc32: '8BD09C34',
+        frontCover: '/roms/famicom/media/box2dfront/Road Fighter [火箭车][JP].png',
+        sideCover: '/roms/famicom/media/box2dside/Road Fighter [火箭车][JP].png',
+        backCover: '/roms/famicom/media/box2dback/Road Fighter [火箭车][JP].png',
+        cartridge: '/roms/famicom/media/support/Road Fighter [火箭车][JP].png',
+        manualPdf: '/roms/famicom/media/manual/Road Fighter [火箭车][JP].pdf',
+        description: '科乐美黄色经典小纸盒，街机移植热血之选。',
+      },
+    ],
+  },
+  {
+    id: 'space-invaders',
+    titleZh: '太空侵略者',
+    titleOriginal: 'Space Invaders',
+    releaseYear: 1985,
+    developer: 'Taito',
+    publisher: 'Taito',
+    genre: '固定屏街机射击',
+    subInfo: '1985 · JP · 街机电子游戏始祖',
+    isFavorite: true,
+    hasMap: false,
+    defaultVariantIndex: 0,
+    summary: '太东西角友宏创作的射击游戏开山鼻祖，曾引发日本全境100日元硬币告急的社会现象级作品。',
+    fanart: '/roms/famicom/media/fanart/Space Invaders [太空侵略者][JP].jpg',
+    screenshot: '/roms/famicom/media/screenshot/Space Invaders [太空侵略者][JP].png',
+    variants: [
+      {
+        id: 'space-invaders-jp',
+        region: 'JP',
+        regionLabel: '日版 · 首发',
+        romCode: 'TFC-SI',
+        releaseDate: '1985-04-17',
+        fileSize: '40 KB',
+        crc32: '4625A93D',
+        frontCover: '/roms/famicom/media/box2dfront/Space Invaders [太空侵略者][JP].png',
+        sideCover: '/roms/famicom/media/box2dside/Space Invaders [太空侵略者][JP].png',
+        backCover: '/roms/famicom/media/box2dback/Space Invaders [太空侵略者][JP].png',
+        cartridge: '/roms/famicom/media/support/Space Invaders [太空侵略者][JP].png',
+        manualPdf: '/roms/famicom/media/manual/Space Invaders [太空侵略者][JP].pdf',
+        description: '太东红白机经典移植，黑色像素八爪鱼怪物标志。',
+      },
+    ],
+  },
+];
+
+export function getCatalogByPlatform(platformId: string): GameWork[] {
+  if (platformId === 'famicom') {
+    return FAMICOM_CATALOG;
+  }
+  return GAME_CATALOG;
+}
+

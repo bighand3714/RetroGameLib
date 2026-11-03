@@ -6,6 +6,7 @@ import walnutZoomPlate from '../assets/plate_walnut_zoom.jpg';
 
 interface Stage3DProps {
   works: GameWork[];
+  activePlatform: string;
   viewMode: 'multi' | 'single';
   aspectRatio: number;
   selectedId: string;
@@ -19,10 +20,12 @@ interface BoxMeshData {
   targetPos: THREE.Vector3;
   targetRot: THREE.Euler;
   baseX: number;
+  isSleeping: boolean;
 }
 
 export const Stage3D: React.FC<Stage3DProps> = ({
   works,
+  activePlatform,
   viewMode,
   aspectRatio,
   selectedId,
@@ -49,7 +52,7 @@ export const Stage3D: React.FC<Stage3DProps> = ({
   const onOpenVariantRef = useRef(onOpenVariant);
   onOpenVariantRef.current = onOpenVariant;
 
-  // 初始化场景基础（相机、灯光、背景、渲染器）
+  // 1. 初始化场景基础（相机、灯光、背景、渲染器）
   useEffect(() => {
     if (!containerRef.current) return;
     const container = containerRef.current;
@@ -82,23 +85,28 @@ export const Stage3D: React.FC<Stage3DProps> = ({
     camera.position.set(0.35, 0.08, viewMode === 'single' ? 1.55 : 2.5);
     cameraRef.current = camera;
 
+    // 渲染器配置：性能止血重点优化
     const renderer = new THREE.WebGLRenderer({
       antialias: true,
       alpha: false,
       powerPreference: 'high-performance',
     });
     renderer.setSize(width, height);
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.75));
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    // 关键止血：默认关闭每帧自动计算阴影贴图，仅在位移过渡期按需触发
+    renderer.shadowMap.autoUpdate = false;
+    renderer.shadowMap.needsUpdate = true;
+
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.05;
     rendererRef.current = renderer;
 
     container.appendChild(renderer.domElement);
 
-    // 物理布光 (§7.6: 典藏黑胡桃展厅物理布光)
-    const ambientLight = new THREE.AmbientLight(0xffeedd, 0.55);
+    // 物理布光
+    const ambientLight = new THREE.AmbientLight(0xffeedd, 0.6);
     scene.add(ambientLight);
 
     const spotLight = new THREE.SpotLight(0xfff1db, 4.8);
@@ -189,10 +197,11 @@ export const Stage3D: React.FC<Stage3DProps> = ({
         (180 / Math.PI);
       cameraRef.current.updateProjectionMatrix();
       rendererRef.current.setSize(w, h);
+      renderer.shadowMap.needsUpdate = true;
     };
     window.addEventListener('resize', handleResize);
 
-    // 动画渲染主循环
+    // 动画渲染主循环（带网格休眠与阴影动静分离）
     let animId: number;
     let targetCameraX = 0.35;
     let targetCameraZ = viewMode === 'single' ? 1.55 : 2.5;
@@ -202,7 +211,9 @@ export const Stage3D: React.FC<Stage3DProps> = ({
       const t = performance.now() * 0.001;
       const isSingle = viewModeRef.current === 'single';
 
-      const activeBoxData = boxesRef.current.find((b) => String(b.workId) === String(selectedIdRef.current));
+      const activeBoxData = boxesRef.current.find(
+        (b) => String(b.workId) === String(selectedIdRef.current)
+      );
 
       if (isSingle && activeBoxData) {
         targetCameraX = activeBoxData.baseX;
@@ -212,8 +223,13 @@ export const Stage3D: React.FC<Stage3DProps> = ({
         targetCameraZ = 2.45;
       }
 
-      camera.position.x += (targetCameraX - camera.position.x) * 0.08;
-      camera.position.z += (targetCameraZ - camera.position.z) * 0.08;
+      // 相机平滑跟踪
+      const camDiffX = targetCameraX - camera.position.x;
+      const camDiffZ = targetCameraZ - camera.position.z;
+      let isSceneMoving = Math.abs(camDiffX) > 0.002 || Math.abs(camDiffZ) > 0.002;
+
+      camera.position.x += camDiffX * 0.08;
+      camera.position.z += camDiffZ * 0.08;
 
       if (spotLightRef.current && activeBoxData) {
         const spotTargetX = activeBoxData.mesh.position.x;
@@ -222,26 +238,42 @@ export const Stage3D: React.FC<Stage3DProps> = ({
         spotLightRef.current.position.x += (spotTargetX - spotLightRef.current.position.x) * 0.08;
       }
 
+      // 遍历所有卡盒：引入休眠机制与按需阴影计算
       boxesRef.current.forEach((boxData) => {
         const isSelected = String(boxData.workId) === String(selectedIdRef.current);
         const mesh = boxData.mesh;
 
         if (isSelected) {
-          const breatheY = Math.sin(t * 1.6) * 0.004;
-          const breatheRot = Math.sin(t * 1.2) * 0.015;
+          const breatheY = Math.sin(t * 1.6) * 0.0035;
+          const breatheRot = Math.sin(t * 1.2) * 0.012;
 
           boxData.targetPos.set(boxData.baseX, -0.05 + breatheY, 0.22);
           boxData.targetRot.set(-0.04, 0.35 + breatheRot, 0);
+          boxData.isSleeping = false;
+          isSceneMoving = true;
         } else {
           boxData.targetPos.set(boxData.baseX, -0.08, 0);
           boxData.targetRot.set(0, 0, 0);
         }
 
-        mesh.position.lerp(boxData.targetPos, 0.1);
-        mesh.rotation.x += (boxData.targetRot.x - mesh.rotation.x) * 0.1;
-        mesh.rotation.y += (boxData.targetRot.y - mesh.rotation.y) * 0.1;
-        mesh.rotation.z += (boxData.targetRot.z - mesh.rotation.z) * 0.1;
+        const dist = mesh.position.distanceTo(boxData.targetPos);
+        if (dist > 0.001 || !boxData.isSleeping) {
+          mesh.position.lerp(boxData.targetPos, 0.1);
+          mesh.rotation.x += (boxData.targetRot.x - mesh.rotation.x) * 0.1;
+          mesh.rotation.y += (boxData.targetRot.y - mesh.rotation.y) * 0.1;
+          mesh.rotation.z += (boxData.targetRot.z - mesh.rotation.z) * 0.1;
+
+          if (dist > 0.002) isSceneMoving = true;
+          if (dist < 0.0008 && !isSelected) {
+            boxData.isSleeping = true;
+          }
+        }
       });
+
+      // 仅在场景有移动过渡时触发重新生成阴影贴图，静止时保持冻结
+      if (isSceneMoving) {
+        renderer.shadowMap.needsUpdate = true;
+      }
 
       renderer.render(scene, camera);
     };
@@ -259,12 +291,11 @@ export const Stage3D: React.FC<Stage3DProps> = ({
     };
   }, []);
 
-  // 当 works 列表更新时，动态重建 3D 卡盒网格
+  // 当 works 列表或机种更新时，动态重建 3D 卡盒网格 (支持 FC 横盒与 GB 竖盒)
   useEffect(() => {
     if (!boxesGroupRef.current || !sceneRef.current) return;
     const group = boxesGroupRef.current;
 
-    // 清空现有网格
     while (group.children.length > 0) {
       const child = group.children[0] as THREE.Mesh;
       group.remove(child);
@@ -275,8 +306,11 @@ export const Stage3D: React.FC<Stage3DProps> = ({
     if (!works || works.length === 0) return;
 
     const textureLoader = new THREE.TextureLoader();
-    const boxW = 0.22;
-    const boxH = 0.28;
+
+    // 几何尺寸：FC 横盒 (宽 0.30, 高 0.20) vs GB 竖盒 (宽 0.22, 高 0.28)
+    const isFc = activePlatform === 'famicom';
+    const boxW = isFc ? 0.30 : 0.22;
+    const boxH = isFc ? 0.20 : 0.28;
     const boxD = 0.052;
     const boxGeo = new THREE.BoxGeometry(boxW, boxH, boxD);
 
@@ -287,7 +321,7 @@ export const Stage3D: React.FC<Stage3DProps> = ({
     });
 
     const total = works.length;
-    const spacing = 0.19;
+    const spacing = isFc ? 0.24 : 0.19;
     const centerIndex = (total - 1) / 2;
 
     const newBoxes: BoxMeshData[] = [];
@@ -344,11 +378,15 @@ export const Stage3D: React.FC<Stage3DProps> = ({
         baseX,
         targetPos: new THREE.Vector3(baseX, -0.08, 0),
         targetRot: new THREE.Euler(0, 0, 0),
+        isSleeping: false,
       });
     });
 
     boxesRef.current = newBoxes;
-  }, [works]);
+    if (rendererRef.current) {
+      rendererRef.current.shadowMap.needsUpdate = true;
+    }
+  }, [works, activePlatform]);
 
   // 背景切换联动
   useEffect(() => {
@@ -357,6 +395,9 @@ export const Stage3D: React.FC<Stage3DProps> = ({
       sceneRef.current.background = bgTextureSingleRef.current;
     } else if (viewMode === 'multi' && bgTextureMultiRef.current) {
       sceneRef.current.background = bgTextureMultiRef.current;
+    }
+    if (rendererRef.current) {
+      rendererRef.current.shadowMap.needsUpdate = true;
     }
   }, [viewMode]);
 

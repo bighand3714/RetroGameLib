@@ -4,7 +4,7 @@ import { DirectoryPanel } from './components/DirectoryPanel';
 import { DualScreenSimulator } from './components/DualScreenSimulator';
 import { VariantModal } from './components/VariantModal';
 import { ManualModal } from './components/ManualModal';
-import { GAME_CATALOG, GameWork } from './data/games';
+import { GAME_CATALOG, FAMICOM_CATALOG, getCatalogByPlatform, GameWork } from './data/games';
 import './styles/index.css';
 
 export const App: React.FC = () => {
@@ -45,6 +45,12 @@ export const App: React.FC = () => {
       } catch (err) {
         console.warn('[Vitrine] SQLite query failed, using static fallback:', err);
       }
+    }
+    // 纯前端或 IPC 连接前降级：按平台载入真实预设
+    const fallback = getCatalogByPlatform(platId);
+    setWorks(fallback);
+    if (fallback.length > 0) {
+      setSelectedId(String(fallback[0].id));
     }
   }, []);
 
@@ -171,6 +177,7 @@ export const App: React.FC = () => {
     <div style={{ width: '100%', height: '100%', position: 'relative', overflow: 'hidden' }}>
       <Stage3D
         works={works}
+        activePlatform={activePlatform}
         viewMode={viewMode}
         aspectRatio={16 / 9}
         selectedId={selectedId}
