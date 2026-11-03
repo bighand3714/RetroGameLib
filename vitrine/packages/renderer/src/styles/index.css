@@ -1,0 +1,41 @@
+:root {
+  --bg-color: #0A0807;
+  --text-main: #F4EFEA;
+  --text-muted: rgba(220, 208, 194, 0.72);
+  --accent-amber: #E8A75D;
+  --glass-bg: linear-gradient(155deg, rgba(40, 31, 24, 0.65) 0%, rgba(16, 13, 10, 0.82) 100%);
+  --glass-border: rgba(255, 235, 205, 0.08);
+}
+
+.glass-panel {
+  background: var(--glass-bg);
+  backdrop-filter: blur(24px) saturate(1.2);
+  -webkit-backdrop-filter: blur(24px) saturate(1.2);
+  border: 1px solid var(--glass-border);
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.7), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+}
+
+.mono {
+  font-family: 'Cascadia Mono', 'JetBrains Mono', Consolas, monospace;
+}
+
+.serif {
+  font-family: 'Noto Serif SC', 'STZhongsong', Georgia, serif;
+}
+
+/* 按钮图标胶囊样式 */
+.btn-glyph {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 5px;
+  border-radius: 10px;
+  background: rgba(255, 244, 228, 0.14);
+  border: 1px solid rgba(255, 238, 214, 0.3);
+  font-family: 'Cascadia Mono', monospace;
+  font-size: 11px;
+  font-weight: 600;
+  color: #F6EFE6;
+}

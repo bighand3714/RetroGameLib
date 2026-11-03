@@ -1,0 +1,21 @@
+{
+  "name": "@vitrine/desktop",
+  "version": "0.1.0",
+  "private": true,
+  "main": "./dist/main/index.js",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "dev": "tsc -p tsconfig.json && electron ./dist/main/index.js",
+    "start": "electron ./dist/main/index.js"
+  },
+  "dependencies": {
+    "@vitrine/core": "workspace:*",
+    "better-sqlite3": "^11.8.1"
+  },
+  "devDependencies": {
+    "@types/better-sqlite3": "^7.6.12",
+    "@types/node": "^22.13.9",
+    "electron": "^35.0.0",
+    "typescript": "^5.7.3"
+  }
+}
