@@ -4,6 +4,7 @@ import { DirectoryPanel } from './components/DirectoryPanel';
 import { DualScreenSimulator } from './components/DualScreenSimulator';
 import { VariantModal } from './components/VariantModal';
 import { ManualModal } from './components/ManualModal';
+import { HallModal, PLATFORM_DATA } from './components/HallModal';
 import { GAME_CATALOG, FAMICOM_CATALOG, getCatalogByPlatform, GameWork } from './data/games';
 import './styles/index.css';
 
@@ -15,6 +16,7 @@ export const App: React.FC = () => {
   const [isDualSimulated, setIsDualSimulated] = useState<boolean>(false);
   const [isVariantOpen, setIsVariantOpen] = useState<boolean>(false);
   const [isManualOpen, setIsManualOpen] = useState<boolean>(false);
+  const [isHallOpen, setIsHallOpen] = useState<boolean>(false);
   const [isScanning, setIsScanning] = useState<boolean>(false);
 
   // 收藏集合
@@ -33,7 +35,6 @@ export const App: React.FC = () => {
         const rawWorks = await window.vitrine.getWorks(platId);
         if (rawWorks && rawWorks.length > 0) {
           setWorks(rawWorks);
-          // 同步收藏集合
           const favs = new Set<string>();
           rawWorks.forEach((w: any) => {
             if (w.isFavorite) favs.add(String(w.id));
@@ -104,11 +105,38 @@ export const App: React.FC = () => {
   // 键盘快捷键监听
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (isVariantOpen || isManualOpen) return;
+      if (isVariantOpen || isManualOpen || isHallOpen) return;
 
       if (e.key === 'F10') {
         e.preventDefault();
         setIsDualSimulated((prev) => !prev);
+        return;
+      }
+
+      // H 键：打开大厅全景模式 (Mockup 02)
+      if (e.key === 'h' || e.key === 'H') {
+        e.preventDefault();
+        setIsHallOpen(true);
+        return;
+      }
+
+      // Q 键 / PageUp：切换到上一机种展区
+      if (e.key === 'q' || e.key === 'Q' || e.key === 'PageUp') {
+        e.preventDefault();
+        const platformIds = PLATFORM_DATA.map((p) => p.id);
+        const curIdx = platformIds.indexOf(activePlatform);
+        const prevIdx = curIdx > 0 ? curIdx - 1 : platformIds.length - 1;
+        setActivePlatform(platformIds[prevIdx]);
+        return;
+      }
+
+      // E 键 / PageDown：切换到下一机种展区
+      if (e.key === 'e' || e.key === 'E' || e.key === 'PageDown') {
+        e.preventDefault();
+        const platformIds = PLATFORM_DATA.map((p) => p.id);
+        const curIdx = platformIds.indexOf(activePlatform);
+        const nextIdx = curIdx < platformIds.length - 1 ? curIdx + 1 : 0;
+        setActivePlatform(platformIds[nextIdx]);
         return;
       }
 
@@ -170,7 +198,7 @@ export const App: React.FC = () => {
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [selectedId, works, isVariantOpen, isManualOpen, toggleFavorite]);
+  }, [selectedId, works, activePlatform, isVariantOpen, isManualOpen, isHallOpen, toggleFavorite]);
 
   // 主屏 3D 展柜视图
   const primaryView = (
@@ -194,6 +222,7 @@ export const App: React.FC = () => {
           onToggleFavorite={toggleFavorite}
           activePlatform={activePlatform}
           onSelectPlatform={setActivePlatform}
+          onOpenHall={() => setIsHallOpen(true)}
           onRescan={handleRescan}
           isScanning={isScanning}
         />
@@ -239,6 +268,26 @@ export const App: React.FC = () => {
 
       {/* 右上角单行/多行切换钮与 RP Duo 双屏模拟钮 */}
       <div style={{ position: 'absolute', top: 28, right: 44, zIndex: 30, display: 'flex', gap: 10 }}>
+        <button
+          onClick={() => setIsHallOpen(true)}
+          className="glass-panel"
+          style={{
+            padding: '5px 14px',
+            borderRadius: 12,
+            background: 'rgba(232,167,93,0.18)',
+            border: '1px solid rgba(232,167,93,0.35)',
+            color: '#F0B875',
+            fontSize: 12,
+            fontWeight: 700,
+            cursor: 'pointer',
+            display: 'flex',
+            alignItems: 'center',
+            gap: 6,
+          }}
+        >
+          <span>🏛️ 展馆大厅 (H)</span>
+        </button>
+
         <div
           className="glass-panel"
           style={{ padding: '3px 4px', borderRadius: 16, display: 'flex', alignItems: 'center' }}
@@ -315,7 +364,7 @@ export const App: React.FC = () => {
           textShadow: '0 1px 4px rgba(0,0,0,0.85)',
         }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', gap: 20 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 18 }}>
           <div
             onClick={() => setIsVariantOpen(true)}
             style={{ display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer' }}
@@ -347,10 +396,16 @@ export const App: React.FC = () => {
             <span className="btn-glyph">Tab</span>
             <span>切换{viewMode === 'multi' ? '单行近景' : '多行排架'}</span>
           </div>
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            <span className="btn-glyph">Q</span>
+            <span className="btn-glyph">E</span>
+            <span>轮巡换展区</span>
+          </div>
         </div>
 
         <div className="mono" style={{ fontSize: 11, color: 'rgba(214,202,188,0.7)' }}>
-          SQLite 3.50+ WAL 引擎驱动 · Windows 16:9
+          按 H 打开大厅 · Q / E 切换机种 · Windows 16:9
         </div>
       </div>
 
@@ -364,6 +419,17 @@ export const App: React.FC = () => {
 
       {isManualOpen && activeGame && (
         <ManualModal game={activeGame} onClose={() => setIsManualOpen(false)} />
+      )}
+
+      {isHallOpen && (
+        <HallModal
+          currentPlatform={activePlatform}
+          onSelectPlatform={(platId) => {
+            setActivePlatform(platId);
+            setIsHallOpen(false);
+          }}
+          onClose={() => setIsHallOpen(false)}
+        />
       )}
     </div>
   );
@@ -380,6 +446,7 @@ export const App: React.FC = () => {
           onToggleFavorite={toggleFavorite}
           activePlatform={activePlatform}
           onSelectPlatform={setActivePlatform}
+          onOpenHall={() => setIsHallOpen(true)}
           onRescan={handleRescan}
           isScanning={isScanning}
         />

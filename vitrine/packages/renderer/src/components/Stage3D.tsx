@@ -1,6 +1,8 @@
 import React, { useEffect, useRef } from 'react';
 import * as THREE from 'three';
 import { GameWork } from '../data/games';
+import { generateProceduralCoverUrl } from '../utils/proceduralCover';
+import { PLATFORM_DATA } from './HallModal';
 import walnutPlate from '../assets/plate_walnut.jpg';
 import walnutZoomPlate from '../assets/plate_walnut_zoom.jpg';
 
@@ -46,6 +48,8 @@ export const Stage3D: React.FC<Stage3DProps> = ({
   selectedIdRef.current = selectedId;
   const viewModeRef = useRef<'multi' | 'single'>(viewMode);
   viewModeRef.current = viewMode;
+  const activePlatformRef = useRef<string>(activePlatform);
+  activePlatformRef.current = activePlatform;
 
   const onSelectRef = useRef(onSelect);
   onSelectRef.current = onSelect;
@@ -73,7 +77,6 @@ export const Stage3D: React.FC<Stage3DProps> = ({
 
     scene.background = viewMode === 'single' ? bgSingle : bgMulti;
 
-    // 动态 FOV
     const fv0 = 42;
     const curAspect = width / height;
     const targetFov =
@@ -85,7 +88,6 @@ export const Stage3D: React.FC<Stage3DProps> = ({
     camera.position.set(0.35, 0.08, viewMode === 'single' ? 1.55 : 2.5);
     cameraRef.current = camera;
 
-    // 渲染器配置：性能止血重点优化
     const renderer = new THREE.WebGLRenderer({
       antialias: true,
       alpha: false,
@@ -95,7 +97,6 @@ export const Stage3D: React.FC<Stage3DProps> = ({
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.75));
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-    // 关键止血：默认关闭每帧自动计算阴影贴图，仅在位移过渡期按需触发
     renderer.shadowMap.autoUpdate = false;
     renderer.shadowMap.needsUpdate = true;
 
@@ -184,7 +185,6 @@ export const Stage3D: React.FC<Stage3DProps> = ({
     renderer.domElement.addEventListener('mousemove', handlePointerMove);
     renderer.domElement.addEventListener('click', handleClick);
 
-    // 窗口尺寸自适应
     const handleResize = () => {
       if (!containerRef.current || !rendererRef.current || !cameraRef.current) return;
       const w = containerRef.current.clientWidth;
@@ -201,7 +201,7 @@ export const Stage3D: React.FC<Stage3DProps> = ({
     };
     window.addEventListener('resize', handleResize);
 
-    // 动画渲染主循环（带网格休眠与阴影动静分离）
+    // 动画渲染主循环
     let animId: number;
     let targetCameraX = 0.35;
     let targetCameraZ = viewMode === 'single' ? 1.55 : 2.5;
@@ -223,7 +223,6 @@ export const Stage3D: React.FC<Stage3DProps> = ({
         targetCameraZ = 2.45;
       }
 
-      // 相机平滑跟踪
       const camDiffX = targetCameraX - camera.position.x;
       const camDiffZ = targetCameraZ - camera.position.z;
       let isSceneMoving = Math.abs(camDiffX) > 0.002 || Math.abs(camDiffZ) > 0.002;
@@ -238,7 +237,6 @@ export const Stage3D: React.FC<Stage3DProps> = ({
         spotLightRef.current.position.x += (spotTargetX - spotLightRef.current.position.x) * 0.08;
       }
 
-      // 遍历所有卡盒：引入休眠机制与按需阴影计算
       boxesRef.current.forEach((boxData) => {
         const isSelected = String(boxData.workId) === String(selectedIdRef.current);
         const mesh = boxData.mesh;
@@ -270,7 +268,6 @@ export const Stage3D: React.FC<Stage3DProps> = ({
         }
       });
 
-      // 仅在场景有移动过渡时触发重新生成阴影贴图，静止时保持冻结
       if (isSceneMoving) {
         renderer.shadowMap.needsUpdate = true;
       }
@@ -291,7 +288,7 @@ export const Stage3D: React.FC<Stage3DProps> = ({
     };
   }, []);
 
-  // 当 works 列表或机种更新时，动态重建 3D 卡盒网格 (支持 FC 横盒与 GB 竖盒)
+  // 2. 阶段二重点：参数化卡盒几何体与多机种专属尺寸适配 (§4.4)
   useEffect(() => {
     if (!boxesGroupRef.current || !sceneRef.current) return;
     const group = boxesGroupRef.current;
@@ -306,12 +303,53 @@ export const Stage3D: React.FC<Stage3DProps> = ({
     if (!works || works.length === 0) return;
 
     const textureLoader = new THREE.TextureLoader();
+    const platInfo = PLATFORM_DATA.find((p) => p.id === activePlatform) || PLATFORM_DATA[1];
 
-    // 几何尺寸：FC 横盒 (宽 0.30, 高 0.20) vs GB 竖盒 (宽 0.22, 高 0.28)
-    const isFc = activePlatform === 'famicom';
-    const boxW = isFc ? 0.30 : 0.22;
-    const boxH = isFc ? 0.20 : 0.28;
-    const boxD = 0.052;
+    // 参数化盒体尺寸矩阵 (§4.4.1)
+    // GB: 竖纸盒 (0.22 x 0.28 x 0.052)
+    // FC: 横纸盒 (0.31 x 0.20 x 0.050)
+    // SFC: 日本原装高立盒 (0.21 x 0.36 x 0.058)
+    // GBA: 紧凑正方纸盒 (0.25 x 0.25 x 0.048)
+    // N64: 宽大厚重横盒 (0.35 x 0.25 x 0.062)
+    let boxW = 0.22;
+    let boxH = 0.28;
+    let boxD = 0.052;
+    let spacing = 0.19;
+
+    switch (activePlatform) {
+      case 'famicom':
+        boxW = 0.31;
+        boxH = 0.20;
+        boxD = 0.050;
+        spacing = 0.24;
+        break;
+      case 'sfc':
+        boxW = 0.21;
+        boxH = 0.36;
+        boxD = 0.058;
+        spacing = 0.19;
+        break;
+      case 'gba':
+        boxW = 0.25;
+        boxH = 0.25;
+        boxD = 0.048;
+        spacing = 0.21;
+        break;
+      case 'n64':
+        boxW = 0.35;
+        boxH = 0.25;
+        boxD = 0.062;
+        spacing = 0.27;
+        break;
+      case 'gb':
+      default:
+        boxW = 0.22;
+        boxH = 0.28;
+        boxD = 0.052;
+        spacing = 0.19;
+        break;
+    }
+
     const boxGeo = new THREE.BoxGeometry(boxW, boxH, boxD);
 
     const cardboardMat = new THREE.MeshStandardMaterial({
@@ -321,32 +359,51 @@ export const Stage3D: React.FC<Stage3DProps> = ({
     });
 
     const total = works.length;
-    const spacing = isFc ? 0.24 : 0.19;
     const centerIndex = (total - 1) / 2;
-
     const newBoxes: BoxMeshData[] = [];
 
     works.forEach((game, index) => {
       const defaultVariant = game.variants?.[game.defaultVariantIndex] || game.variants?.[0];
 
-      let frontMat = cardboardMat;
-      let sideMat = cardboardMat;
+      // 提取或生成正面贴图
+      let frontUrl = defaultVariant?.frontCover;
+      if (!frontUrl) {
+        frontUrl = generateProceduralCoverUrl({
+          titleZh: game.titleZh,
+          titleOriginal: game.titleOriginal,
+          platformId: activePlatform,
+          platformName: platInfo.name,
+          year: game.releaseYear,
+          accentColor: platInfo.accent,
+          isSpine: false,
+        });
+      }
+
+      // 提取或生成书脊贴图
+      let sideUrl = defaultVariant?.sideCover;
+      if (!sideUrl) {
+        sideUrl = generateProceduralCoverUrl({
+          titleZh: game.titleZh,
+          titleOriginal: game.titleOriginal,
+          platformId: activePlatform,
+          platformName: platInfo.name,
+          year: game.releaseYear,
+          accentColor: platInfo.accent,
+          isSpine: true,
+        });
+      }
+
+      const frontTex = textureLoader.load(frontUrl);
+      frontTex.colorSpace = THREE.SRGBColorSpace;
+      frontTex.generateMipmaps = true;
+      const frontMat = new THREE.MeshStandardMaterial({ map: frontTex, roughness: 0.38, metalness: 0.05 });
+
+      const sideTex = textureLoader.load(sideUrl);
+      sideTex.colorSpace = THREE.SRGBColorSpace;
+      sideTex.generateMipmaps = true;
+      const sideMat = new THREE.MeshStandardMaterial({ map: sideTex, roughness: 0.38, metalness: 0.05 });
+
       let backMat = cardboardMat;
-
-      if (defaultVariant?.frontCover) {
-        const frontTex = textureLoader.load(defaultVariant.frontCover);
-        frontTex.colorSpace = THREE.SRGBColorSpace;
-        frontTex.generateMipmaps = true;
-        frontMat = new THREE.MeshStandardMaterial({ map: frontTex, roughness: 0.38, metalness: 0.05 });
-      }
-
-      if (defaultVariant?.sideCover) {
-        const sideTex = textureLoader.load(defaultVariant.sideCover);
-        sideTex.colorSpace = THREE.SRGBColorSpace;
-        sideTex.generateMipmaps = true;
-        sideMat = new THREE.MeshStandardMaterial({ map: sideTex, roughness: 0.38, metalness: 0.05 });
-      }
-
       if (defaultVariant?.backCover) {
         const backTex = textureLoader.load(defaultVariant.backCover);
         backTex.colorSpace = THREE.SRGBColorSpace;
@@ -359,8 +416,8 @@ export const Stage3D: React.FC<Stage3DProps> = ({
         sideMat,      // -X (书脊)
         cardboardMat, // +Y
         cardboardMat, // -Y
-        frontMat,     // +Z (封面)
-        backMat,      // -Z (封底)
+        frontMat,     // +Z (正面)
+        backMat,      // -Z (背面)
       ];
 
       const mesh = new THREE.Mesh(boxGeo, materials);
@@ -388,7 +445,6 @@ export const Stage3D: React.FC<Stage3DProps> = ({
     }
   }, [works, activePlatform]);
 
-  // 背景切换联动
   useEffect(() => {
     if (!sceneRef.current) return;
     if (viewMode === 'single' && bgTextureSingleRef.current) {
