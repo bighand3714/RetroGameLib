@@ -3,6 +3,7 @@ export interface GameVariant {
   region: 'JP' | 'EN' | 'CHS' | 'CHT' | 'WORLD' | 'JU' | string;
   regionLabel: string;
   romCode: string;
+  fileName?: string;
   releaseDate: string;
   fileSize: string;
   crc32: string;
@@ -16,6 +17,7 @@ export interface GameVariant {
 
 export interface GameWork {
   id: string;
+  platformId?: string;
   titleZh: string;
   titleOriginal: string;
   releaseYear: number;

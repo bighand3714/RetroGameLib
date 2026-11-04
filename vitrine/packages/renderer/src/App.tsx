@@ -22,6 +22,7 @@ export const App: React.FC = () => {
   const [isScanning, setIsScanning] = useState<boolean>(false);
   const [isMuted, setIsMuted] = useState<boolean>(false);
   const [isAmbientOn, setIsAmbientOn] = useState<boolean>(false);
+  const [platformCounts, setPlatformCounts] = useState<Record<string, number>>({});
 
   // 收藏集合
   const [favorites, setFavorites] = useState<Set<string>>(() => {
@@ -62,6 +63,21 @@ export const App: React.FC = () => {
   useEffect(() => {
     loadWorksFromDB(activePlatform);
   }, [activePlatform, loadWorksFromDB]);
+
+  // 读取各平台真实作品数，用于展馆大厅卡片（避免 HallModal 硬编码）
+  useEffect(() => {
+    if (!window.vitrine?.getWorks) return;
+    window.vitrine
+      .getWorks()
+      .then((allWorks: any[]) => {
+        const counts: Record<string, number> = {};
+        for (const work of allWorks || []) {
+          if (work?.platformId) counts[work.platformId] = (counts[work.platformId] || 0) + 1;
+        }
+        setPlatformCounts(counts);
+      })
+      .catch(() => {});
+  }, []);
 
   // 重新扫描本地磁盘
   const handleRescan = async () => {
@@ -283,7 +299,7 @@ export const App: React.FC = () => {
               {activeGame.titleZh}
             </span>
             <span style={{ fontSize: 11, color: 'rgba(214,202,188,0.7)', marginLeft: 8 }}>
-              {activeGame.titleOriginal} · {activeGame.releaseYear}
+              {activeGame.titleOriginal} · {activeGame.releaseYear || '年份未知'}
             </span>
           </div>
         </div>
@@ -505,6 +521,7 @@ export const App: React.FC = () => {
       {isHallOpen && (
         <HallModal
           currentPlatform={activePlatform}
+          collectionCounts={platformCounts}
           onSelectPlatform={(platId) => {
             setActivePlatform(platId);
             setIsHallOpen(false);
@@ -518,7 +535,7 @@ export const App: React.FC = () => {
   // 副屏 触控查阅台内容
   const auxiliaryView = (
     <div style={{ width: '100%', height: '100%', padding: '16px 24px', display: 'flex', gap: 20 }}>
-      <div style={{ width: 400 }}>
+      <div style={{ width: 400, height: '100%' }}>
         <DirectoryPanel
           works={works}
           selectedId={selectedId}
@@ -530,6 +547,7 @@ export const App: React.FC = () => {
           onOpenHall={() => setIsHallOpen(true)}
           onRescan={handleRescan}
           isScanning={isScanning}
+          embedded
         />
       </div>
       <div

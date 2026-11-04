@@ -1,6 +1,6 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { PlatformDef, Work, Release, AssetRecord, AssetKind } from '../types/index.js';
+import { PlatformDef, AssetKind } from '../types/index.js';
 
 export interface ScannedRelease {
   fileName: string;
@@ -10,6 +10,11 @@ export interface ScannedRelease {
   titleZh: string;
   region: string;
   fileSize: number;
+  year?: number;
+  developer?: string;
+  publisher?: string;
+  synopsis?: string;
+  datGameName?: string;
   assets: {
     kind: AssetKind;
     filePath: string;
@@ -23,6 +28,9 @@ export interface ScannedWork {
   titleOriginal: string;
   sortTitle: string;
   year?: number;
+  developer?: string;
+  publisher?: string;
+  synopsis?: string;
   releases: ScannedRelease[];
 }
 
@@ -79,6 +87,28 @@ export const SUPPORTED_PLATFORMS: Record<string, PlatformDef> = {
   },
 };
 
+interface DatEntry {
+  gameName: string;
+  year?: number;
+  manufacturer?: string;
+  description?: string;
+}
+
+interface GamelistEntry {
+  name?: string;
+  description?: string;
+  year?: number;
+  developer?: string;
+  publisher?: string;
+  genre?: string;
+  players?: string;
+  rating?: string;
+  thumbnail?: string;
+  image?: string;
+  marquee?: string;
+  video?: string;
+}
+
 /**
  * 解析 ROM 文件名提取双语标题与发行地区
  * 示例: "Kaeru no Tame ni Kane wa Naru [钟为蛙鸣][JP].gb"
@@ -115,8 +145,173 @@ export function parseRomFileName(fileName: string): {
   };
 }
 
+function decodeXml(value: string): string {
+  return value
+    .replace(/&#x([0-9a-f]+);/gi, (_, hex: string) => String.fromCodePoint(parseInt(hex, 16)))
+    .replace(/&#(\d+);/g, (_, dec: string) => String.fromCodePoint(parseInt(dec, 10)))
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&amp;/g, '&');
+}
+
+function tagValue(body: string, tag: string): string | undefined {
+  const match = body.match(new RegExp(`<${tag}>([\\s\\S]*?)</${tag}>`, 'i'));
+  return match ? decodeXml(match[1].trim()) : undefined;
+}
+
 /**
- * 扫描指定平台的 ROM 与 media 媒体资源
+ * 读取 Skraper / Logiqx DAT（如 Family Computer.dat），建立
+ * 「ROM 文件名 → 游戏标准名 / 年份 / 厂商 / 简介」索引。
+ * 这是本地真实元数据的低成本来源，避免 UI 再显示硬编码假数据。
+ */
+function loadDatIndex(platformDir: string): Map<string, DatEntry> {
+  const index = new Map<string, DatEntry>();
+
+  let datFiles: string[] = [];
+  try {
+    datFiles = fs.readdirSync(platformDir).filter((name) => name.toLowerCase().endsWith('.dat'));
+  } catch {
+    return index;
+  }
+
+  for (const datFile of datFiles) {
+    let xml: string;
+    try {
+      xml = fs.readFileSync(path.join(platformDir, datFile), 'utf8');
+    } catch {
+      continue;
+    }
+
+    const gameRegex = /<game\b[^>]*\bname="([^"]*)"[^>]*>([\s\S]*?)<\/game>/gi;
+    let gameMatch: RegExpExecArray | null;
+    while ((gameMatch = gameRegex.exec(xml))) {
+      const gameName = decodeXml(gameMatch[1]);
+      const body = gameMatch[2];
+      const yearText = tagValue(body, 'year');
+      const year = yearText && /^\d{4}$/.test(yearText) ? Number.parseInt(yearText, 10) : undefined;
+
+      const entry: DatEntry = {
+        gameName,
+        year,
+        manufacturer: tagValue(body, 'manufacturer'),
+        description: tagValue(body, 'description'),
+      };
+
+      const romRegex = /<rom\b([^>]*?)\/?>/gi;
+      let romMatch: RegExpExecArray | null;
+      while ((romMatch = romRegex.exec(body))) {
+        const nameMatch = romMatch[1].match(/\bname="([^"]*)"/i);
+        if (nameMatch) {
+          index.set(decodeXml(nameMatch[1]), entry);
+        }
+      }
+    }
+  }
+
+  return index;
+}
+
+function isValidDatGameName(name: string | undefined): name is string {
+  if (!name) return false;
+  const normalized = name.trim().toLowerCase();
+  return normalized.length > 0 && !normalized.startsWith('zzz') && !normalized.includes('nongame');
+}
+
+/**
+ * 读取 Skyscraper / ES-DE 的 gamelist.xml，建立
+ * 「ROM 文件名 → 标题 / 年份 / 厂商 / 简介」索引。
+ * 与 .dat 互补：Skyscraper 有更准确的 release date、developer、description。
+ */
+function loadGamelistIndex(platformDir: string): Map<string, GamelistEntry> {
+  const index = new Map<string, GamelistEntry>();
+  const gamelistPath = path.join(platformDir, 'gamelist.xml');
+  if (!fs.existsSync(gamelistPath)) return index;
+
+  let xml: string;
+  try {
+    xml = fs.readFileSync(gamelistPath, 'utf8').replace(/^\uFEFF/, '');
+  } catch {
+    return index;
+  }
+
+  const gameRegex = /<game>([\s\S]*?)<\/game>/gi;
+  let gameMatch: RegExpExecArray | null;
+  while ((gameMatch = gameRegex.exec(xml))) {
+    const body = gameMatch[1];
+    const romPathValue = tagValue(body, 'path');
+    if (!romPathValue) continue;
+
+    // Skyscraper 可能写绝对路径或 ./ 相对路径，只取文件名匹配 ROM。
+    const fileName = path.basename(romPathValue.replace(/\\/g, '/'));
+    const releaseDate = tagValue(body, 'releasedate');
+    const year =
+      releaseDate && /^\d{4}/.test(releaseDate) ? Number.parseInt(releaseDate.slice(0, 4), 10) : undefined;
+
+    index.set(fileName, {
+      name: tagValue(body, 'name'),
+      description: tagValue(body, 'desc'),
+      year,
+      developer: tagValue(body, 'developer'),
+      publisher: tagValue(body, 'publisher'),
+      genre: tagValue(body, 'genre'),
+      players: tagValue(body, 'players'),
+      rating: tagValue(body, 'rating'),
+      thumbnail: tagValue(body, 'thumbnail'),
+      image: tagValue(body, 'image'),
+      marquee: tagValue(body, 'marquee'),
+      video: tagValue(body, 'video'),
+    });
+  }
+
+  return index;
+}
+
+/**
+ * 规范化 DAT 标准名，剥离 Shindou / Rumble / 修订号等尾缀，
+ * 让「Super Mario 64」和「Super Mario 64 - Shindou Edition」落入同一组。
+ */
+function normalizeDatGameName(name: string): string {
+  return name
+    .normalize('NFKC')
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .replace(/\s*[-:]\s*(shindou edition|rumble pak version|international version|rev(?:ision)?\s*[a-z0-9.]+|v\d+(?:\.\d+)*)\s*$/i, '')
+    .trim();
+}
+
+function pickDisplayTitle(releases: ScannedRelease[]): string {
+  const regionPriority: Record<string, number> = {
+    CHS: 0,
+    CHT: 1,
+    JP: 2,
+    EN: 3,
+    WORLD: 4,
+    JU: 5,
+    IQUE: 6,
+  };
+  const chinese = releases.filter((release) => /[\u4e00-\u9fff]/.test(release.titleZh));
+  const candidates = chinese.length > 0 ? chinese : releases;
+  return [...candidates].sort(
+    (a, b) => (regionPriority[a.region] ?? 99) - (regionPriority[b.region] ?? 99)
+  )[0]?.titleZh || releases[0]?.titleZh || '';
+}
+
+function summarize(text: string | undefined): string | undefined {
+  if (!text) return undefined;
+  const oneLine = text.replace(/\s+/g, ' ').trim();
+  if (!oneLine) return undefined;
+  return oneLine.length > 280 ? `${oneLine.slice(0, 277)}…` : oneLine;
+}
+
+/**
+ * 扫描指定平台的 ROM 与 media 媒体资源。
+ *
+ * 合并策略（对齐方案 §5.3 的本地可用部分）：
+ * 1. 同一 DAT 标准名 → 同一作品（解决 N64 美/日/神游拆分、宝可梦跨译名拆分）；
+ * 2. 同平台中文译名完全一致 → 同一作品（解决 Kirby / Zelda / SML2 跨区异名）；
+ * 3. 无 DAT 的平台（如 SFC）保留原来的中文译名合并。
  */
 export function scanPlatformDirectory(platformDir: string, platformId: string): ScannedWork[] {
   if (!fs.existsSync(platformDir)) {
@@ -136,6 +331,8 @@ export function scanPlatformDirectory(platformDir: string, platformId: string): 
 
   const mediaDir = path.join(platformDir, 'media');
   const hasMedia = fs.existsSync(mediaDir);
+  const datIndex = loadDatIndex(platformDir);
+  const gamelistIndex = loadGamelistIndex(platformDir);
 
   // 寻找所有可用媒体子目录
   const mediaFolders: { kind: AssetKind; subFolder: string; extFilter: string[] }[] = [
@@ -146,6 +343,14 @@ export function scanPlatformDirectory(platformDir: string, platformId: string): 
     { kind: 'ss', subFolder: 'screenshot', extFilter: ['.png', '.jpg', '.webp'] },
     { kind: 'fanart', subFolder: 'fanart', extFilter: ['.jpg', '.png', '.webp'] },
     { kind: 'manual', subFolder: 'manual', extFilter: ['.pdf', '.png'] },
+    // Skyscraper / ScreenScraper 扩展类型
+    { kind: 'wheel', subFolder: 'wheel', extFilter: ['.png', '.jpg', '.webp'] },
+    { kind: 'box_3d', subFolder: 'box3d', extFilter: ['.png', '.jpg', '.webp'] },
+    { kind: 'box_tex', subFolder: 'boxtexture', extFilter: ['.png', '.jpg', '.webp'] },
+    { kind: 'cart_tex', subFolder: 'supporttexture', extFilter: ['.png', '.jpg', '.webp'] },
+    { kind: 'sstitle', subFolder: 'screenshottitle', extFilter: ['.png', '.jpg', '.webp'] },
+    { kind: 'video', subFolder: 'videos', extFilter: ['.mp4', '.webm'] },
+    { kind: 'map', subFolder: 'maps', extFilter: ['.png', '.jpg', '.webp'] },
   ];
 
   // 扫描所有的 ROM 文件
@@ -156,12 +361,14 @@ export function scanPlatformDirectory(platformDir: string, platformId: string): 
     return platformDef.extensions.includes(ext);
   });
 
-  const worksMap = new Map<string, ScannedWork>();
+  const releases: ScannedRelease[] = [];
 
   for (const rom of romFiles) {
     const romPath = path.join(platformDir, rom.name);
     const stat = fs.statSync(romPath);
     const parsed = parseRomFileName(rom.name);
+    const dat = datIndex.get(rom.name);
+    const gamelist = gamelistIndex.get(rom.name);
 
     // 寻找匹配的媒体资产
     const assets: ScannedRelease['assets'] = [];
@@ -185,32 +392,101 @@ export function scanPlatformDirectory(platformDir: string, platformId: string): 
       }
     }
 
+    const titleOriginal = isValidDatGameName(dat?.gameName) ? dat!.gameName : parsed.titleOriginal;
+    let titleZh = parsed.titleZh;
+    // 无中文方括号的美版/日版裸名，用 DAT 标准名代替文件名中的区域尾缀。
+    if (!/[\u4e00-\u9fff]/.test(titleZh) && isValidDatGameName(dat?.gameName)) {
+      titleZh = dat!.gameName;
+    }
+
     const releaseItem: ScannedRelease = {
       fileName: rom.name,
       filePath: romPath,
       baseName: parsed.baseName,
-      titleOriginal: parsed.titleOriginal,
-      titleZh: parsed.titleZh,
+      titleOriginal,
+      titleZh,
       region: parsed.region,
       fileSize: stat.size,
+      year: dat?.year ?? gamelist?.year,
+      // Skyscraper 的 developer 往往比 DAT 的 manufacturer 更准确（后者常是发行商）
+      developer: gamelist?.developer ?? dat?.manufacturer,
+      publisher: dat?.manufacturer ?? gamelist?.publisher,
+      synopsis: isValidDatGameName(dat?.gameName)
+        ? summarize(dat?.description)
+        : summarize(gamelist?.description),
+      datGameName: isValidDatGameName(dat?.gameName) ? dat!.gameName : undefined,
       assets,
     };
 
-    // 以中文标题（或原标题）作为逻辑作品归一化键
-    // 使得同一款游戏的多区发行版（如 [JP] 与 [EN]）自动合并至同一逻辑作品
-    const workKey = `${platformId}::${parsed.titleZh}`;
-    if (!worksMap.has(workKey)) {
-      worksMap.set(workKey, {
-        platformId,
-        titleZh: parsed.titleZh,
-        titleOriginal: parsed.titleOriginal,
-        sortTitle: parsed.titleZh,
-        releases: [],
-      });
-    }
-
-    worksMap.get(workKey)!.releases.push(releaseItem);
+    releases.push(releaseItem);
   }
 
-  return Array.from(worksMap.values());
+  // 并查集：DAT 标准名、中文译名任一相同即合并。
+  const parent = releases.map((_, index) => index);
+  const find = (index: number): number => {
+    let current = index;
+    while (parent[current] !== current) {
+      parent[current] = parent[parent[current]];
+      current = parent[current];
+    }
+    return current;
+  };
+  const union = (a: number, b: number) => {
+    const rootA = find(a);
+    const rootB = find(b);
+    if (rootA !== rootB) parent[rootB] = rootA;
+  };
+
+  const datKeyToIndex = new Map<string, number>();
+  const zhKeyToIndex = new Map<string, number>();
+
+  releases.forEach((release, index) => {
+    if (release.datGameName) {
+      const key = normalizeDatGameName(release.datGameName);
+      if (key) {
+        const existing = datKeyToIndex.get(key);
+        if (existing !== undefined) union(index, existing);
+        else datKeyToIndex.set(key, index);
+      }
+    }
+    if (release.titleZh) {
+      const key = release.titleZh.trim();
+      if (key.length >= 2) {
+        const existing = zhKeyToIndex.get(key);
+        if (existing !== undefined) union(index, existing);
+        else zhKeyToIndex.set(key, index);
+      }
+    }
+  });
+
+  const groups = new Map<number, ScannedRelease[]>();
+  releases.forEach((release, index) => {
+    const root = find(index);
+    const group = groups.get(root);
+    if (group) group.push(release);
+    else groups.set(root, [release]);
+  });
+
+  return Array.from(groups.values()).map((group) => {
+    const displayTitle = pickDisplayTitle(group);
+    const datNames = group.map((release) => release.datGameName).filter(isValidDatGameName);
+    const titleOriginal = datNames[0] || group[0].titleOriginal;
+    const years = group.map((release) => release.year).filter((year): year is number => typeof year === 'number');
+    const publisher = group.find((release) => release.publisher)?.publisher;
+    const developer = group.find((release) => release.developer)?.developer;
+    const synopses = group.map((release) => release.synopsis).filter((text): text is string => Boolean(text));
+    const synopsis = synopses.sort((a, b) => b.length - a.length)[0];
+
+    return {
+      platformId,
+      titleZh: displayTitle,
+      titleOriginal,
+      sortTitle: displayTitle,
+      year: years.length > 0 ? Math.min(...years) : undefined,
+      developer: developer || publisher,
+      publisher,
+      synopsis,
+      releases: group,
+    };
+  });
 }

@@ -80,12 +80,14 @@ export const PLATFORM_DATA: PlatformInfo[] = [
 
 interface HallModalProps {
   currentPlatform: string;
+  collectionCounts?: Record<string, number>;
   onSelectPlatform: (platformId: string) => void;
   onClose: () => void;
 }
 
 export const HallModal: React.FC<HallModalProps> = ({
   currentPlatform,
+  collectionCounts,
   onSelectPlatform,
   onClose,
 }) => {
@@ -213,6 +215,7 @@ export const HallModal: React.FC<HallModalProps> = ({
         >
           {PLATFORM_DATA.map((p, idx) => {
             const isCurrent = p.id === currentPlatform;
+            const collectionCount = collectionCounts?.[p.id] ?? p.collectionCount;
             return (
               <div
                 key={p.id}
@@ -309,7 +312,7 @@ export const HallModal: React.FC<HallModalProps> = ({
                     }}
                   >
                     <span className="mono" style={{ fontSize: 11, color: '#FAF4EC', fontWeight: 600 }}>
-                      {p.collectionCount} 款藏品
+                      {collectionCount} 款藏品
                     </span>
                     <button
                       style={{

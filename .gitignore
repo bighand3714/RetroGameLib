@@ -1,4 +1,4 @@
-# Dependencies
+﻿# Dependencies
 node_modules/
 .pnpm-store/
 
@@ -18,6 +18,15 @@ release/
 .vite/
 .cache/
 
+# Skyscraper tool binaries + scraping cache/staging
+scraper/tools/
+cache/skyscraper/
+
+# Python / local secrets
+__pycache__/
+*.pyc
+.env
+
 # Runtime data & temp
 *.log
 temp/
@@ -26,3 +35,6 @@ coverage/
 # OS files
 .DS_Store
 Thumbs.db
+
+# ROM archive download (do not commit)
+roms.zip

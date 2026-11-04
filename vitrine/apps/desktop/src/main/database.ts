@@ -1,7 +1,14 @@
 import Database from 'better-sqlite3';
 import * as path from 'node:path';
 import * as fs from 'node:fs';
+import { crc32 } from 'node:zlib';
 import { SQL_INIT_SCHEMA, SUPPORTED_PLATFORMS, scanPlatformDirectory, ScannedWork } from '@vitrine/core';
+
+function formatBytes(bytes: number): string {
+  if (!bytes || bytes <= 0) return '—';
+  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
 
 export interface WorkRecord {
   id: number;
@@ -23,6 +30,7 @@ export interface WorkRecord {
     region: string;
     regionLabel: string;
     romCode: string;
+    fileName: string;
     releaseDate: string;
     fileSize: string;
     crc32: string;
@@ -42,6 +50,7 @@ export interface WorkRecord {
 export class VitrineDatabase {
   private db: Database.Database;
   private romsDir: string;
+  private storageRootId = 0;
 
   constructor(dbPath: string, romsDir: string) {
     this.romsDir = romsDir;
@@ -49,6 +58,24 @@ export class VitrineDatabase {
     this.db.pragma('journal_mode = WAL');
     this.db.pragma('synchronous = NORMAL');
     this.initSchema();
+    this.storageRootId = this.ensureStorageRoot();
+  }
+
+  private ensureStorageRoot(): number {
+    const uri = `file:///${this.romsDir.replace(/\\/g, '/')}`;
+    const existing = this.db.prepare(`SELECT id FROM storage_roots WHERE uri = ?`).get(uri) as
+      | { id: number }
+      | undefined;
+    if (existing) return existing.id;
+
+    const result = this.db
+      .prepare(
+        `INSERT INTO storage_roots (
+          kind, uri, display_name, permission_ok, last_scanned_at, created_at
+        ) VALUES ('fs', ?, 'VITRINE ROM Library', 1, datetime('now'), datetime('now'))`
+      )
+      .run(uri);
+    return Number(result.lastInsertRowid);
   }
 
   private initSchema() {
@@ -106,6 +133,20 @@ export class VitrineDatabase {
       )
     `);
 
+    const updateWork = this.db.prepare(`
+      UPDATE works SET
+        title_alt = @titleAlt,
+        sort_title = @sortTitle,
+        year = @year,
+        developer = @developer,
+        publisher = @publisher,
+        synopsis = @synopsis,
+        updated_at = datetime('now')
+      WHERE id = @id
+    `);
+
+    const deleteFts = this.db.prepare(`DELETE FROM works_fts WHERE rowid = ?`);
+
     const insertFts = this.db.prepare(`
       INSERT INTO works_fts (rowid, title, title_alt, publisher, developer)
       VALUES (@rowid, @title, @titleAlt, @publisher, @developer)
@@ -116,6 +157,16 @@ export class VitrineDatabase {
         work_id, region, language, version, edition_title, is_default, disc_count
       ) VALUES (
         @workId, @region, @language, @version, @editionTitle, @isDefault, 1
+      )
+    `);
+
+    const insertFile = this.db.prepare(`
+      INSERT INTO files (
+        release_id, storage_root_id, locator, file_name, file_size,
+        crc32, disc_index, is_missing, scanned_at
+      ) VALUES (
+        @releaseId, @rootId, @locator, @fileName, @fileSize,
+        @crc32, 1, 0, datetime('now')
       )
     `);
 
@@ -144,36 +195,46 @@ export class VitrineDatabase {
 
           if (existing) {
             workId = existing.id;
+            updateWork.run({
+              id: workId,
+              titleAlt: w.titleOriginal,
+              sortTitle: w.sortTitle,
+              year: w.year ?? null,
+              developer: w.developer ?? '',
+              publisher: w.publisher ?? '',
+              synopsis: w.synopsis ?? `${w.titleZh} (${w.titleOriginal})，典藏复古实体藏品。`,
+            });
           } else {
-            const yearGuess = w.titleZh.includes('19') ? parseInt(w.titleZh.match(/\b(19\d\d)\b/)?.[1] || '1990') : 1990;
-            const res = insertWork.run({
+            const result = insertWork.run({
               platformId: w.platformId,
               title: w.titleZh,
               titleAlt: w.titleOriginal,
               sortTitle: w.sortTitle,
-              year: yearGuess,
-              developer: '任天堂 (Nintendo)',
-              publisher: '任天堂 (Nintendo)',
-              synopsis: `${w.titleZh} (${w.titleOriginal})，典藏复古实体藏品。`,
+              year: w.year ?? null,
+              developer: w.developer ?? '',
+              publisher: w.publisher ?? '',
+              synopsis: w.synopsis ?? `${w.titleZh} (${w.titleOriginal})，典藏复古实体藏品。`,
             });
-            workId = Number(res.lastInsertRowid);
-
-            insertFts.run({
-              rowid: workId,
-              title: w.titleZh,
-              titleAlt: w.titleOriginal,
-              publisher: '任天堂 (Nintendo)',
-              developer: '任天堂 (Nintendo)',
-            });
+            workId = Number(result.lastInsertRowid);
           }
 
-          // 清理旧版本防止重复累加
+          // 同步 FTS（独立 FTS 表没有触发器，重扫时必须显式删除+重建）
+          deleteFts.run(workId);
+          insertFts.run({
+            rowid: workId,
+            title: w.titleZh,
+            titleAlt: w.titleOriginal,
+            publisher: w.publisher ?? '',
+            developer: w.developer ?? '',
+          });
+
+          // 清理旧版本/资产/文件，防止重复累加（files 通过 release 级联删除）
           this.db.prepare(`DELETE FROM releases WHERE work_id = ?`).run(workId);
           this.db.prepare(`DELETE FROM assets WHERE work_id = ?`).run(workId);
 
           for (let i = 0; i < w.releases.length; i++) {
             const rel = w.releases[i];
-            const relRes = insertRelease.run({
+            const relResult = insertRelease.run({
               workId,
               region: rel.region,
               language: rel.region === 'CHS' || rel.region === 'CHT' ? 'zh' : 'ja',
@@ -181,7 +242,17 @@ export class VitrineDatabase {
               editionTitle: rel.region,
               isDefault: i === 0 ? 1 : 0,
             });
-            const releaseId = Number(relRes.lastInsertRowid);
+            const releaseId = Number(relResult.lastInsertRowid);
+
+            insertFile.run({
+              releaseId,
+              rootId: this.storageRootId,
+              locator: rel.filePath,
+              fileName: rel.fileName,
+              fileSize: rel.fileSize,
+              // 真实的物理文件 CRC32（zip 压缩包也按文件字节计算，UI 明确写“文件 CRC32”）
+              crc32: crc32(fs.readFileSync(rel.filePath)).toString(16).padStart(8, '0').toUpperCase(),
+            });
 
             for (const asset of rel.assets) {
               insertAsset.run({
@@ -197,6 +268,10 @@ export class VitrineDatabase {
 
       tx(scannedWorks);
     }
+
+    this.db
+      .prepare(`UPDATE storage_roots SET last_scanned_at = datetime('now') WHERE id = ?`)
+      .run(this.storageRootId);
   }
 
   /**
@@ -222,10 +297,17 @@ export class VitrineDatabase {
 
     const getReleasesStmt = this.db.prepare(`SELECT * FROM releases WHERE work_id = ? ORDER BY id ASC`);
     const getAssetsStmt = this.db.prepare(`SELECT * FROM assets WHERE work_id = ?`);
+    const getFilesStmt = this.db.prepare(`
+      SELECT f.*, r.work_id
+      FROM files f
+      JOIN releases r ON r.id = f.release_id
+      WHERE r.work_id = ?
+    `);
 
     return rawWorks.map((rw) => {
       const releases = getReleasesStmt.all(rw.id) as any[];
       const assets = getAssetsStmt.all(rw.id) as any[];
+      const files = getFilesStmt.all(rw.id) as any[];
 
       // 提取通用资产
       const fanartAsset = assets.find((a) => a.kind === 'fanart');
@@ -243,6 +325,7 @@ export class VitrineDatabase {
                           assets.find((a) => a.kind === 'cart');
         const manualAsset = assets.find((a) => a.release_id === rel.id && a.kind === 'manual') ||
                             assets.find((a) => a.kind === 'manual');
+        const fileRecord = files.find((file) => file.release_id === rel.id);
 
         const regionLabels: Record<string, string> = {
           JP: '日版 · 原版',
@@ -251,22 +334,25 @@ export class VitrineDatabase {
           CHS: '简体汉化版',
           CHT: '繁体中文版',
           JU: '日美双版',
+          IQUE: '神游官方版',
         };
 
         return {
           id: `${rw.id}-${rel.id}`,
           region: rel.region,
           regionLabel: regionLabels[rel.region] || `${rel.region} 版`,
-          romCode: `DMG-${rel.region}-${rw.id}`,
-          releaseDate: rw.year ? `${rw.year}-01-01` : '1990-01-01',
-          fileSize: '512 KB',
-          crc32: '8BD09C34',
+          // 没有 DAT 序列号时不伪造；UI 显示“—”与真实文件名。
+          romCode: '',
+          fileName: fileRecord?.file_name || '',
+          releaseDate: rw.year ? String(rw.year) : '',
+          fileSize: fileRecord ? formatBytes(fileRecord.file_size) : '—',
+          crc32: fileRecord?.crc32 || '—',
           frontCover: coverAsset?.source_locator || '',
           sideCover: sideAsset?.source_locator || '',
           backCover: backAsset?.source_locator || '',
           cartridge: cartAsset?.source_locator || coverAsset?.source_locator || '',
           manualPdf: manualAsset?.source_locator || '',
-          description: `${rw.title} [${rel.region}] 实体包装复刻版。`,
+          description: `${rw.title} · ${rel.region}`,
         };
       });
 
@@ -276,11 +362,11 @@ export class VitrineDatabase {
         titleZh: rw.title,
         titleOriginal: rw.title_alt,
         sortTitle: rw.sort_title,
-        releaseYear: rw.year || 1990,
-        developer: rw.developer,
-        publisher: rw.publisher,
-        genre: rw.genres || '经典复古',
-        subInfo: `${rw.year || 1990} · ${releases.map((r) => r.region).join(' / ')}`,
+        releaseYear: rw.year || 0,
+        developer: rw.developer || '',
+        publisher: rw.publisher || '',
+        genre: rw.genres && rw.genres !== '[]' ? rw.genres : '',
+        subInfo: `${rw.year || '年份未知'} · ${releases.map((r) => r.region).join(' / ')}`,
         isFavorite: Boolean(rw.is_favorite),
         hasMap: Boolean(mapAsset),
         badge: releases.length > 1 ? `${releases.length} 版` : undefined,

@@ -16,7 +16,16 @@ interface DirectoryPanelProps {
   onOpenHall: () => void;
   onRescan?: () => void;
   isScanning?: boolean;
+  embedded?: boolean;
 }
+
+const PLATFORM_SHORT_NAMES: Record<string, string> = {
+  famicom: 'FC',
+  gb: 'GB',
+  sfc: 'SFC',
+  n64: 'N64',
+  gba: 'GBA',
+};
 
 export const DirectoryPanel: React.FC<DirectoryPanelProps> = ({
   works,
@@ -29,6 +38,7 @@ export const DirectoryPanel: React.FC<DirectoryPanelProps> = ({
   onOpenHall,
   onRescan,
   isScanning,
+  embedded = false,
 }) => {
   const [filterMode, setFilterMode] = useState<'all' | 'fav' | 'multi'>('all');
   const [sortAsc, setSortAsc] = useState<boolean>(true);
@@ -59,11 +69,12 @@ export const DirectoryPanel: React.FC<DirectoryPanelProps> = ({
     <div
       className="glass-panel"
       style={{
-        position: 'absolute',
-        left: 44,
-        top: 60,
-        bottom: 56,
-        width: 446,
+        position: embedded ? 'relative' : 'absolute',
+        left: embedded ? undefined : 44,
+        top: embedded ? undefined : 60,
+        bottom: embedded ? undefined : 56,
+        width: embedded ? '100%' : 446,
+        height: embedded ? '100%' : undefined,
         borderRadius: 24,
         padding: '20px 20px 18px',
         display: 'flex',
@@ -165,7 +176,7 @@ export const DirectoryPanel: React.FC<DirectoryPanelProps> = ({
                   display: 'inline-block',
                 }}
               />
-              <span>{plat.name.split(' ')[0]}</span>
+              <span>{PLATFORM_SHORT_NAMES[plat.id] || plat.name}</span>
             </button>
           );
         })}

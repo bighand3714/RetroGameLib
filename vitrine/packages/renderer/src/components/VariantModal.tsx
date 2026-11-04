@@ -245,8 +245,8 @@ export const VariantModal: React.FC<VariantModalProps> = ({ game, onClose, onOpe
                   >
                     {v.regionLabel}
                   </div>
-                  <div className="mono" style={{ fontSize: 11, color: '#E8A75D', marginTop: 2 }}>
-                    {v.romCode}
+                  <div className="mono" style={{ fontSize: 11, color: '#E8A75D', marginTop: 2, maxWidth: 150, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }} title={v.fileName || v.romCode}>
+                    {v.fileName || v.romCode || '—'}
                   </div>
                 </div>
               </div>
@@ -291,21 +291,36 @@ export const VariantModal: React.FC<VariantModalProps> = ({ game, onClose, onOpe
               paddingLeft: 20,
             }}
           >
-            <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12 }}>
               <span style={{ color: 'rgba(214,202,188,0.6)' }}>发行日期：</span>
-              <span style={{ color: '#FAF4EC' }}>{activeVariant.releaseDate}</span>
+              <span style={{ color: '#FAF4EC' }}>{activeVariant.releaseDate || '—'}</span>
             </div>
-            <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12 }}>
               <span style={{ color: 'rgba(214,202,188,0.6)' }}>ROM 体积：</span>
-              <span style={{ color: '#FAF4EC' }}>{activeVariant.fileSize}</span>
+              <span style={{ color: '#FAF4EC' }}>{activeVariant.fileSize || '—'}</span>
             </div>
-            <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-              <span style={{ color: 'rgba(214,202,188,0.6)' }}>CRC32 校验：</span>
-              <span style={{ color: '#E8A75D' }}>{activeVariant.crc32}</span>
+            <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12 }}>
+              <span style={{ color: 'rgba(214,202,188,0.6)' }}>文件 CRC32：</span>
+              <span style={{ color: '#E8A75D' }}>{activeVariant.crc32 || '—'}</span>
             </div>
-            <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12 }}>
               <span style={{ color: 'rgba(214,202,188,0.6)' }}>开发 / 发行：</span>
-              <span style={{ color: '#FAF4EC' }}>{game.publisher}</span>
+              <span style={{ color: '#FAF4EC' }}>{game.publisher || '—'}</span>
+            </div>
+            <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12 }}>
+              <span style={{ color: 'rgba(214,202,188,0.6)', flexShrink: 0 }}>ROM 文件：</span>
+              <span
+                title={activeVariant.fileName || activeVariant.romCode || '—'}
+                style={{
+                  color: '#FAF4EC',
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
+                  whiteSpace: 'nowrap',
+                  textAlign: 'right',
+                }}
+              >
+                {activeVariant.fileName || activeVariant.romCode || '—'}
+              </span>
             </div>
           </div>
         </div>

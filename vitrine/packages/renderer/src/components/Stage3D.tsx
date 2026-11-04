@@ -1,6 +1,6 @@
 import React, { useEffect, useRef } from 'react';
 import * as THREE from 'three';
-import { GameWork } from '../data/games';
+import { GameWork, GameVariant } from '../data/games';
 import { generateProceduralCoverUrl } from '../utils/proceduralCover';
 import { PLATFORM_DATA } from './HallModal';
 import { sound } from '../utils/audioEngine';
@@ -18,7 +18,6 @@ function getProceduralPaperBumpTexture(): THREE.CanvasTexture {
   if (ctx) {
     const imgData = ctx.createImageData(128, 128);
     for (let i = 0; i < imgData.data.length; i += 4) {
-      // 细致温润的造纸纤维起伏
       const val = 128 + Math.floor((Math.random() - 0.5) * 32);
       imgData.data[i] = val;
       imgData.data[i + 1] = val;
@@ -47,18 +46,62 @@ interface Stage3DProps {
 
 interface BoxMeshData {
   workId: string;
+  variantId: string;
+  variantIndex: number;
   mesh: THREE.Mesh;
   targetPos: THREE.Vector3;
   targetRot: THREE.Euler;
   baseX: number;
+  rowTop: number;
+  boxHeight: number;
   isSleeping: boolean;
+}
+
+// 方案 §4.3.1：三层无栏杆胡桃木层板（层间距压紧，接近实体书架）
+const SHELF_TOPS = [0.18, -0.21, -0.60];
+const SHELF_DEPTH = 0.55;
+const SPINE_ROTATION = Math.PI / 2;
+
+function makeVariantFallback(work: GameWork, index: number): GameVariant {
+  const isSpine = false;
+  return {
+    id: `${work.id}-fallback-${index}`,
+    region: 'WORLD',
+    regionLabel: '世界版',
+    romCode: '',
+    fileName: '',
+    releaseDate: '',
+    fileSize: '',
+    crc32: '',
+    frontCover: generateProceduralCoverUrl({
+      titleZh: work.titleZh,
+      titleOriginal: work.titleOriginal,
+      platformId: work.platformId || 'unknown',
+      platformName: work.platformId || 'ARCHIVE',
+      year: work.releaseYear,
+      accentColor: '#E8A75D',
+      isSpine,
+    }),
+    sideCover: generateProceduralCoverUrl({
+      titleZh: work.titleZh,
+      titleOriginal: work.titleOriginal,
+      platformId: work.platformId || 'unknown',
+      platformName: work.platformId || 'ARCHIVE',
+      year: work.releaseYear,
+      accentColor: '#E8A75D',
+      isSpine: true,
+    }),
+    backCover: '',
+    cartridge: '',
+    manualPdf: '',
+    description: '',
+  };
 }
 
 export const Stage3D: React.FC<Stage3DProps> = ({
   works,
   activePlatform,
   viewMode,
-  aspectRatio,
   selectedId,
   onSelect,
   onOpenVariant,
@@ -72,6 +115,7 @@ export const Stage3D: React.FC<Stage3DProps> = ({
   const bgTextureMultiRef = useRef<THREE.Texture | null>(null);
   const bgTextureSingleRef = useRef<THREE.Texture | null>(null);
   const boxesGroupRef = useRef<THREE.Group | null>(null);
+  const shelfObjectsRef = useRef<THREE.Object3D[]>([]);
 
   const selectedIdRef = useRef<string>(selectedId);
   selectedIdRef.current = selectedId;
@@ -85,7 +129,7 @@ export const Stage3D: React.FC<Stage3DProps> = ({
   const onOpenVariantRef = useRef(onOpenVariant);
   onOpenVariantRef.current = onOpenVariant;
 
-  // 1. 初始化场景基础（相机、灯光、背景、渲染器）
+  // 1. 初始化场景基础（相机、灯光、三层背景、渲染器）
   useEffect(() => {
     if (!containerRef.current) return;
     const container = containerRef.current;
@@ -104,7 +148,7 @@ export const Stage3D: React.FC<Stage3DProps> = ({
     bgSingle.colorSpace = THREE.SRGBColorSpace;
     bgTextureSingleRef.current = bgSingle;
 
-    scene.background = viewMode === 'single' ? bgSingle : bgMulti;
+    scene.background = bgMulti;
 
     const fv0 = 42;
     const curAspect = width / height;
@@ -114,7 +158,7 @@ export const Stage3D: React.FC<Stage3DProps> = ({
       (180 / Math.PI);
 
     const camera = new THREE.PerspectiveCamera(targetFov, curAspect, 0.05, 50);
-    camera.position.set(0.35, 0.08, viewMode === 'single' ? 1.55 : 2.5);
+    camera.position.set(0.42, -0.18, 2.35);
     cameraRef.current = camera;
 
     const renderer = new THREE.WebGLRenderer({
@@ -128,21 +172,18 @@ export const Stage3D: React.FC<Stage3DProps> = ({
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     renderer.shadowMap.autoUpdate = false;
     renderer.shadowMap.needsUpdate = true;
-
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.05;
     rendererRef.current = renderer;
-
     container.appendChild(renderer.domElement);
 
     // 物理布光
-    const ambientLight = new THREE.AmbientLight(0xffeedd, 0.6);
-    scene.add(ambientLight);
+    scene.add(new THREE.AmbientLight(0xffeedd, 0.55));
 
-    const spotLight = new THREE.SpotLight(0xfff1db, 4.8);
-    spotLight.position.set(0.4, 2.4, 1.8);
+    const spotLight = new THREE.SpotLight(0xfff1db, 4.6);
+    spotLight.position.set(0.42, 2.4, 2.1);
     spotLight.angle = Math.PI / 4.8;
-    spotLight.penumbra = 0.6;
+    spotLight.penumbra = 0.62;
     spotLight.castShadow = true;
     spotLight.shadow.mapSize.width = 1024;
     spotLight.shadow.mapSize.height = 1024;
@@ -150,27 +191,23 @@ export const Stage3D: React.FC<Stage3DProps> = ({
     scene.add(spotLight);
     spotLightRef.current = spotLight;
 
-    const rimLight = new THREE.DirectionalLight(0xffaa55, 1.3);
+    const rimLight = new THREE.DirectionalLight(0xffaa55, 1.15);
     rimLight.position.set(3, 1.5, -0.8);
     scene.add(rimLight);
 
-    const fillLight = new THREE.DirectionalLight(0xd9c0a3, 0.4);
+    const fillLight = new THREE.DirectionalLight(0xd9c0a3, 0.35);
     fillLight.position.set(-2, 0.5, 1.5);
     scene.add(fillLight);
 
-    // 北美黑胡桃木平整层板
-    const shelfGeo = new THREE.BoxGeometry(10.0, 0.038, 0.55);
+    // 方案 §4.3.1：三块无栏杆胡桃木层板 + 每层 2700K 灯带
+    const shelfGeo = new THREE.BoxGeometry(10.0, 0.035, SHELF_DEPTH);
+    shelfGeo.userData.shared = true;
     const shelfMat = new THREE.MeshStandardMaterial({
       color: 0x1f140e,
       roughness: 0.68,
       metalness: 0.08,
     });
-    const shelfMesh = new THREE.Mesh(shelfGeo, shelfMat);
-    shelfMesh.position.set(0.35, -0.22, 0);
-    shelfMesh.receiveShadow = true;
-    scene.add(shelfMesh);
 
-    // 2700K 线性暖光内嵌灯带 (§4.3.1)
     const ledGeo = new THREE.BoxGeometry(10.0, 0.005, 0.012);
     const ledMat = new THREE.MeshStandardMaterial({
       color: 0xffffff,
@@ -178,16 +215,26 @@ export const Stage3D: React.FC<Stage3DProps> = ({
       emissiveIntensity: 3.6,
       roughness: 0.2,
     });
-    const ledMesh = new THREE.Mesh(ledGeo, ledMat);
-    ledMesh.position.set(0.35, -0.237, 0.24);
-    scene.add(ledMesh);
 
-    // 层架下沿柔和漫射射灯
-    const shelfDownLight = new THREE.PointLight(0xffa23a, 1.4, 2.0);
-    shelfDownLight.position.set(0.35, -0.27, 0.25);
-    scene.add(shelfDownLight);
+    for (const top of SHELF_TOPS) {
+      const shelfMesh = new THREE.Mesh(shelfGeo, shelfMat);
+      shelfMesh.position.set(0.42, top - 0.0175, 0);
+      shelfMesh.receiveShadow = true;
+      shelfMesh.userData.shelfTop = top;
+      scene.add(shelfMesh);
+      shelfObjectsRef.current.push(shelfMesh);
 
-    // 卡盒 Group 容器
+      const ledMesh = new THREE.Mesh(ledGeo, ledMat);
+      ledMesh.position.set(0.42, top - 0.034, SHELF_DEPTH / 2 - 0.02);
+      ledMesh.userData.shelfTop = top;
+      scene.add(ledMesh);
+      shelfObjectsRef.current.push(ledMesh);
+
+      const shelfDownLight = new THREE.PointLight(0xffa23a, 0.9, 2.2);
+      shelfDownLight.position.set(0.42, top - 0.16, 0.28);
+      scene.add(shelfDownLight);
+    }
+
     const boxesGroup = new THREE.Group();
     boxesGroupRef.current = boxesGroup;
     scene.add(boxesGroup);
@@ -203,12 +250,9 @@ export const Stage3D: React.FC<Stage3DProps> = ({
       mouse.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
       raycaster.setFromCamera(mouse, cameraRef.current);
 
-      const interactiveMeshes = boxesRef.current.map((b) => b.mesh);
+      const interactiveMeshes = boxesRef.current.map((box) => box.mesh);
       const intersects = raycaster.intersectObjects(interactiveMeshes, false);
-      if (intersects.length > 0) {
-        return intersects[0].object as THREE.Mesh;
-      }
-      return null;
+      return intersects.length > 0 ? (intersects[0].object as THREE.Mesh) : null;
     };
 
     const handlePointerMove = (event: MouseEvent) => {
@@ -245,81 +289,102 @@ export const Stage3D: React.FC<Stage3DProps> = ({
         (180 / Math.PI);
       cameraRef.current.updateProjectionMatrix();
       rendererRef.current.setSize(w, h);
-      renderer.shadowMap.needsUpdate = true;
+      rendererRef.current.shadowMap.needsUpdate = true;
     };
     window.addEventListener('resize', handleResize);
 
     // 动画渲染主循环
     let animId: number;
-    let targetCameraX = 0.35;
-    let targetCameraZ = viewMode === 'single' ? 1.55 : 2.5;
+    let targetCameraX = 0.42;
+    let targetCameraY = -0.18;
+    let targetCameraZ = 2.35;
 
     const animate = () => {
       animId = requestAnimationFrame(animate);
       const t = performance.now() * 0.001;
       const isSingle = viewModeRef.current === 'single';
 
-      const activeBoxData = boxesRef.current.find(
-        (b) => String(b.workId) === String(selectedIdRef.current)
+      const selectedBoxes = boxesRef.current.filter(
+        (box) => String(box.workId) === String(selectedIdRef.current)
       );
+      const selectedBox = selectedBoxes.find((box) => box.variantIndex === 0) || selectedBoxes[0];
 
-      if (isSingle && activeBoxData) {
-        targetCameraX = activeBoxData.baseX;
-        targetCameraZ = 1.45;
+      // 单行模式：只保留当前焦点所在的一层书架与盒体，其余层隐藏（方案 §4.3.2）
+      const singleRowTop = isSingle && selectedBox ? selectedBox.rowTop : null;
+      boxesRef.current.forEach((box) => {
+        box.mesh.visible =
+          !isSingle || singleRowTop === null || Math.abs(box.rowTop - singleRowTop) < 0.001;
+      });
+      shelfObjectsRef.current.forEach((object) => {
+        const shelfTop = object.userData.shelfTop as number | undefined;
+        object.visible =
+          !isSingle || singleRowTop === null || shelfTop === undefined || Math.abs(shelfTop - singleRowTop) < 0.001;
+      });
+
+      if (isSingle && selectedBox) {
+        targetCameraX = selectedBox.baseX;
+        targetCameraY = selectedBox.rowTop + selectedBox.boxHeight / 2;
+        targetCameraZ = 1.35;
       } else {
-        targetCameraX = 0.38;
-        targetCameraZ = 2.45;
+        targetCameraX = 0.42;
+        targetCameraY = -0.18;
+        targetCameraZ = 2.35;
       }
 
       const camDiffX = targetCameraX - camera.position.x;
+      const camDiffY = targetCameraY - camera.position.y;
       const camDiffZ = targetCameraZ - camera.position.z;
-      let isSceneMoving = Math.abs(camDiffX) > 0.002 || Math.abs(camDiffZ) > 0.002;
+      let isSceneMoving =
+        Math.abs(camDiffX) > 0.002 || Math.abs(camDiffY) > 0.002 || Math.abs(camDiffZ) > 0.002;
 
       camera.position.x += camDiffX * 0.08;
+      camera.position.y += camDiffY * 0.08;
       camera.position.z += camDiffZ * 0.08;
 
-      if (spotLightRef.current && activeBoxData) {
-        const spotTargetX = activeBoxData.mesh.position.x;
-        spotLightRef.current.target.position.set(spotTargetX, -0.06, 0.15);
+      if (spotLightRef.current && selectedBox) {
+        const spotTargetX = selectedBox.mesh.position.x;
+        const spotTargetY = selectedBox.rowTop + selectedBox.boxHeight * 0.45;
+        spotLightRef.current.target.position.set(spotTargetX, spotTargetY, 0.15);
         spotLightRef.current.target.updateMatrixWorld();
         spotLightRef.current.position.x += (spotTargetX - spotLightRef.current.position.x) * 0.08;
       }
 
       boxesRef.current.forEach((boxData) => {
-        const isSelected = String(boxData.workId) === String(selectedIdRef.current);
+        const selectedWork = String(boxData.workId) === String(selectedIdRef.current);
+        const isFocusedBox = selectedBox === boxData;
         const mesh = boxData.mesh;
+        const centerY = boxData.rowTop + boxData.boxHeight / 2;
 
-        if (isSelected) {
+        if (isFocusedBox) {
           const breatheY = Math.sin(t * 1.6) * 0.0035;
           const breatheRot = Math.sin(t * 1.2) * 0.012;
-
-          boxData.targetPos.set(boxData.baseX, -0.05 + breatheY, 0.22);
-          boxData.targetRot.set(-0.04, 0.35 + breatheRot, 0);
+          boxData.targetPos.set(boxData.baseX, centerY + 0.035 + breatheY, 0.24);
+          boxData.targetRot.set(-0.04, 0.08 + breatheRot, 0);
           boxData.isSleeping = false;
           isSceneMoving = true;
+        } else if (selectedWork) {
+          // 同一作品的其他区域版本：仍以书脊朝向镜头，但略微抽出
+          boxData.targetPos.set(boxData.baseX, centerY, 0.055);
+          boxData.targetRot.set(0, SPINE_ROTATION, 0);
+          boxData.isSleeping = false;
         } else {
-          boxData.targetPos.set(boxData.baseX, -0.08, 0);
-          boxData.targetRot.set(0, 0, 0);
+          boxData.targetPos.set(boxData.baseX, centerY, 0);
+          boxData.targetRot.set(0, SPINE_ROTATION, 0);
         }
 
-        const dist = mesh.position.distanceTo(boxData.targetPos);
-        if (dist > 0.001 || !boxData.isSleeping) {
+        const distance = mesh.position.distanceTo(boxData.targetPos);
+        if (distance > 0.001 || !boxData.isSleeping) {
           mesh.position.lerp(boxData.targetPos, 0.1);
           mesh.rotation.x += (boxData.targetRot.x - mesh.rotation.x) * 0.1;
           mesh.rotation.y += (boxData.targetRot.y - mesh.rotation.y) * 0.1;
           mesh.rotation.z += (boxData.targetRot.z - mesh.rotation.z) * 0.1;
 
-          if (dist > 0.002) isSceneMoving = true;
-          if (dist < 0.0008 && !isSelected) {
-            boxData.isSleeping = true;
-          }
+          if (distance > 0.002) isSceneMoving = true;
+          if (distance < 0.0008 && !isFocusedBox) boxData.isSleeping = true;
         }
       });
 
-      if (isSceneMoving) {
-        renderer.shadowMap.needsUpdate = true;
-      }
-
+      if (isSceneMoving) renderer.shadowMap.needsUpdate = true;
       renderer.render(scene, camera);
     };
     animate();
@@ -336,7 +401,7 @@ export const Stage3D: React.FC<Stage3DProps> = ({
     };
   }, []);
 
-  // 2. 阶段二重点：参数化卡盒几何体与多机种专属尺寸适配 (§4.4)
+  // 2. 三层书架 + 多版本盒体：每个 release 占一个书脊位
   useEffect(() => {
     if (!boxesGroupRef.current || !sceneRef.current) return;
     const group = boxesGroupRef.current;
@@ -353,54 +418,47 @@ export const Stage3D: React.FC<Stage3DProps> = ({
     const textureLoader = new THREE.TextureLoader();
     const platInfo = PLATFORM_DATA.find((p) => p.id === activePlatform) || PLATFORM_DATA[1];
 
-    // 参数化盒体尺寸矩阵 (§4.4.1)
-    // GB: 竖纸盒 (0.22 x 0.28 x 0.052)
-    // FC: 横纸盒 (0.31 x 0.20 x 0.050)
-    // SFC: 日本原装高立盒 (0.21 x 0.36 x 0.058)
-    // GBA: 紧凑正方纸盒 (0.25 x 0.25 x 0.048)
-    // N64: 宽大厚重横盒 (0.35 x 0.25 x 0.062)
+    // 竖排卡带采用“书脊贴书脊”的紧凑排布：间距 = 盒厚 + 6mm 微缝
     let boxW = 0.22;
     let boxH = 0.28;
     let boxD = 0.052;
-    let spacing = 0.19;
+    let spacing = boxD + 0.006;
 
     switch (activePlatform) {
       case 'famicom':
         boxW = 0.31;
         boxH = 0.20;
         boxD = 0.050;
-        spacing = 0.24;
+        spacing = boxD + 0.006;
         break;
       case 'sfc':
         boxW = 0.21;
         boxH = 0.36;
         boxD = 0.058;
-        spacing = 0.19;
+        spacing = boxD + 0.006;
         break;
       case 'gba':
         boxW = 0.25;
         boxH = 0.25;
         boxD = 0.048;
-        spacing = 0.21;
+        spacing = boxD + 0.006;
         break;
       case 'n64':
         boxW = 0.35;
         boxH = 0.25;
         boxD = 0.062;
-        spacing = 0.27;
+        spacing = boxD + 0.006;
         break;
       case 'gb':
       default:
         boxW = 0.22;
         boxH = 0.28;
         boxD = 0.052;
-        spacing = 0.19;
+        spacing = boxD + 0.006;
         break;
     }
 
-    const boxGeo = new THREE.BoxGeometry(boxW, boxH, boxD);
     const paperBump = getProceduralPaperBumpTexture();
-
     const cardboardMat = new THREE.MeshStandardMaterial({
       color: 0x241a14,
       roughness: 0.58,
@@ -409,58 +467,60 @@ export const Stage3D: React.FC<Stage3DProps> = ({
       bumpScale: 0.0018,
     });
 
-    const total = works.length;
-    const centerIndex = (total - 1) / 2;
-    const newBoxes: BoxMeshData[] = [];
+    // 每个 release 都作为书架上的一个独立条目；mockup 03/05 的 17 个 GB ROM
+    // 正是这样铺满三层书架的。
+    const shelfItems = works.flatMap((work) => {
+      const variants = work.variants && work.variants.length > 0 ? work.variants : [makeVariantFallback(work, 0)];
+      return variants.map((variant, variantIndex) => ({ work, variant, variantIndex }));
+    });
 
-    works.forEach((game, index) => {
-      const defaultVariant = game.variants?.[game.defaultVariantIndex] || game.variants?.[0];
-      const isFav = Boolean(game.isFavorite);
+    const total = shelfItems.length;
+    const rowCount = Math.min(SHELF_TOPS.length, Math.max(1, total));
+    const columns = Math.max(1, Math.ceil(total / rowCount));
 
-      // 提取或生成正面贴图
-      let frontUrl = defaultVariant?.frontCover;
-      if (!frontUrl) {
-        frontUrl = generateProceduralCoverUrl({
-          titleZh: game.titleZh,
-          titleOriginal: game.titleOriginal,
-          platformId: activePlatform,
-          platformName: platInfo.name,
-          year: game.releaseYear,
-          accentColor: platInfo.accent,
-          isSpine: false,
-        });
-      }
+    shelfItems.forEach(({ work, variant, variantIndex }, index) => {
+      const row = Math.floor(index / columns);
+      const col = index % columns;
+      const rowItems = Math.min(columns, total - row * columns);
+      const centerCol = (rowItems - 1) / 2;
+      const rowTop = SHELF_TOPS[Math.min(row, SHELF_TOPS.length - 1)];
+      const centerY = rowTop + boxH / 2;
+      const baseX = 0.42 + (col - centerCol) * spacing;
 
-      // 提取或生成书脊贴图
-      let sideUrl = defaultVariant?.sideCover;
-      if (!sideUrl) {
-        sideUrl = generateProceduralCoverUrl({
-          titleZh: game.titleZh,
-          titleOriginal: game.titleOriginal,
-          platformId: activePlatform,
-          platformName: platInfo.name,
-          year: game.releaseYear,
-          accentColor: platInfo.accent,
-          isSpine: true,
-        });
-      }
+      const frontUrl = variant.frontCover || generateProceduralCoverUrl({
+        titleZh: work.titleZh,
+        titleOriginal: work.titleOriginal,
+        platformId: activePlatform,
+        platformName: platInfo.name,
+        year: work.releaseYear,
+        accentColor: platInfo.accent,
+        isSpine: false,
+      });
+      const sideUrl = variant.sideCover || generateProceduralCoverUrl({
+        titleZh: work.titleZh,
+        titleOriginal: work.titleOriginal,
+        platformId: activePlatform,
+        platformName: platInfo.name,
+        year: work.releaseYear,
+        accentColor: platInfo.accent,
+        isSpine: true,
+      });
 
       const frontTex = textureLoader.load(frontUrl);
       frontTex.colorSpace = THREE.SRGBColorSpace;
       frontTex.generateMipmaps = true;
 
-      // 阶段 5.3：典藏特装覆膜与微反光质感 (收藏绝品赋予局部高光亮膜/金属微光)
-      const frontMat = new THREE.MeshStandardMaterial({
-        map: frontTex,
-        bumpMap: paperBump,
-        bumpScale: isFav ? 0.0007 : 0.0014,
-        roughness: isFav ? 0.22 : 0.38,
-        metalness: isFav ? 0.16 : 0.04,
-      });
-
       const sideTex = textureLoader.load(sideUrl);
       sideTex.colorSpace = THREE.SRGBColorSpace;
       sideTex.generateMipmaps = true;
+
+      const frontMat = new THREE.MeshStandardMaterial({
+        map: frontTex,
+        bumpMap: paperBump,
+        bumpScale: 0.0012,
+        roughness: 0.38,
+        metalness: 0.04,
+      });
       const sideMat = new THREE.MeshStandardMaterial({
         map: sideTex,
         bumpMap: paperBump,
@@ -470,8 +530,8 @@ export const Stage3D: React.FC<Stage3DProps> = ({
       });
 
       let backMat = cardboardMat;
-      if (defaultVariant?.backCover) {
-        const backTex = textureLoader.load(defaultVariant.backCover);
+      if (variant.backCover) {
+        const backTex = textureLoader.load(variant.backCover);
         backTex.colorSpace = THREE.SRGBColorSpace;
         backTex.generateMipmaps = true;
         backMat = new THREE.MeshStandardMaterial({
@@ -483,35 +543,31 @@ export const Stage3D: React.FC<Stage3DProps> = ({
         });
       }
 
-      const materials = [
-        cardboardMat, // +X
-        sideMat,      // -X (书脊)
-        cardboardMat, // +Y
-        cardboardMat, // -Y
-        frontMat,     // +Z (正面)
-        backMat,      // -Z (背面)
-      ];
-
+      // BoxGeometry 材质顺序：+X, -X(书脊), +Y, -Y, +Z(正面), -Z(背面)
+      const materials = [cardboardMat, sideMat, cardboardMat, cardboardMat, frontMat, backMat];
+      const boxGeo = new THREE.BoxGeometry(boxW, boxH, boxD);
       const mesh = new THREE.Mesh(boxGeo, materials);
       mesh.castShadow = true;
       mesh.receiveShadow = true;
-      mesh.userData = { workId: game.id };
-
-      const baseX = 0.42 + (index - centerIndex) * spacing;
-      mesh.position.set(baseX, -0.08, 0);
+      mesh.userData = { workId: work.id, variantId: variant.id, variantIndex };
+      mesh.position.set(baseX, centerY, 0);
+      mesh.rotation.set(0, SPINE_ROTATION, 0);
       group.add(mesh);
 
-      newBoxes.push({
-        workId: String(game.id),
+      boxesRef.current.push({
+        workId: String(work.id),
+        variantId: variant.id,
+        variantIndex,
         mesh,
         baseX,
-        targetPos: new THREE.Vector3(baseX, -0.08, 0),
-        targetRot: new THREE.Euler(0, 0, 0),
+        rowTop,
+        boxHeight: boxH,
+        targetPos: new THREE.Vector3(baseX, centerY, 0),
+        targetRot: new THREE.Euler(0, SPINE_ROTATION, 0),
         isSleeping: false,
       });
     });
 
-    boxesRef.current = newBoxes;
     if (rendererRef.current) {
       rendererRef.current.shadowMap.needsUpdate = true;
     }
