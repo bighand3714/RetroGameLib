@@ -61,6 +61,8 @@ interface BoxMeshData {
 const SHELF_TOPS = [0.18, -0.21, -0.60];
 const SHELF_DEPTH = 0.55;
 const SPINE_ROTATION = Math.PI / 2;
+// 大库性能保护：只渲染焦点附近的书架窗口，避免一次创建数百个盒子/贴图把渲染线程卡死
+const MAX_SHELF_BOXES = 36;
 
 function makeVariantFallback(work: GameWork, index: number): GameVariant {
   const isSpine = false;
@@ -409,7 +411,14 @@ export const Stage3D: React.FC<Stage3DProps> = ({
     while (group.children.length > 0) {
       const child = group.children[0] as THREE.Mesh;
       group.remove(child);
-      if (child.geometry) child.geometry.dispose();
+      child.geometry?.dispose();
+      const materials = Array.isArray(child.material) ? child.material : [child.material];
+      for (const material of materials) {
+        const mat = material as THREE.MeshStandardMaterial;
+        mat.map?.dispose();
+        // paperBump 是跨刷新的共享纹理，不能随单个材质释放
+        mat.dispose();
+      }
     }
     boxesRef.current = [];
 
@@ -467,12 +476,24 @@ export const Stage3D: React.FC<Stage3DProps> = ({
       bumpScale: 0.0018,
     });
 
-    // 每个 release 都作为书架上的一个独立条目；mockup 03/05 的 17 个 GB ROM
-    // 正是这样铺满三层书架的。
-    const shelfItems = works.flatMap((work) => {
+    // 每个 release 都作为书架上的一个独立条目；大库只取焦点附近的窗口。
+    const allShelfItems = works.flatMap((work) => {
       const variants = work.variants && work.variants.length > 0 ? work.variants : [makeVariantFallback(work, 0)];
       return variants.map((variant, variantIndex) => ({ work, variant, variantIndex }));
     });
+
+    let windowStart = 0;
+    if (allShelfItems.length > MAX_SHELF_BOXES) {
+      const selectedIndex = allShelfItems.findIndex(
+        (item) => String(item.work.id) === String(selectedId)
+      );
+      const anchor = selectedIndex >= 0 ? selectedIndex : 0;
+      windowStart = Math.max(
+        0,
+        Math.min(allShelfItems.length - MAX_SHELF_BOXES, anchor - Math.floor(MAX_SHELF_BOXES / 2))
+      );
+    }
+    const shelfItems = allShelfItems.slice(windowStart, windowStart + MAX_SHELF_BOXES);
 
     const total = shelfItems.length;
     const rowCount = Math.min(SHELF_TOPS.length, Math.max(1, total));
@@ -487,15 +508,11 @@ export const Stage3D: React.FC<Stage3DProps> = ({
       const centerY = rowTop + boxH / 2;
       const baseX = 0.42 + (col - centerCol) * spacing;
 
-      const frontUrl = variant.frontCover || generateProceduralCoverUrl({
-        titleZh: work.titleZh,
-        titleOriginal: work.titleOriginal,
-        platformId: activePlatform,
-        platformName: platInfo.name,
-        year: work.releaseYear,
-        accentColor: platInfo.accent,
-        isSpine: false,
-      });
+      // 只有焦点盒需要正面封面贴图；其余盒子书脊朝外，正面不可见。
+      // 这样 FC 大库不需要一次解码几十张封面，避免渲染线程卡死/显存爆掉。
+      const isFocusedBox =
+        String(work.id) === String(selectedId) && variantIndex === 0;
+
       const sideUrl = variant.sideCover || generateProceduralCoverUrl({
         titleZh: work.titleZh,
         titleOriginal: work.titleOriginal,
@@ -506,21 +523,33 @@ export const Stage3D: React.FC<Stage3DProps> = ({
         isSpine: true,
       });
 
-      const frontTex = textureLoader.load(frontUrl);
-      frontTex.colorSpace = THREE.SRGBColorSpace;
-      frontTex.generateMipmaps = true;
+      let frontMat = cardboardMat;
+      if (isFocusedBox) {
+        const frontUrl = variant.frontCover || generateProceduralCoverUrl({
+          titleZh: work.titleZh,
+          titleOriginal: work.titleOriginal,
+          platformId: activePlatform,
+          platformName: platInfo.name,
+          year: work.releaseYear,
+          accentColor: platInfo.accent,
+          isSpine: false,
+        });
+        const frontTex = textureLoader.load(frontUrl);
+        frontTex.colorSpace = THREE.SRGBColorSpace;
+        frontTex.generateMipmaps = true;
+        frontMat = new THREE.MeshStandardMaterial({
+          map: frontTex,
+          bumpMap: paperBump,
+          bumpScale: 0.0012,
+          roughness: 0.38,
+          metalness: 0.04,
+        });
+      }
 
       const sideTex = textureLoader.load(sideUrl);
       sideTex.colorSpace = THREE.SRGBColorSpace;
       sideTex.generateMipmaps = true;
 
-      const frontMat = new THREE.MeshStandardMaterial({
-        map: frontTex,
-        bumpMap: paperBump,
-        bumpScale: 0.0012,
-        roughness: 0.38,
-        metalness: 0.04,
-      });
       const sideMat = new THREE.MeshStandardMaterial({
         map: sideTex,
         bumpMap: paperBump,
@@ -529,22 +558,8 @@ export const Stage3D: React.FC<Stage3DProps> = ({
         metalness: 0.04,
       });
 
-      let backMat = cardboardMat;
-      if (variant.backCover) {
-        const backTex = textureLoader.load(variant.backCover);
-        backTex.colorSpace = THREE.SRGBColorSpace;
-        backTex.generateMipmaps = true;
-        backMat = new THREE.MeshStandardMaterial({
-          map: backTex,
-          bumpMap: paperBump,
-          bumpScale: 0.0015,
-          roughness: 0.44,
-          metalness: 0.04,
-        });
-      }
-
       // BoxGeometry 材质顺序：+X, -X(书脊), +Y, -Y, +Z(正面), -Z(背面)
-      const materials = [cardboardMat, sideMat, cardboardMat, cardboardMat, frontMat, backMat];
+      const materials = [cardboardMat, sideMat, cardboardMat, cardboardMat, frontMat, cardboardMat];
       const boxGeo = new THREE.BoxGeometry(boxW, boxH, boxD);
       const mesh = new THREE.Mesh(boxGeo, materials);
       mesh.castShadow = true;
@@ -571,7 +586,7 @@ export const Stage3D: React.FC<Stage3DProps> = ({
     if (rendererRef.current) {
       rendererRef.current.shadowMap.needsUpdate = true;
     }
-  }, [works, activePlatform]);
+  }, [works, activePlatform, selectedId]);
 
   useEffect(() => {
     if (!sceneRef.current) return;

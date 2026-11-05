@@ -340,20 +340,25 @@ export const DirectoryPanel: React.FC<DirectoryPanelProps> = ({
                 }}
               >
                 {(() => {
-                  const fallbackCover = generateProceduralCoverUrl({
-                    titleZh: item.titleZh,
-                    titleOriginal: item.titleOriginal,
-                    platformId: activePlatform,
-                    platformName: curPlatformInfo.name,
-                    year: item.releaseYear,
-                    accentColor: curPlatformInfo.accent,
-                    isSpine: false,
-                  });
-                  const coverSrc = defaultVariant?.frontCover || fallbackCover;
+                  const makeFallbackCover = () =>
+                    generateProceduralCoverUrl({
+                      titleZh: item.titleZh,
+                      titleOriginal: item.titleOriginal,
+                      platformId: activePlatform,
+                      platformName: curPlatformInfo.name,
+                      year: item.releaseYear,
+                      accentColor: curPlatformInfo.accent,
+                      isSpine: false,
+                    });
+                  // 只有真正缺封面时才生成 Canvas 回退；大库不能给 200+ 行都生成一遍
+                  const coverSrc = defaultVariant?.frontCover || makeFallbackCover();
                   return (
                     <img
                       src={coverSrc}
                       alt={item.titleZh}
+                      loading="lazy"
+                      decoding="async"
+                      draggable={false}
                       style={{
                         width: '100%',
                         height: '100%',
@@ -361,8 +366,9 @@ export const DirectoryPanel: React.FC<DirectoryPanelProps> = ({
                       }}
                       onError={(e) => {
                         const target = e.currentTarget as HTMLImageElement;
-                        if (target.src !== fallbackCover) {
-                          target.src = fallbackCover;
+                        if (!target.dataset.fallback) {
+                          target.dataset.fallback = '1';
+                          target.src = makeFallbackCover();
                         }
                       }}
                     />
