@@ -1,0 +1,119 @@
+{
+  "id": "demo_smb",
+  "system_id": 3,
+  "system_name": "Famicom / NES",
+  "title": "超级马力欧兄弟 (Super Mario Bros.)",
+  "titles": {
+    "jp": "スーパーマリオブラザーズ",
+    "us": "Super Mario Bros.",
+    "wor": "Super Mario Bros.",
+    "zh": "超级马力欧兄弟"
+  },
+  "synopses": {
+    "zh": "《超级马力欧兄弟》是任天堂于1985年发售的横向卷轴动作游戏，也是红白机最具代表性的传世经典。玩家操控马力欧突破蘑菇王国的重重险阻，打败库巴并营救桃花公主。",
+    "en": "Super Mario Bros. is a platform video game developed and published by Nintendo for the Famicom/NES. Players control Mario as he journeys through the Mushroom Kingdom to rescue Princess Toadstool.",
+    "ja": "『スーパーマリオブラザーズ』は、任天堂が1985年9月13日に発売したファミリーコンピュータ用アクションゲーム。横スクロールアクションゲームの金字塔。"
+  },
+  "release_dates": {
+    "jp": "1985-09-13",
+    "us": "1985-10-18",
+    "eu": "1987-05-15"
+  },
+  "developer": "Nintendo R&D4",
+  "publisher": "Nintendo",
+  "genres": [
+    "动作",
+    "横版过关",
+    "Platform"
+  ],
+  "players": "1-2",
+  "rating": "19.5/20",
+  "regions_available": [
+    "jp",
+    "us",
+    "wor"
+  ],
+  "media_inventory": [
+    {
+      "type": "box2dfront",
+      "region": "jp",
+      "url": "/media/famicom/demo_smb/box2dfront_jp.png",
+      "filename": "box2dfront_jp.png",
+      "format": "png",
+      "downloaded": true
+    },
+    {
+      "type": "box2dback",
+      "region": "jp",
+      "url": "/media/famicom/demo_smb/box2dback_jp.png",
+      "filename": "box2dback_jp.png",
+      "format": "png",
+      "downloaded": true
+    },
+    {
+      "type": "box2dside",
+      "region": "jp",
+      "url": "/media/famicom/demo_smb/box2dside_jp.png",
+      "filename": "box2dside_jp.png",
+      "format": "png",
+      "downloaded": true
+    },
+    {
+      "type": "support",
+      "region": "jp",
+      "url": "/media/famicom/demo_smb/support_jp.png",
+      "filename": "support_jp.png",
+      "format": "png",
+      "downloaded": true
+    },
+    {
+      "type": "box2dfront",
+      "region": "us",
+      "url": "/media/famicom/demo_smb/box2dfront_us.png",
+      "filename": "box2dfront_us.png",
+      "format": "png",
+      "downloaded": true
+    },
+    {
+      "type": "box2dback",
+      "region": "us",
+      "url": "/media/famicom/demo_smb/box2dback_us.png",
+      "filename": "box2dback_us.png",
+      "format": "png",
+      "downloaded": true
+    },
+    {
+      "type": "box2dside",
+      "region": "us",
+      "url": "/media/famicom/demo_smb/box2dside_us.png",
+      "filename": "box2dside_us.png",
+      "format": "png",
+      "downloaded": true
+    },
+    {
+      "type": "support",
+      "region": "us",
+      "url": "/media/famicom/demo_smb/support_us.png",
+      "filename": "support_us.png",
+      "format": "png",
+      "downloaded": true
+    },
+    {
+      "type": "screenshot",
+      "region": "wor",
+      "url": "/media/famicom/demo_smb/screenshot_0_wor.png",
+      "filename": "screenshot_0_wor.png",
+      "format": "png",
+      "downloaded": true
+    },
+    {
+      "type": "wheel",
+      "region": "wor",
+      "url": "/media/famicom/demo_smb/wheel_wor.png",
+      "filename": "wheel_wor.png",
+      "format": "png",
+      "downloaded": true
+    }
+  ],
+  "timestamp": 1794451723.0493662
+}
