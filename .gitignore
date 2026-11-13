@@ -38,3 +38,9 @@ Thumbs.db
 
 # ROM archive download (do not commit)
 roms.zip
+
+# ScreenScraper raw API cache：URL 中含 dev/ss 凭据，禁止入库
+cache/raw/
+
+# Blender 构建预览图（temp_models 仅保留 STL）
+tools/screenscraper_lab/temp_models/*.png
