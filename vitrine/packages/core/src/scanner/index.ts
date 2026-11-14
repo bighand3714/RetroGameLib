@@ -348,6 +348,8 @@ export function scanPlatformDirectory(platformDir: string, platformId: string): 
     { kind: 'box_3d', subFolder: 'box3d', extFilter: ['.png', '.jpg', '.webp'] },
     { kind: 'box_tex', subFolder: 'boxtexture', extFilter: ['.png', '.jpg', '.webp'] },
     { kind: 'cart_tex', subFolder: 'supporttexture', extFilter: ['.png', '.jpg', '.webp'] },
+    { kind: 'cart_back_tex', subFolder: 'supportbacktexture', extFilter: ['.png', '.jpg', '.webp'] },
+    { kind: 'cart_back_plate', subFolder: 'supportbackplate', extFilter: ['.png', '.jpg', '.webp'] },
     { kind: 'sstitle', subFolder: 'screenshottitle', extFilter: ['.png', '.jpg', '.webp'] },
     { kind: 'video', subFolder: 'videos', extFilter: ['.mp4', '.webm'] },
     { kind: 'map', subFolder: 'maps', extFilter: ['.png', '.jpg', '.webp'] },

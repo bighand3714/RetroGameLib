@@ -60,6 +60,8 @@ export type AssetKind =
   | 'box_3d'    // box3d
   | 'cart'      // support
   | 'cart_tex'  // supporttexture
+  | 'cart_back_tex'   // supportbacktexture（2:1 背标 UV）
+  | 'cart_back_plate' // supportbackplate（108:69 整块背面预览）
   | 'fanart'    // fanart
   | 'wheel'     // wheel
   | 'sstitle'   // screenshottitle
