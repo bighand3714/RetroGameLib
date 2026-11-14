@@ -115,5 +115,23 @@
       "downloaded": true
     }
   ],
-  "timestamp": 1794578063.2300067
+  "timestamp": 1794578063.2300067,
+  "platform_id": "famicom",
+  "platform_name": "Famicom / NES",
+  "shell_color": {
+    "jp": {
+      "hex": "#cf2222",
+      "rawHex": "#b41e1e",
+      "confidence": 1.0,
+      "method": "dominant-bin + de-light p70 x 1.15",
+      "source": "support-2d"
+    },
+    "us": {
+      "hex": "#686d73",
+      "rawHex": "#5a5f64",
+      "confidence": 1.0,
+      "method": "dominant-bin + de-light p70 x 1.15",
+      "source": "support-2d"
+    }
+  }
 }

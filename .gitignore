@@ -44,3 +44,6 @@ cache/raw/
 
 # Blender 构建预览图（temp_models 仅保留 STL）
 tools/screenscraper_lab/temp_models/*.png
+
+# Local cleanup quarantine
+.TRASH/
