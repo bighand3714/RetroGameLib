@@ -47,3 +47,7 @@ tools/screenscraper_lab/temp_models/*.png
 
 # Local cleanup quarantine
 .TRASH/
+
+# 区域资产目录与抓取设置（运行时生成）
+cache/catalog/
+cache/scrape_settings.json
