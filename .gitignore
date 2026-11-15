@@ -51,3 +51,9 @@ tools/screenscraper_lab/temp_models/*.png
 # 区域资产目录与抓取设置（运行时生成）
 cache/catalog/
 cache/scrape_settings.json
+
+# 抓取缓存：体积大且可重新抓取，只保留演示作品 famicom/1278
+cache/media/*
+!cache/media/famicom/
+cache/media/famicom/*
+!cache/media/famicom/1278/
