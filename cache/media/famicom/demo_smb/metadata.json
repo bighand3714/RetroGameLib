@@ -56,9 +56,7 @@
       "url": "/media/famicom/demo_smb/box2dside_jp.png",
       "filename": "box2dside_jp.png",
       "format": "png",
-      "downloaded": true,
-      "generated": true,
-      "generated_from": "fc_spine_generator"
+      "downloaded": true
     },
     {
       "type": "support",
@@ -90,9 +88,7 @@
       "url": "/media/famicom/demo_smb/box2dside_us.png",
       "filename": "box2dside_us.png",
       "format": "png",
-      "downloaded": true,
-      "generated": true,
-      "generated_from": "fc_spine_generator"
+      "downloaded": true
     },
     {
       "type": "support",
@@ -117,6 +113,17 @@
       "filename": "wheel_wor.png",
       "format": "png",
       "downloaded": true
+    },
+    {
+      "type": "box2dsideright",
+      "raw_type": "box-2D-side-right",
+      "region": "jp",
+      "format": "png",
+      "url": "/media/famicom/demo_smb/box2dside_jp_right.png",
+      "filename": "box2dside_jp_right.png",
+      "downloaded": true,
+      "generated": true,
+      "generated_from": "fc_spine_generator"
     }
   ],
   "timestamp": 1794578063.2300067,
@@ -138,8 +145,7 @@
       "source": "support-2d"
     }
   },
-  "generated_sides": [
-    "jp",
-    "us"
+  "generated_right_sides": [
+    "jp"
   ]
 }
