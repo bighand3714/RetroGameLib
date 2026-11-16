@@ -56,7 +56,9 @@
       "url": "/media/famicom/demo_smb/box2dside_jp.png",
       "filename": "box2dside_jp.png",
       "format": "png",
-      "downloaded": true
+      "downloaded": true,
+      "generated": true,
+      "generated_from": "fc_spine_generator"
     },
     {
       "type": "support",
@@ -88,7 +90,9 @@
       "url": "/media/famicom/demo_smb/box2dside_us.png",
       "filename": "box2dside_us.png",
       "format": "png",
-      "downloaded": true
+      "downloaded": true,
+      "generated": true,
+      "generated_from": "fc_spine_generator"
     },
     {
       "type": "support",
@@ -133,5 +137,9 @@
       "method": "dominant-bin + de-light p70 x 1.15",
       "source": "support-2d"
     }
-  }
+  },
+  "generated_sides": [
+    "jp",
+    "us"
+  ]
 }
