@@ -57,6 +57,7 @@ cache/gamefaqs_crosswalk.json
 # 模型临时压缩包与备份
 tools/screenscraper_lab/static/models/*.zip
 tools/screenscraper_lab/static/models/*_backup.glb
+tools/screenscraper_lab/static/models/N64 Cartridge - Majora's Mask/
 
 # 抓取缓存：体积大且可重新抓取，只保留演示作品 famicom/1278
 cache/media/*
