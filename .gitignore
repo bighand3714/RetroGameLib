@@ -53,6 +53,8 @@ cache/catalog/
 cache/scrape_settings.json
 cache/gamefaqs/
 cache/gamefaqs_crosswalk.json
+cache/also_playing_covers/
+cache/ss_title_cache.json
 
 # 模型临时压缩包与备份
 tools/screenscraper_lab/static/models/*.zip
