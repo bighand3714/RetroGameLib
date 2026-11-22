@@ -1,4 +1,4 @@
-﻿# Dependencies
+# Dependencies
 node_modules/
 .pnpm-store/
 
@@ -66,3 +66,6 @@ cache/media/*
 !cache/media/famicom/
 cache/media/famicom/*
 !cache/media/famicom/1278/
+
+# ROM 库与抓取媒体：体积大、涉及版权，只保留在本机，不进仓库
+roms/
