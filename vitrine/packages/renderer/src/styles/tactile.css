@@ -1,0 +1,1448 @@
+/* VITRINE · 主机 OS 规范前端样式（4 套预设：PS5×无框3D[默认] / Switch Horizon / PS5 Home / PS4 Dynamic） */
+:root {
+  --bg-main: #070a12;
+  --surface: rgba(15, 20, 32, 0.72);
+  --surface-card: rgba(20, 26, 40, 0.88);
+  --border: rgba(255, 255, 255, 0.14);
+  --text: #f8fafc;
+  --text-muted: rgba(248, 250, 252, 0.66);
+  --accent: #38bdf8;
+  --accent-soft: rgba(56, 189, 248, 0.18);
+  --accent-text: #061820;
+  --ns-bg: #2d2d2d;
+  --ns-surface: #383838;
+  --ns-cyan: #00c3e3;
+}
+
+body.preset-ns {
+  --bg-main: #2d2d2d;
+  --surface: rgba(45, 45, 45, 0.92);
+  --surface-card: #383838;
+  --border: rgba(255, 255, 255, 0.14);
+  --accent: #00c3e3;
+  --accent-soft: rgba(0, 195, 227, 0.22);
+}
+
+body.preset-ns.ns-light {
+  --bg-main: #ebebeb;
+  --surface: rgba(235, 235, 235, 0.95);
+  --surface-card: #ffffff;
+  --border: rgba(0, 0, 0, 0.12);
+  --text: #222222;
+  --text-muted: #6b7280;
+  --accent: #009bb5;
+  --accent-soft: rgba(0, 155, 181, 0.18);
+}
+
+body.preset-ps4 {
+  --bg-main: #002b73;
+  --accent: #60a5fa;
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html,
+body,
+#root {
+  width: 100%;
+  height: 100%;
+  height: 100dvh;
+  background: var(--bg-main);
+  color: var(--text);
+  font-family: "Inter", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+  overflow: hidden;
+  -webkit-tap-highlight-color: transparent;
+  transition: background 0.25s ease, color 0.25s ease;
+}
+
+.vitrine-shell {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100dvh;
+  position: relative;
+  overflow: hidden;
+}
+
+/* ---------------- 全局全屏背景与暗角（让顶栏也融入沉浸场景） ---------------- */
+.global-backdrop {
+  position: fixed;
+  inset: 0;
+  background-size: cover;
+  background-position: center;
+  z-index: 0;
+  transition: background-image 0.45s ease;
+}
+
+.global-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 1;
+  background:
+    radial-gradient(circle at 72% 45%, rgba(10, 14, 24, 0.18) 0%, rgba(7, 10, 18, 0.84) 78%),
+    linear-gradient(90deg, rgba(6, 9, 16, 0.94) 0%, rgba(6, 9, 16, 0.56) 46%, rgba(6, 9, 16, 0.22) 100%),
+    linear-gradient(180deg, rgba(6, 9, 16, 0.65) 0%, transparent 25%, rgba(6, 9, 16, 0.95) 100%);
+}
+
+body.preset-ps5 .global-scrim {
+  background:
+    radial-gradient(circle at 75% 32%, rgba(8, 12, 24, 0.12) 0%, rgba(6, 9, 17, 0.86) 80%),
+    linear-gradient(90deg, rgba(5, 8, 15, 0.94) 0%, rgba(5, 8, 15, 0.62) 45%, rgba(5, 8, 15, 0.18) 100%),
+    linear-gradient(180deg, rgba(5, 8, 15, 0.72) 0%, transparent 26%, rgba(5, 8, 15, 0.92) 100%);
+}
+
+/* ---------------- 顶栏：主机级透明无框线条风格 ---------------- */
+.top-nav {
+  position: relative;
+  z-index: 30;
+  height: 60px;
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 36px 0;
+  padding-top: calc(8px + env(safe-area-inset-top));
+  gap: 12px;
+}
+
+body.preset-ps4 .top-nav {
+  border-bottom: 1px solid rgba(255, 255, 255, 0.14);
+  padding-bottom: 10px;
+}
+
+.nav-left,
+.nav-right {
+  display: flex;
+  align-items: center;
+  gap: 22px;
+  min-width: 0;
+}
+
+.nav-right {
+  gap: 10px;
+}
+
+.nav-brand {
+  font-weight: 900;
+  font-size: 14px;
+  letter-spacing: 0.12em;
+  color: var(--accent);
+}
+
+.nav-tab {
+  background: none;
+  border: none;
+  color: var(--text-muted);
+  font-size: 16px;
+  font-weight: 700;
+  cursor: pointer;
+  padding: 6px 2px;
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  transition: color 0.15s ease;
+  white-space: nowrap;
+}
+
+.nav-tab:hover {
+  color: var(--text);
+}
+
+.nav-tab.is-active {
+  color: var(--text);
+}
+
+.nav-tab.is-active::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2.5px;
+  border-radius: 99px;
+  background: var(--accent);
+}
+
+/* NS 方案中的胶囊顶栏按钮 */
+body.preset-ns .nav-tab {
+  padding: 6px 14px;
+  border-radius: 999px;
+  background: rgba(128, 128, 128, 0.14);
+  font-size: 13.5px;
+}
+body.preset-ns .nav-tab.is-active {
+  background: var(--accent);
+  color: #fff;
+}
+body.preset-ns .nav-tab.is-active::after {
+  display: none;
+}
+
+.key-cap {
+  font-family: monospace;
+  font-size: 10.5px;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: rgba(255, 255, 255, 0.1);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+}
+
+.nav-pill-btn {
+  padding: 6px 13px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  backdrop-filter: blur(14px);
+  border: 1px solid var(--border);
+  color: var(--text);
+  cursor: pointer;
+  font-size: 12.5px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+.nav-pill-btn:hover {
+  background: rgba(255, 255, 255, 0.16);
+}
+
+/* ---------------- 按钮系统（主机级白底高对比胶囊 & 磨砂） ---------------- */
+.btn-primary,
+.btn-secondary,
+.btn-ghost,
+.btn-danger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 10px 20px;
+  border-radius: 999px;
+  font-size: 13.5px;
+  font-weight: 700;
+  cursor: pointer;
+  border: 1px solid transparent;
+  transition: transform 0.14s ease, background 0.14s ease, filter 0.14s ease;
+  white-space: nowrap;
+}
+
+.btn-primary {
+  background: #ffffff;
+  color: #070a12;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.42);
+}
+.btn-primary:hover {
+  transform: scale(1.03);
+}
+body.preset-ns .btn-primary {
+  background: var(--accent);
+  color: #fff;
+  border-radius: 8px;
+}
+
+.btn-secondary {
+  background: rgba(255, 255, 255, 0.1);
+  backdrop-filter: blur(16px);
+  color: var(--text);
+  border-color: rgba(255, 255, 255, 0.2);
+}
+.btn-secondary:hover {
+  background: rgba(255, 255, 255, 0.18);
+}
+
+.btn-ghost {
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--text-muted);
+  border-color: var(--border);
+}
+.btn-ghost:hover {
+  color: var(--text);
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.btn-danger {
+  background: rgba(239, 68, 68, 0.18);
+  color: #fca5a5;
+  border-color: rgba(239, 68, 68, 0.35);
+}
+
+.btn-sm {
+  padding: 6px 13px;
+  font-size: 12px;
+}
+
+button:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+.pill-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  border: 1px solid var(--border);
+  background: rgba(0, 0, 0, 0.28);
+  color: var(--text);
+}
+.pill-badge.local {
+  color: #86efac;
+  border-color: rgba(34, 197, 94, 0.4);
+  background: rgba(34, 197, 94, 0.14);
+}
+.pill-badge.nas {
+  color: #7dd3fc;
+  border-color: rgba(56, 189, 248, 0.4);
+  background: rgba(56, 189, 248, 0.14);
+}
+.pill-badge.synced {
+  color: #67e8f9;
+  border-color: rgba(34, 211, 238, 0.45);
+  background: rgba(34, 211, 238, 0.16);
+}
+
+/* ---------------- 主视区 ---------------- */
+.main-viewport {
+  position: relative;
+  z-index: 10;
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+/* ---------------- 3D 无框组件 ---------------- */
+.showcase-3d {
+  position: relative;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  touch-action: none;
+}
+.showcase-3d:not(.is-frameless) {
+  border-radius: 16px;
+  background: radial-gradient(circle at 50% 42%, rgba(56, 189, 248, 0.12), rgba(8, 11, 18, 0.55));
+  border: 1px solid var(--border);
+}
+.showcase-3d.is-interactive {
+  cursor: grab;
+}
+.showcase-3d.is-interactive:active {
+  cursor: grabbing;
+}
+.showcase-3d-canvas {
+  width: 100%;
+  flex: 1;
+  min-height: 0;
+}
+.showcase-3d-float-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 14px;
+  border-radius: 999px;
+  background: rgba(10, 14, 24, 0.58);
+  backdrop-filter: blur(14px);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.82);
+  margin-top: -10px;
+}
+.showcase-3d-float-bar button {
+  background: none;
+  border: none;
+  color: var(--accent);
+  font-weight: 700;
+  cursor: pointer;
+  font-size: 12px;
+}
+
+/* ---------------- 方案 4 (默认 ps5-3d) & 队列上/中/下支持 ---------------- */
+.stage-ps5-3d {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 12px 44px 16px;
+  gap: 10px;
+}
+.stage-ps5-3d.pos-top {
+  flex-direction: column-reverse;
+}
+.stage-ps5-3d.pos-center {
+  justify-content: center;
+}
+
+.frameless-hero {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1.05fr) minmax(240px, 0.95fr);
+  align-items: start;
+  gap: 24px;
+}
+
+.frameless-left {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-width: 600px;
+  align-self: center;
+}
+
+.hero-kicker {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #7dd3fc;
+}
+
+.hero-title-lg {
+  font-size: clamp(30px, 4vw, 48px);
+  font-weight: 900;
+  line-height: 1.08;
+  letter-spacing: -0.02em;
+  text-shadow: 0 8px 30px rgba(0, 0, 0, 0.65);
+}
+
+.hero-sub {
+  font-size: 14px;
+  line-height: 1.6;
+  color: rgba(248, 250, 252, 0.74);
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.hero-cta-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-top: 4px;
+}
+
+.frameless-right {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  justify-content: flex-start;
+  justify-self: end;
+  align-self: start;
+  width: min(440px, 100%);
+  gap: 8px;
+  position: relative;
+}
+
+/* 浮动演示视频小窗（档位 3） */
+.floating-video-chip {
+  width: min(320px, 100%);
+  aspect-ratio: 16 / 9;
+  border-radius: 12px;
+  overflow: hidden;
+  position: relative;
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.55);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+}
+.floating-video-chip img,
+.floating-video-chip video,
+.floating-video-chip canvas {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.v-badge {
+  position: absolute;
+  left: 8px;
+  bottom: 8px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  background: rgba(8, 12, 20, 0.8);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  cursor: pointer;
+}
+.v-badge.is-playing {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
+/* 队列图标大小（默认 medium = 108px，large = 148px，small = 82px） */
+.console-queue-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.console-queue-strip {
+  position: relative;
+  width: 100%;
+  overflow: hidden;
+  touch-action: pan-y;
+  padding: 12px 6px 8px;
+}
+.focus-rail-track {
+  display: flex;
+  align-items: flex-end;
+  gap: 14px;
+  width: max-content;
+  transition: transform 0.16s cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform;
+}
+
+.c-tile {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  transform-origin: center bottom;
+  transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.14s ease;
+  will-change: transform;
+}
+
+.c-tile.size-large {
+  width: 148px;
+}
+.c-tile.size-medium {
+  width: 108px;
+}
+.c-tile.size-small {
+  width: 78px;
+}
+
+.c-tile-art {
+  width: 100%;
+  aspect-ratio: 1 / 1;
+  border-radius: 14px;
+  overflow: hidden;
+  border: 2px solid rgba(255, 255, 255, 0.14);
+  opacity: 0.72;
+  position: relative;
+  background: #0d121d;
+  transition: opacity 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease;
+}
+.c-tile-art img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.c-tile.is-focused {
+  transform: translateY(-4px) scale(1.06);
+}
+.c-tile.is-focused .c-tile-art {
+  opacity: 1;
+  border: 2.5px solid #ffffff;
+  box-shadow: 0 0 26px rgba(56, 189, 248, 0.52);
+}
+
+.c-tile-title {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-muted);
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.c-tile.is-focused .c-tile-title {
+  color: #ffffff;
+}
+
+.c-tile-more {
+  flex: 0 0 auto;
+  border-radius: 14px;
+  border: 1.5px dashed rgba(255, 255, 255, 0.22);
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--text);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  cursor: pointer;
+  font-weight: 700;
+  aspect-ratio: 1 / 1;
+}
+.c-tile-more.size-large {
+  width: 148px;
+}
+.c-tile-more.size-medium {
+  width: 108px;
+}
+.c-tile-more.size-small {
+  width: 78px;
+}
+
+/* ---------------- 方案 1：Nintendo Switch Horizon OS 专属 ---------------- */
+@keyframes nsPulse {
+  0%,
+  100% {
+    box-shadow: 0 0 0 3px var(--bg-main), 0 0 0 7px var(--accent), 0 16px 32px rgba(0, 0, 0, 0.42);
+  }
+  50% {
+    box-shadow: 0 0 0 3px var(--bg-main), 0 0 0 8px #67e8f9, 0 16px 42px rgba(0, 195, 227, 0.56);
+  }
+}
+
+.stage-ns {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 16px 44px 16px;
+}
+.stage-ns.pos-top {
+  flex-direction: column-reverse;
+}
+.ns-focused-header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 40px;
+}
+.ns-focused-title {
+  font-size: clamp(22px, 2.5vw, 30px);
+  font-weight: 800;
+  color: var(--accent);
+}
+.ns-tile-card {
+  flex: 0 0 auto;
+  aspect-ratio: 1 / 1;
+  border-radius: 8px;
+  overflow: hidden;
+  cursor: pointer;
+  background: var(--surface-card);
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.25);
+  transition: transform 0.16s ease;
+}
+.ns-tile-card.size-large {
+  width: 196px;
+}
+.ns-tile-card.size-medium {
+  width: 152px;
+}
+.ns-tile-card.size-small {
+  width: 112px;
+}
+.ns-tile-card img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.ns-tile-card.is-focused {
+  transform: scale(1.06);
+  animation: nsPulse 1.8s ease-in-out infinite;
+  z-index: 5;
+}
+.ns-circle-dock {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 18px;
+}
+.ns-circle-btn {
+  width: 50px;
+  height: 50px;
+  border-radius: 50%;
+  border: none;
+  background: var(--surface-card);
+  color: var(--text);
+  font-size: 20px;
+  cursor: pointer;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.22);
+}
+.ns-circle-btn:hover {
+  box-shadow: 0 0 0 3px var(--accent);
+}
+
+/* ---------------- 方案 2：PS5 Home OS 专属 ---------------- */
+.stage-ps5 {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 10px 44px 20px;
+}
+.ps5-hub-row {
+  position: relative;
+  width: 100%;
+  overflow: hidden;
+  touch-action: pan-y;
+  padding: 10px 6px 18px;
+}
+.ps5-tile {
+  flex: 0 0 auto;
+  width: 74px;
+  height: 74px;
+  border-radius: 16px;
+  overflow: hidden;
+  border: 2px solid rgba(255, 255, 255, 0.14);
+  opacity: 0.72;
+  cursor: pointer;
+  transform-origin: center top;
+  transition: transform 0.15s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.15s ease, border-color 0.15s ease;
+  will-change: transform;
+}
+.ps5-tile img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.ps5-tile.is-focused {
+  transform: scale(1.24);
+  margin: 0 10px;
+  opacity: 1;
+  border: 2.5px solid #fff;
+  box-shadow: 0 0 28px rgba(255, 255, 255, 0.32);
+  z-index: 4;
+}
+.ps5-stats-pill {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  padding: 12px 20px;
+  border-radius: 16px;
+  background: rgba(15, 21, 36, 0.56);
+  backdrop-filter: blur(22px);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+}
+.ps5-stats-pill span {
+  display: block;
+  font-size: 11px;
+  color: rgba(255, 255, 255, 0.58);
+}
+.ps5-stats-pill strong {
+  font-size: 15px;
+}
+
+/* ---------------- 方案 3：PS4 Dynamic Menu 专属 ---------------- */
+#ps4-waves-canvas {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 0;
+}
+.stage-ps4 {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 16px 44px 16px;
+  gap: 18px;
+}
+.ps4-row {
+  position: relative;
+  width: 100%;
+  overflow: hidden;
+  touch-action: pan-y;
+  padding: 16px 6px 30px;
+}
+.ps4-card {
+  flex: 0 0 auto;
+  width: 126px;
+  height: 126px;
+  border: 2px solid rgba(255, 255, 255, 0.2);
+  cursor: pointer;
+  transform-origin: center bottom;
+  transition: transform 0.15s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.15s ease, box-shadow 0.15s ease;
+  will-change: transform;
+  -webkit-box-reflect: below 6px linear-gradient(transparent 55%, rgba(255, 255, 255, 0.22));
+}
+.ps4-card img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.ps4-card.is-focused {
+  transform: scale(1.22);
+  margin: 0 14px;
+  border: 3px solid #fff;
+  box-shadow: 0 0 24px rgba(56, 189, 248, 0.72);
+  z-index: 4;
+}
+.ps4-lower {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 180px minmax(0, 1fr) 260px;
+  gap: 22px;
+  align-items: start;
+}
+.ps4-start-col {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.ps4-side-btn {
+  width: 100%;
+  padding: 10px 12px;
+  border: none;
+  border-left: 3px solid transparent;
+  background: rgba(255, 255, 255, 0.1);
+  color: #fff;
+  font-size: 13px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+.ps4-side-btn.active {
+  background: rgba(255, 255, 255, 0.22);
+  border-left-color: #38bdf8;
+}
+.ps4-overview {
+  background: rgba(0, 20, 56, 0.45);
+  backdrop-filter: blur(14px);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  padding: 18px 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+/* ---------------- 应用页 / 游戏库 / 详情页（同步主机氛围美学） ---------------- */
+.apps-view,
+.scroll-page {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 20px 44px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.page-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.metro-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(185px, 1fr));
+  gap: 16px;
+}
+.metro-tile {
+  aspect-ratio: 16 / 10;
+  border-radius: 6px;
+  padding: 16px;
+  border: 2px solid rgba(255, 255, 255, 0.22);
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.36);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  cursor: pointer;
+  color: #fff;
+  transition: transform 0.16s ease, border-color 0.16s ease;
+}
+.metro-tile:hover {
+  transform: translateY(-3px);
+  border-color: #fff;
+}
+.metro-glyph {
+  font-size: 24px;
+  font-weight: 900;
+}
+.metro-name {
+  font-size: 14px;
+  font-weight: 700;
+}
+.metro-sub {
+  font-size: 11px;
+  opacity: 0.85;
+}
+
+.platform-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(225px, 1fr));
+  gap: 14px;
+}
+.platform-card {
+  background: rgba(15, 21, 34, 0.72);
+  backdrop-filter: blur(18px);
+  border: 1px solid var(--border);
+  border-left: 5px solid var(--accent);
+  border-radius: 14px;
+  padding: 16px;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  transition: transform 0.15s ease, border-color 0.15s ease;
+}
+.platform-card:hover {
+  transform: translateY(-3px);
+  border-color: var(--accent);
+}
+
+.artbook-split {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(280px, 1fr) minmax(320px, 1.15fr);
+  gap: 20px;
+  padding: 16px 44px;
+}
+.artbook-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+.artbook-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 11px 14px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid transparent;
+  cursor: pointer;
+}
+.artbook-row.is-active {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+}
+.artbook-preview {
+  background: rgba(15, 21, 34, 0.72);
+  backdrop-filter: blur(20px);
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  padding: 20px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.detail-layout {
+  display: grid;
+  grid-template-columns: minmax(280px, 380px) minmax(0, 1fr);
+  gap: 24px;
+  align-items: start;
+}
+.detail-card {
+  background: rgba(15, 21, 34, 0.7);
+  backdrop-filter: blur(20px);
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.release-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+}
+.release-row.is-selected {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+/* ---------------- 底部手柄提示条 ---------------- */
+.bottom-legend {
+  position: relative;
+  z-index: 20;
+  height: 36px;
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 18px;
+  padding: 0 14px;
+  padding-bottom: env(safe-area-inset-bottom);
+  background: rgba(8, 11, 18, 0.65);
+  backdrop-filter: blur(10px);
+  border-top: 1px solid var(--border);
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+.bottom-legend b {
+  background: rgba(255, 255, 255, 0.14);
+  color: var(--text);
+  padding: 2px 6px;
+  border-radius: 5px;
+  margin-right: 4px;
+  font-family: monospace;
+}
+
+/* ---------------- 弹窗与设置面板 ---------------- */
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  background: rgba(5, 8, 14, 0.78);
+  backdrop-filter: blur(10px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+.modal-panel {
+  width: min(940px, 100%);
+  max-height: 90dvh;
+  background: rgba(19, 24, 36, 0.96);
+  color: #f8fafc;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 18px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  box-shadow: 0 28px 80px rgba(0, 0, 0, 0.75);
+}
+.modal-head {
+  padding: 16px 22px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.modal-body {
+  padding: 18px 22px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.modal-foot {
+  padding: 14px 22px;
+  border-top: 1px solid rgba(255, 255, 255, 0.12);
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+}
+
+.preset-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.preset-card {
+  padding: 14px 16px;
+  border-radius: 14px;
+  border: 1.5px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.04);
+  text-align: left;
+  cursor: pointer;
+  color: #f8fafc;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+.preset-card:hover {
+  background: rgba(255, 255, 255, 0.08);
+}
+.preset-card.is-selected {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.input-field,
+.select-field,
+.textarea-field {
+  width: 100%;
+  padding: 8px 11px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(0, 0, 0, 0.36);
+  color: #f8fafc;
+  font-size: 13px;
+}
+.form-grid-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.cfg-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.task-tray {
+  position: fixed;
+  right: 18px;
+  bottom: 48px;
+  z-index: 90;
+  width: 310px;
+  background: #141923;
+  border: 1px solid var(--accent);
+  border-radius: 12px;
+  padding: 12px 14px;
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.6);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.progress-bar {
+  width: 100%;
+  height: 6px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.12);
+  overflow: hidden;
+}
+.progress-bar > i {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  transition: width 0.25s ease;
+}
+
+@media (max-width: 860px) {
+  .top-nav,
+  .stage-ps5-3d,
+  .stage-ns,
+  .stage-ps5,
+  .stage-ps4,
+  .apps-view,
+  .scroll-page,
+  .artbook-split {
+    padding-left: 16px;
+    padding-right: 16px;
+  }
+  .nav-brand,
+  .bottom-legend {
+    display: none;
+  }
+}
+
+/* 矮横屏（如 RP Duo 832x468 CSS 视口）保持双栏：左文右 3D 居上，绝不挤入下方列表 */
+@media (max-height: 540px) {
+  .stage-ps5-3d {
+    padding-top: 6px;
+    padding-bottom: 10px;
+    gap: 6px;
+  }
+  .frameless-hero {
+    grid-template-columns: minmax(0, 1.18fr) minmax(200px, 0.82fr);
+    gap: 14px;
+  }
+  .hero-title-lg {
+    font-size: clamp(22px, 3vw, 32px);
+  }
+  .hero-sub {
+    -webkit-line-clamp: 2;
+    font-size: 12.5px;
+  }
+  .floating-video-chip {
+    display: none;
+  }
+  .c-tile.size-medium {
+    width: 90px;
+  }
+  .c-tile-more.size-medium {
+    width: 90px;
+  }
+}
+
+/* 仅竖屏手机才折行成单列 */
+@media (max-width: 600px) and (orientation: portrait) {
+  .frameless-hero,
+  .ps4-lower,
+  .artbook-split,
+  .detail-layout,
+  .form-grid-2,
+  .preset-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* ---------------- 安卓双屏 / RP Duo 模式样式 ---------------- */
+.ds-sim-container {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: #05070c;
+}
+.ds-sim-top {
+  flex: 0 0 56%;
+  min-height: 0;
+  position: relative;
+  overflow: hidden;
+}
+.ds-hinge {
+  flex: 0 0 12px;
+  background: linear-gradient(180deg, #12151e 0%, #242a3a 50%, #10131c 100%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.ds-hinge-bar {
+  width: 72px;
+  height: 3px;
+  border-radius: 99px;
+  background: rgba(56, 189, 248, 0.42);
+}
+.ds-sim-bottom {
+  flex: 1 1 auto;
+  min-height: 0;
+  position: relative;
+  overflow: hidden;
+  background: #0d111a;
+}
+
+.ds-primary-stage {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 14px 28px 18px;
+  overflow: hidden;
+}
+.ds-primary-bg {
+  position: absolute;
+  inset: 0;
+  background-size: cover;
+  background-position: center;
+  filter: blur(18px) saturate(1.18) brightness(0.76);
+  transform: scale(1.09);
+  z-index: 0;
+  transition: background-image 0.35s ease, transform 0.16s ease-out;
+}
+.ds-primary-scrim {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  background:
+    radial-gradient(circle at 50% 45%, rgba(6, 9, 16, 0.2) 0%, rgba(5, 8, 14, 0.84) 85%),
+    linear-gradient(180deg, rgba(5, 8, 14, 0.55) 0%, transparent 25%, rgba(5, 8, 14, 0.9) 100%);
+}
+.ds-primary-topbar {
+  position: relative;
+  z-index: 5;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  pointer-events: none;
+}
+.ds-primary-topbar > * {
+  pointer-events: auto;
+}
+.ds-primary-center {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.ds-primary-center .showcase-3d {
+  width: 100%;
+  height: 100% !important;
+}
+.ds-primary-center .showcase-3d-float-bar {
+  bottom: 84px;
+}
+.ds-primary-caption {
+  position: relative;
+  z-index: 4;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  pointer-events: none;
+}
+
+.ds-aux-root {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: #0e131e;
+  color: #f8fafc;
+}
+.ds-aux-nav {
+  flex: 0 0 auto;
+  padding: 8px 16px;
+  background: rgba(18, 24, 38, 0.96);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.ds-aux-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.ds-aux-tab {
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.05);
+  color: #cbd5e1;
+  padding: 7px 12px;
+  border-radius: 10px;
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.ds-aux-tab.is-active {
+  background: var(--accent);
+  color: var(--accent-text);
+  border-color: var(--accent);
+}
+.ds-aux-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 12px 16px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.ds-aux-catalog,
+.ds-aux-manual,
+.ds-aux-launch,
+.ds-aux-topo {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.ds-aux-filterbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.ds-plat-pills {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  flex: 1;
+}
+.ds-plat-pills::-webkit-scrollbar {
+  display: none;
+}
+.ds-plat-pill {
+  flex: 0 0 auto;
+  padding: 5px 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.05);
+  color: #cbd5e1;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.ds-plat-pill.active {
+  background: var(--accent);
+  color: var(--accent-text);
+  border-color: var(--accent);
+}
+.ds-aux-grid {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+  gap: 8px;
+  align-content: start;
+}
+.ds-aux-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.04);
+  color: #f8fafc;
+  cursor: pointer;
+}
+.ds-aux-item.is-focused {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.ds-aux-item img {
+  width: 44px;
+  height: 44px;
+  border-radius: 8px;
+  object-fit: cover;
+  flex-shrink: 0;
+}
+.ds-manual-spread {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+.ds-manual-page {
+  background: #f4efe6;
+  color: #1e293b;
+  border-radius: 8px;
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  overflow-y: auto;
+  box-shadow: inset 0 0 24px rgba(0, 0, 0, 0.08);
+}
+.ds-manual-kicker {
+  font-family: monospace;
+  font-size: 10.5px;
+  font-weight: 700;
+  color: #64748b;
+  border-bottom: 1px solid rgba(0, 0, 0, 0.1);
+  padding-bottom: 4px;
+}
+.ds-manual-page h4 {
+  font-size: 14px;
+}
+.ds-manual-page p {
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: #334155;
+}

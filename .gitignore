@@ -69,3 +69,15 @@ cache/media/famicom/*
 
 # ROM 库与抓取媒体：体积大、涉及版权，只保留在本机，不进仓库
 roms/
+
+# Android Gradle 缓存、本机 SDK 路径与构建包
+.gradle/
+local.properties
+*.apk
+vitrine/apps/android-dualscreen/src/main/assets/vitrine/
+
+# 多游戏库与前端状态运行时缓存（含本机绝对路径）
+cache/frontend_state.json
+cache/libraries.json
+cache/library_index.json
+cache/secrets.json

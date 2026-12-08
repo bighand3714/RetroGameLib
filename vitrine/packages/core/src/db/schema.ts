@@ -9,10 +9,12 @@ PRAGMA foreign_keys = ON;
 
 CREATE TABLE IF NOT EXISTS storage_roots (
   id                   INTEGER PRIMARY KEY AUTOINCREMENT,
-  kind                 TEXT NOT NULL CHECK (kind IN ('fs', 'saf')),
+  kind                 TEXT NOT NULL CHECK (kind IN ('fs', 'saf', 'local', 'nas_mount', 'nas_webdav', 'vitrine_server')),
   uri                  TEXT NOT NULL UNIQUE,
   display_name         TEXT NOT NULL,
   platform_hint        TEXT,
+  writable             INTEGER NOT NULL DEFAULT 1,
+  is_default_local     INTEGER NOT NULL DEFAULT 0,
   permission_ok        INTEGER NOT NULL DEFAULT 1,
   last_scanned_at      TEXT,
   created_at           TEXT NOT NULL

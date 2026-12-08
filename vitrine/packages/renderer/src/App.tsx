@@ -1,631 +1,600 @@
-import React, { useState, useEffect, useCallback } from 'react';
-import { Volume2, VolumeX, Radio } from 'lucide-react';
-import { Stage3D } from './components/Stage3D';
-import { DirectoryPanel } from './components/DirectoryPanel';
-import { DualScreenSimulator } from './components/DualScreenSimulator';
-import { VariantModal } from './components/VariantModal';
-import { ManualModal } from './components/ManualModal';
-import { HallModal, PLATFORM_DATA } from './components/HallModal';
-import { GAME_CATALOG, FAMICOM_CATALOG, getCatalogByPlatform, GameWork } from './data/games';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import type { ModelMode } from '@vitrine/core';
+import { VitrineProvider, useVitrine } from './store/VitrineContext';
+import { LauncherView } from './components/LauncherView';
+import { LauncherAllView } from './components/LauncherAllView';
+import { LibraryView } from './components/LibraryView';
+import { GameDetailView } from './components/GameDetailView';
+import { GameMenuModal } from './components/GameMenuModal';
+import { SettingsModal } from './components/SettingsModal';
+import { LaunchOverlay, TaskTray, VersionModal } from './components/VersionAndLaunchModals';
+import { DualScreenView } from './components/DualScreenView';
+import { makeFallbackFanart } from './utils/coverArt';
 import { sound } from './utils/audioEngine';
-import './styles/index.css';
+import {
+  DualScreenBus,
+  DualScreenRole,
+  detectInitialScreenRole,
+  hasAndroidSecondaryDisplay,
+} from './utils/dualScreenBridge';
+import './styles/tactile.css';
 
-export const App: React.FC = () => {
-  const [activePlatform, setActivePlatform] = useState<string>('gb');
-  const [works, setWorks] = useState<GameWork[]>(GAME_CATALOG);
-  const [selectedId, setSelectedId] = useState<string>('kirby-1');
-  const [viewMode, setViewMode] = useState<'multi' | 'single'>('multi');
-  const [isDualSimulated, setIsDualSimulated] = useState<boolean>(false);
-  const [isVariantOpen, setIsVariantOpen] = useState<boolean>(false);
-  const [isManualOpen, setIsManualOpen] = useState<boolean>(false);
-  const [isHallOpen, setIsHallOpen] = useState<boolean>(false);
-  const [isScanning, setIsScanning] = useState<boolean>(false);
-  const [isMuted, setIsMuted] = useState<boolean>(false);
-  const [isAmbientOn, setIsAmbientOn] = useState<boolean>(false);
-  const [platformCounts, setPlatformCounts] = useState<Record<string, number>>({});
+const PS4WavesBackground: React.FC = () => {
+  const canvasRef = useRef<HTMLCanvasElement>(null);
 
-  // 收藏集合
-  const [favorites, setFavorites] = useState<Set<string>>(() => {
-    const initialFavs = new Set<string>();
-    GAME_CATALOG.forEach((g) => {
-      if (g.isFavorite) initialFavs.add(String(g.id));
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    let t = 0;
+    let raf = 0;
+    const resize = () => {
+      canvas.width = window.innerWidth;
+      canvas.height = window.innerHeight;
+    };
+    window.addEventListener('resize', resize);
+    resize();
+
+    const draw = () => {
+      t += 0.008;
+      const g = ctx.createLinearGradient(0, 0, canvas.width, canvas.height);
+      g.addColorStop(0, '#002366');
+      g.addColorStop(0.55, '#0047ab');
+      g.addColorStop(1, '#001438');
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+      for (let k = 0; k < 4; k++) {
+        ctx.beginPath();
+        ctx.moveTo(0, canvas.height);
+        for (let x = 0; x <= canvas.width; x += 28) {
+          const y =
+            canvas.height * (0.45 + k * 0.08) +
+            Math.sin(x * 0.003 + t + k) * 48 +
+            Math.cos(x * 0.0018 - t * 0.7) * 26;
+          ctx.lineTo(x, y);
+        }
+        ctx.lineTo(canvas.width, canvas.height);
+        ctx.closePath();
+        ctx.fillStyle = `rgba(96, 165, 250, ${0.07 - k * 0.01})`;
+        ctx.fill();
+      }
+      raf = requestAnimationFrame(draw);
+    };
+    draw();
+    return () => {
+      cancelAnimationFrame(raf);
+      window.removeEventListener('resize', resize);
+    };
+  }, []);
+
+  return <canvas id="ps4-waves-canvas" ref={canvasRef} />;
+};
+
+const VitrineShell: React.FC = () => {
+  const {
+    loading,
+    backendOnline,
+    toastText,
+    showToast,
+    route,
+    setRoute,
+    launcherTab,
+    setLauncherTab,
+    launcherGames,
+    games,
+    frontendState,
+    selectedGameId,
+    setSelectedGameId,
+    detailBackRoute,
+    openGameDetail,
+    openGameMenu,
+    openSettings,
+    launchGame,
+    getEffectiveConfig,
+    versionModal,
+    gameMenu,
+    settingsModal,
+    launchOverlay,
+    closeVersionModal,
+    closeGameMenu,
+    closeSettings,
+    closeLaunchOverlay,
+  } = useVitrine();
+
+  // 双屏状态：支持单屏、F10 虚拟分屏、Android 物理双屏 (?screen=primary / ?screen=auxiliary)
+  const [dualRole, setDualRole] = useState<DualScreenRole>(() => detectInitialScreenRole());
+  const [dualModelMode, setDualModelMode] = useState<ModelMode>('cart');
+  const [manualPage, setManualPage] = useState<number>(1);
+  const busRef = useRef<DualScreenBus | null>(null);
+  const autoAttachedRef = useRef<boolean>(false);
+
+  useEffect(() => {
+    const bus = new DualScreenBus(dualRole !== 'single');
+    busRef.current = bus;
+    const unsub = bus.subscribe((payload) => {
+      if (payload.selectedGameId) setSelectedGameId(payload.selectedGameId);
+      if (payload.modelMode) setDualModelMode(payload.modelMode);
+      if (typeof payload.manualPage === 'number') setManualPage(payload.manualPage);
+      if (payload.lastEvent?.type === 'LAUNCH_GAME' && payload.lastEvent.gameId && dualRole === 'primary') {
+        launchGame(payload.lastEvent.gameId, payload.lastEvent.releaseId);
+      }
     });
-    return initialFavs;
-  });
+    return () => {
+      unsub();
+      bus.dispose();
+    };
+  }, [dualRole, setSelectedGameId, launchGame]);
 
-  // 从 SQLite / 后端同步真实作品数据
-  const loadWorksFromDB = useCallback(async (platId: string) => {
-    if (window.vitrine && window.vitrine.getWorks) {
-      try {
-        const rawWorks = await window.vitrine.getWorks(platId);
-        if (rawWorks && rawWorks.length > 0) {
-          setWorks(rawWorks);
-          const favs = new Set<string>();
-          rawWorks.forEach((w: any) => {
-            if (w.isFavorite) favs.add(String(w.id));
-          });
-          setFavorites(favs);
-          setSelectedId(String(rawWorks[0].id));
-          return;
-        }
-      } catch (err) {
-        console.warn('[Vitrine] SQLite query failed, using static fallback:', err);
+  // 仅在首次启动检测到 Android 物理副屏时自动进入双屏（退出后不再强行重新拉回）
+  useEffect(() => {
+    if (autoAttachedRef.current) return;
+    autoAttachedRef.current = true;
+    if (dualRole === 'single' && hasAndroidSecondaryDisplay()) {
+      const auxUrl = `${window.location.origin}${window.location.pathname}?screen=auxiliary`;
+      const ok = window.VitrineAndroidBridge?.openAuxiliaryPresentation?.(auxUrl);
+      if (ok) setDualRole('primary');
+    }
+  }, [dualRole]);
+
+  const enterDualScreen = useCallback(() => {
+    autoAttachedRef.current = true;
+    if (hasAndroidSecondaryDisplay() && window.VitrineAndroidBridge?.openAuxiliaryPresentation) {
+      const auxUrl = `${window.location.origin}${window.location.pathname}?screen=auxiliary`;
+      const ok = window.VitrineAndroidBridge.openAuxiliaryPresentation(auxUrl);
+      if (ok) {
+        setDualRole('primary');
+        return;
       }
     }
-    // 纯前端或 IPC 连接前降级：按平台载入真实预设
-    const fallback = getCatalogByPlatform(platId);
-    setWorks(fallback);
-    if (fallback.length > 0) {
-      setSelectedId(String(fallback[0].id));
-    }
+    setDualRole('simulated');
   }, []);
 
-  useEffect(() => {
-    loadWorksFromDB(activePlatform);
-  }, [activePlatform, loadWorksFromDB]);
-
-  // 读取各平台真实作品数，用于展馆大厅卡片（避免 HallModal 硬编码）
-  useEffect(() => {
-    if (!window.vitrine?.getWorks) return;
-    window.vitrine
-      .getWorks()
-      .then((allWorks: any[]) => {
-        const counts: Record<string, number> = {};
-        for (const work of allWorks || []) {
-          if (work?.platformId) counts[work.platformId] = (counts[work.platformId] || 0) + 1;
-        }
-        setPlatformCounts(counts);
-      })
-      .catch(() => {});
-  }, []);
-
-  // 重新扫描本地磁盘
-  const handleRescan = async () => {
-    if (!window.vitrine?.rescan) return;
-    setIsScanning(true);
+  const exitDualScreen = useCallback(() => {
+    autoAttachedRef.current = true;
+    window.VitrineAndroidBridge?.closeAuxiliaryPresentation?.();
+    setDualRole('single');
     try {
-      await window.vitrine.rescan();
-      await loadWorksFromDB(activePlatform);
-    } finally {
-      setIsScanning(false);
-    }
-  };
-
-  // 切换收藏状态并持久化至 SQLite
-  const toggleFavorite = useCallback(
-    async (id: string, e?: React.MouseEvent) => {
-      if (e) e.stopPropagation();
-      setFavorites((prev) => {
-        const next = new Set(prev);
-        if (next.has(id)) {
-          next.delete(id);
-        } else {
-          next.add(id);
-        }
-        return next;
-      });
-
-      // 持久化至 SQLite
-      const numId = parseInt(id, 10);
-      if (!isNaN(numId) && window.vitrine?.toggleFavorite) {
-        try {
-          await window.vitrine.toggleFavorite(numId);
-        } catch (err) {
-          console.error('[Vitrine] Toggle favorite SQLite error:', err);
-        }
+      if (window.location.search.includes('screen=')) {
+        window.history.replaceState(null, '', window.location.pathname);
       }
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const handleDualSelectGame = useCallback(
+    (gid: string) => {
+      setSelectedGameId(gid);
+      const target = games.find((g) => g.id === gid);
+      const nextMode = target ? getEffectiveConfig(target).modelMode : dualModelMode;
+      setDualModelMode(nextMode);
+      setManualPage(1);
+      busRef.current?.publish({
+        selectedGameId: gid,
+        modelMode: nextMode,
+        manualPage: 1,
+        lastEvent: { type: 'SYNC_FOCUS_WORK', gameId: gid, timestamp: Date.now() },
+      });
     },
-    []
+    [dualModelMode, games, getEffectiveConfig, setSelectedGameId]
   );
 
-  // 当前选中的作品对象
-  const activeGame: GameWork =
-    works.find((g) => String(g.id) === String(selectedId)) || works[0] || GAME_CATALOG[0];
+  const handleDualToggleModel = useCallback(() => {
+    const next: ModelMode =
+      dualModelMode === 'box' ? 'cart' : dualModelMode === 'cart' ? 'vc' : 'box';
+    setDualModelMode(next);
+    busRef.current?.publish({
+      modelMode: next,
+      lastEvent: { type: 'TOGGLE_MODEL', timestamp: Date.now() },
+    });
+  }, [dualModelMode]);
 
-  // 键盘快捷键监听
+  const handleDualManualPage = useCallback((page: number) => {
+    setManualPage(page);
+    busRef.current?.publish({
+      manualPage: page,
+      lastEvent: { type: 'PAGE_MANUAL', timestamp: Date.now() },
+    });
+  }, []);
+
+  const handleDualLaunch = useCallback(
+    (gid: string, rid?: string) => {
+      if (dualRole === 'auxiliary') {
+        busRef.current?.publish({
+          selectedGameId: gid,
+          lastEvent: { type: 'LAUNCH_GAME', gameId: gid, releaseId: rid, timestamp: Date.now() },
+        });
+      }
+      launchGame(gid, rid);
+    },
+    [dualRole, launchGame]
+  );
+
+  const handleOpenExternalAux = useCallback(() => {
+    const auxUrl = `${window.location.origin}${window.location.pathname}?screen=auxiliary`;
+    if (window.VitrineAndroidBridge?.openAuxiliaryPresentation) {
+      const opened = window.VitrineAndroidBridge.openAuxiliaryPresentation(auxUrl);
+      if (opened) {
+        setDualRole('primary');
+        showToast('已在 Android 物理副屏开启下屏控制台');
+        return;
+      }
+    }
+    window.open(auxUrl, 'vitrine-aux-screen', 'width=820,height=620');
+    setDualRole('primary');
+    showToast('已打开独立副屏窗口，主屏切换为纯净 3D 上屏');
+  }, [showToast]);
+
+  const visibleLauncherGames = launcherGames.slice(0, frontendState.global.launcherLimit || 10);
+  const lastNavTickRef = useRef<number>(0);
+
+  const stepFocus = useCallback(
+    (delta: 1 | -1) => {
+      const list = route === 'launcher' ? visibleLauncherGames : games;
+      if (list.length === 0) return;
+      const now = performance.now();
+      if (now - lastNavTickRef.current < 45) return;
+      lastNavTickRef.current = now;
+
+      const idx = list.findIndex((g) => g.id === selectedGameId);
+      const cur = idx >= 0 ? idx : 0;
+      const next = (cur + delta + list.length) % list.length;
+      sound.playSelect();
+      setSelectedGameId(list[next].id);
+    },
+    [route, visibleLauncherGames, games, selectedGameId, setSelectedGameId]
+  );
+
+  // 键盘映射（含 F10 双屏切换）
   useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (isVariantOpen || isManualOpen || isHallOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)) return;
 
       if (e.key === 'F10') {
         e.preventDefault();
-        setIsDualSimulated((prev) => !prev);
-        return;
-      }
-
-      // H 键：打开大厅全景模式 (Mockup 02)
-      if (e.key === 'h' || e.key === 'H') {
-        e.preventDefault();
-        sound.playModalOpen();
-        setIsHallOpen(true);
-        return;
-      }
-
-      // Q 键 / PageUp：切换到上一机种展区
-      if (e.key === 'q' || e.key === 'Q' || e.key === 'PageUp') {
-        e.preventDefault();
-        sound.playWoodSlide();
-        const platformIds = PLATFORM_DATA.map((p) => p.id);
-        const curIdx = platformIds.indexOf(activePlatform);
-        const prevIdx = curIdx > 0 ? curIdx - 1 : platformIds.length - 1;
-        setActivePlatform(platformIds[prevIdx]);
-        return;
-      }
-
-      // E 键 / PageDown：切换到下一机种展区
-      if (e.key === 'e' || e.key === 'E' || e.key === 'PageDown') {
-        e.preventDefault();
-        sound.playWoodSlide();
-        const platformIds = PLATFORM_DATA.map((p) => p.id);
-        const curIdx = platformIds.indexOf(activePlatform);
-        const nextIdx = curIdx < platformIds.length - 1 ? curIdx + 1 : 0;
-        setActivePlatform(platformIds[nextIdx]);
-        return;
-      }
-
-      if (e.key === 'Tab') {
-        e.preventDefault();
-        sound.playWoodSlide();
-        setViewMode((prev) => (prev === 'multi' ? 'single' : 'multi'));
-        return;
-      }
-
-      if (e.key === 'ArrowUp' || e.key === 'w' || e.key === 'W') {
-        e.preventDefault();
-        const currentIndex = works.findIndex((g) => String(g.id) === String(selectedId));
-        const prevIndex = currentIndex > 0 ? currentIndex - 1 : works.length - 1;
-        if (works[prevIndex]) {
-          sound.playSelect();
-          setSelectedId(String(works[prevIndex].id));
+        if (dualRole === 'auxiliary') return;
+        if (dualRole === 'single') {
+          enterDualScreen();
+        } else {
+          exitDualScreen();
         }
         return;
       }
 
-      if (e.key === 'ArrowDown' || e.key === 's' || e.key === 'S') {
+      if (e.key === 'Escape' || e.key === 'Backspace') {
+        if (launchOverlay?.open) return closeLaunchOverlay();
+        if (gameMenu) return closeGameMenu();
+        if (versionModal) return closeVersionModal();
+        if (settingsModal.open) return closeSettings();
+        if (dualRole === 'simulated') return setDualRole('single');
+        if (route === 'game-detail') return setRoute(detailBackRoute || 'launcher');
+        if (route === 'launcher-all') return setRoute('launcher');
+        if (route === 'library-list') return setRoute('library-platforms');
+        return;
+      }
+
+      if (dualRole !== 'single' || launchOverlay?.open || gameMenu || versionModal || settingsModal.open) return;
+
+      if (e.key === 'q' || e.key === 'Q') {
         e.preventDefault();
-        const currentIndex = works.findIndex((g) => String(g.id) === String(selectedId));
-        const nextIndex = currentIndex < works.length - 1 ? currentIndex + 1 : 0;
-        if (works[nextIndex]) {
-          sound.playSelect();
-          setSelectedId(String(works[nextIndex].id));
+        setRoute('launcher');
+        setLauncherTab(launcherTab === 'games' ? 'apps' : 'games');
+        return;
+      }
+
+      if (e.key === 'e' || e.key === 'E') {
+        e.preventDefault();
+        setRoute(route === 'launcher' || route === 'launcher-all' ? 'library-platforms' : 'launcher');
+        return;
+      }
+
+      if (e.key === 'p' || e.key === 'P' || e.key === '+' || e.key === '=') {
+        if (selectedGameId) {
+          e.preventDefault();
+          openGameMenu(selectedGameId, 'menu');
         }
         return;
       }
 
-      if (e.key === 'ArrowLeft') {
-        e.preventDefault();
-        const currentIndex = works.findIndex((g) => String(g.id) === String(selectedId));
-        const prevIndex = currentIndex > 0 ? currentIndex - 1 : works.length - 1;
-        if (works[prevIndex]) {
-          sound.playSelect();
-          setSelectedId(String(works[prevIndex].id));
-        }
-        return;
-      }
-      if (e.key === 'ArrowRight') {
-        e.preventDefault();
-        const currentIndex = works.findIndex((g) => String(g.id) === String(selectedId));
-        const nextIndex = currentIndex < works.length - 1 ? currentIndex + 1 : 0;
-        if (works[nextIndex]) {
-          sound.playSelect();
-          setSelectedId(String(works[nextIndex].id));
+      if (e.key === 'i' || e.key === 'I' || e.key === 'y' || e.key === 'Y') {
+        if (selectedGameId && route !== 'game-detail') {
+          e.preventDefault();
+          openGameDetail(selectedGameId);
         }
         return;
       }
 
-      if (e.key === 'a' || e.key === 'A' || e.key === 'Enter') {
-        e.preventDefault();
-        sound.playCartridgeSnap();
-        setIsVariantOpen(true);
-        return;
-      }
-
-      if (e.key === 'y' || e.key === 'Y') {
-        e.preventDefault();
-        sound.playPaperFlip();
-        setIsManualOpen(true);
-        return;
-      }
-
-      if (e.key === 'x' || e.key === 'X') {
-        e.preventDefault();
-        sound.playSelect();
-        toggleFavorite(selectedId);
-        return;
+      if (route === 'launcher' && launcherTab === 'games' && visibleLauncherGames.length > 0) {
+        if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+          e.preventDefault();
+          stepFocus(e.key === 'ArrowRight' ? 1 : -1);
+          return;
+        }
+        if (e.key === 'Enter' && selectedGameId) {
+          e.preventDefault();
+          launchGame(selectedGameId);
+        }
       }
     };
 
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [selectedId, works, activePlatform, isVariantOpen, isManualOpen, isHallOpen, toggleFavorite]);
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    dualRole,
+    route,
+    launcherTab,
+    visibleLauncherGames,
+    selectedGameId,
+    detailBackRoute,
+    launchOverlay,
+    gameMenu,
+    versionModal,
+    settingsModal.open,
+    setRoute,
+    setLauncherTab,
+    stepFocus,
+    openGameMenu,
+    openGameDetail,
+    launchGame,
+    closeLaunchOverlay,
+    closeGameMenu,
+    closeVersionModal,
+    closeSettings,
+    enterDualScreen,
+    exitDualScreen,
+  ]);
 
-  // 主屏 3D 展柜视图
-  const primaryView = (
-    <div style={{ width: '100%', height: '100%', position: 'relative', overflow: 'hidden' }}>
-      <Stage3D
-        works={works}
-        activePlatform={activePlatform}
-        viewMode={viewMode}
-        aspectRatio={16 / 9}
-        selectedId={selectedId}
-        onSelect={setSelectedId}
-        onOpenVariant={() => setIsVariantOpen(true)}
-      />
+  // Gamepad API 轮询（支持十字键 + 左摇杆 + 长按连发加速，对齐 PS5/PS4 横向丝滑移动）
+  useEffect(() => {
+    let lastBtns: boolean[] = [];
+    let holdDir: -1 | 0 | 1 = 0;
+    let holdStartAt = 0;
+    let lastRepeatAt = 0;
+    let raf = 0;
+    const poll = () => {
+      const pads = navigator.getGamepads ? navigator.getGamepads() : [];
+      const pad = pads && pads[0];
+      if (pad) {
+        const pressed = pad.buttons.map((b) => b.pressed);
+        const edge = (idx: number) => pressed[idx] && !lastBtns[idx];
+        const axisX = pad.axes?.[0] ?? 0;
+        const hatX = pad.axes?.[6] ?? 0;
+        const dirRight = pressed[15] || axisX > 0.55 || hatX > 0.55;
+        const dirLeft = pressed[14] || axisX < -0.55 || hatX < -0.55;
+        const curDir: -1 | 0 | 1 = dirRight && !dirLeft ? 1 : dirLeft && !dirRight ? -1 : 0;
 
-      {!isDualSimulated && (
-        <DirectoryPanel
-          works={works}
-          selectedId={selectedId}
-          onSelect={setSelectedId}
-          favorites={favorites}
-          onToggleFavorite={toggleFavorite}
-          activePlatform={activePlatform}
-          onSelectPlatform={setActivePlatform}
-          onOpenHall={() => setIsHallOpen(true)}
-          onRescan={handleRescan}
-          isScanning={isScanning}
-        />
-      )}
+        if (dualRole === 'single' && !launchOverlay?.open && !gameMenu && !versionModal && !settingsModal.open) {
+          if (edge(4)) {
+            setRoute('launcher');
+            setLauncherTab(launcherTab === 'games' ? 'apps' : 'games');
+          } else if (edge(5)) {
+            setRoute(route === 'launcher' ? 'library-platforms' : 'launcher');
+          } else if (edge(9) && selectedGameId) {
+            openGameMenu(selectedGameId, 'menu');
+          } else if (edge(0) && selectedGameId) {
+            launchGame(selectedGameId);
+          } else if (edge(3) && selectedGameId) {
+            openGameDetail(selectedGameId);
+          } else if (curDir !== 0) {
+            const now = performance.now();
+            if (curDir !== holdDir) {
+              holdDir = curDir;
+              holdStartAt = now;
+              lastRepeatAt = now;
+              stepFocus(curDir);
+            } else if (now - holdStartAt >= 210 && now - lastRepeatAt >= 85) {
+              lastRepeatAt = now;
+              stepFocus(curDir);
+            }
+          } else {
+            holdDir = 0;
+          }
+        } else {
+          holdDir = 0;
+          if (edge(1)) {
+            closeLaunchOverlay();
+            closeGameMenu();
+            closeVersionModal();
+            closeSettings();
+          }
+        }
+        lastBtns = pressed;
+      }
+      raf = requestAnimationFrame(poll);
+    };
+    raf = requestAnimationFrame(poll);
+    return () => cancelAnimationFrame(raf);
+  }, [
+    dualRole,
+    route,
+    launcherTab,
+    selectedGameId,
+    launchOverlay,
+    gameMenu,
+    versionModal,
+    settingsModal.open,
+    setRoute,
+    setLauncherTab,
+    stepFocus,
+    openGameMenu,
+    launchGame,
+    openGameDetail,
+    closeLaunchOverlay,
+    closeGameMenu,
+    closeVersionModal,
+    closeSettings,
+    enterDualScreen,
+    exitDualScreen,
+  ]);
 
-      {/* 3D 画廊浮动作品信息便签 */}
-      {activeGame && (
-        <div
-          className="glass-panel"
-          style={{
-            position: 'absolute',
-            top: 28,
-            left: isDualSimulated ? 44 : 510,
-            padding: '10px 18px',
-            borderRadius: 16,
-            zIndex: 25,
-            display: 'flex',
-            alignItems: 'center',
-            gap: 12,
-            boxShadow: '0 8px 24px rgba(0,0,0,0.5)',
-            animation: 'fadeIn 0.25s ease',
-          }}
-        >
-          <span
-            style={{
-              width: 8,
-              height: 8,
-              borderRadius: '50%',
-              backgroundColor: '#E8A75D',
-              boxShadow: '0 0 10px #E8A75D',
-            }}
-          />
-          <div>
-            <span style={{ fontSize: 13, fontWeight: 700, color: '#FAF4EC' }}>
-              {activeGame.titleZh}
-            </span>
-            <span style={{ fontSize: 11, color: 'rgba(214,202,188,0.7)', marginLeft: 8 }}>
-              {activeGame.titleOriginal} · {activeGame.releaseYear || '年份未知'}
-            </span>
-          </div>
-        </div>
-      )}
+  const preset = frontendState.theme || 'ps5-3d';
+  const activeGame = games.find((g) => g.id === selectedGameId) || launcherGames[0] || games[0];
+  const backdropUrl = activeGame
+    ? activeGame.media?.fanart ||
+      activeGame.media?.screenshot ||
+      makeFallbackFanart(activeGame.title, activeGame.platformShort, activeGame.accent)
+    : '';
 
-      {/* 右上角单行/多行切换钮与 RP Duo 双屏模拟钮 */}
-      <div style={{ position: 'absolute', top: 28, right: 44, zIndex: 30, display: 'flex', gap: 10 }}>
-        {/* 音效与空间氛围控制 (Stage 5.1) */}
-        <div className="glass-panel" style={{ padding: '3px 6px', borderRadius: 14, display: 'flex', alignItems: 'center', gap: 4 }}>
-          <button
-            onClick={() => {
-              const nextMuted = !isMuted;
-              setIsMuted(nextMuted);
-              sound.setMuted(nextMuted);
-              if (!nextMuted) sound.playSelect();
-            }}
-            title={isMuted ? '点击开启声音' : '静音'}
-            style={{
-              background: 'transparent',
-              border: 'none',
-              color: isMuted ? 'rgba(255,255,255,0.3)' : '#E8A75D',
-              cursor: 'pointer',
-              display: 'flex',
-              alignItems: 'center',
-              padding: '4px 6px',
-              borderRadius: 8,
-            }}
-          >
-            {isMuted ? <VolumeX size={16} /> : <Volume2 size={16} />}
-          </button>
+  const isLauncher = route === 'launcher' || route === 'launcher-all';
+  const isLibrary = route === 'library-platforms' || route === 'library-list';
+  const presetLabel =
+    preset === 'ps5-3d' ? 'PS5 × 无框 3D' : preset === 'ns' ? 'Switch Horizon' : preset === 'ps5' ? 'PS5 Home' : 'PS4 Flow';
 
-          <button
-            onClick={() => {
-              const active = sound.toggleAmbient();
-              setIsAmbientOn(active);
-            }}
-            title="展厅 55Hz 变压器低频暖光底噪与微弱空间白噪"
-            style={{
-              background: isAmbientOn ? 'rgba(232,167,93,0.18)' : 'transparent',
-              border: isAmbientOn ? '1px solid rgba(232,167,93,0.35)' : '1px solid transparent',
-              color: isAmbientOn ? '#FAF4EC' : 'rgba(214,202,188,0.6)',
-              cursor: 'pointer',
-              display: 'flex',
-              alignItems: 'center',
-              gap: 4,
-              fontSize: 11,
-              fontWeight: 600,
-              padding: '3px 8px',
-              borderRadius: 8,
-            }}
-          >
-            <Radio size={13} color={isAmbientOn ? '#E8A75D' : 'currentColor'} />
-            <span>{isAmbientOn ? '氛围音 ON' : '氛围音'}</span>
-          </button>
-        </div>
-
-        <button
-          onClick={() => {
-            sound.playModalOpen();
-            setIsHallOpen(true);
-          }}
-          className="glass-panel"
-          style={{
-            padding: '5px 14px',
-            borderRadius: 12,
-            background: 'rgba(232,167,93,0.18)',
-            border: '1px solid rgba(232,167,93,0.35)',
-            color: '#F0B875',
-            fontSize: 12,
-            fontWeight: 700,
-            cursor: 'pointer',
-            display: 'flex',
-            alignItems: 'center',
-            gap: 6,
-          }}
-        >
-          <span>🏛️ 展馆大厅 (H)</span>
-        </button>
-
-        <div
-          className="glass-panel"
-          style={{ padding: '3px 4px', borderRadius: 16, display: 'flex', alignItems: 'center' }}
-        >
-          <button
-            onClick={() => {
-              sound.playWoodSlide();
-              setViewMode('single');
-            }}
-            style={{
-              padding: '5px 14px',
-              borderRadius: 12,
-              border: 'none',
-              background: viewMode === 'single' ? '#E8A75D' : 'transparent',
-              color: viewMode === 'single' ? '#1A120B' : 'rgba(235,225,212,0.7)',
-              fontSize: 12,
-              fontWeight: viewMode === 'single' ? 700 : 500,
-              cursor: 'pointer',
-              transition: 'all 0.15s ease',
-            }}
-          >
-            ● 单行近景
-          </button>
-          <button
-            onClick={() => {
-              sound.playWoodSlide();
-              setViewMode('multi');
-            }}
-            style={{
-              padding: '5px 14px',
-              borderRadius: 12,
-              border: 'none',
-              background: viewMode === 'multi' ? '#E8A75D' : 'transparent',
-              color: viewMode === 'multi' ? '#1A120B' : 'rgba(235,225,212,0.7)',
-              fontSize: 12,
-              fontWeight: viewMode === 'multi' ? 700 : 500,
-              cursor: 'pointer',
-              transition: 'all 0.15s ease',
-            }}
-          >
-            多行模式
-          </button>
-        </div>
-
-        <button
-          className="glass-panel mono"
-          onClick={() => setIsDualSimulated(!isDualSimulated)}
-          style={{
-            padding: '5px 14px',
-            borderRadius: 14,
-            fontSize: 11.5,
-            color: isDualSimulated ? '#7CE0C6' : 'rgba(232,167,93,0.92)',
-            cursor: 'pointer',
-            display: 'flex',
-            alignItems: 'center',
-            gap: 6,
-            border: isDualSimulated
-              ? '1px solid rgba(124, 224, 198, 0.4)'
-              : '1px solid rgba(255, 235, 205, 0.1)',
-          }}
-        >
-          <span>{isDualSimulated ? '● RP Duo 模拟中 (F10)' : '按 F10 模拟 RP Duo 双屏'}</span>
-        </button>
-      </div>
-
-      {/* 底部 HUD 提示栏 */}
-      <div
-        style={{
-          position: 'absolute',
-          left: 44,
-          right: 44,
-          bottom: 16,
-          height: 32,
-          display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: 'center',
-          fontSize: 12.5,
-          color: 'rgba(235, 225, 212, 0.92)',
-          zIndex: 30,
-          textShadow: '0 1px 4px rgba(0,0,0,0.85)',
-        }}
-      >
-        <div style={{ display: 'flex', alignItems: 'center', gap: 18 }}>
-          <div
-            onClick={() => setIsVariantOpen(true)}
-            style={{ display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer' }}
-          >
-            <span className="btn-glyph">A</span>
-            <span>开盒选版</span>
-          </div>
-
-          <div
-            onClick={() => setIsManualOpen(true)}
-            style={{ display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer' }}
-          >
-            <span className="btn-glyph">Y</span>
-            <span>详情与原版说明书</span>
-          </div>
-
-          <div
-            onClick={() => toggleFavorite(selectedId)}
-            style={{ display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer' }}
-          >
-            <span className="btn-glyph">X</span>
-            <span>{favorites.has(selectedId) ? '取消收藏' : '收藏'}</span>
-          </div>
-
-          <div
-            onClick={() => setViewMode((m) => (m === 'multi' ? 'single' : 'multi'))}
-            style={{ display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer' }}
-          >
-            <span className="btn-glyph">Tab</span>
-            <span>切换{viewMode === 'multi' ? '单行近景' : '多行排架'}</span>
-          </div>
-
-          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-            <span className="btn-glyph">Q</span>
-            <span className="btn-glyph">E</span>
-            <span>轮巡换展区</span>
-          </div>
-        </div>
-
-        <div className="mono" style={{ fontSize: 11, color: 'rgba(214,202,188,0.7)' }}>
-          按 H 打开大厅 · Q / E 切换机种 · Windows 16:9
-        </div>
-      </div>
-
-      {isVariantOpen && activeGame && (
-        <VariantModal
+  // 如果是双屏模式（simulated / primary / auxiliary），直接呈现双屏职责视图
+  if (dualRole !== 'single' && activeGame) {
+    return (
+      <div className="vitrine-shell">
+        <DualScreenView
+          mode={dualRole}
           game={activeGame}
-          onClose={() => setIsVariantOpen(false)}
-          onOpenManual={() => setIsManualOpen(true)}
+          modelMode={dualModelMode}
+          manualPage={manualPage}
+          onSelectGame={handleDualSelectGame}
+          onToggleModelMode={handleDualToggleModel}
+          onChangeManualPage={handleDualManualPage}
+          onTriggerLaunch={handleDualLaunch}
+          onExitDual={exitDualScreen}
+          onOpenExternalAux={handleOpenExternalAux}
         />
-      )}
-
-      {isManualOpen && activeGame && (
-        <ManualModal game={activeGame} onClose={() => setIsManualOpen(false)} />
-      )}
-
-      {isHallOpen && (
-        <HallModal
-          currentPlatform={activePlatform}
-          collectionCounts={platformCounts}
-          onSelectPlatform={(platId) => {
-            setActivePlatform(platId);
-            setIsHallOpen(false);
-          }}
-          onClose={() => setIsHallOpen(false)}
-        />
-      )}
-    </div>
-  );
-
-  // 副屏 触控查阅台内容
-  const auxiliaryView = (
-    <div style={{ width: '100%', height: '100%', padding: '16px 24px', display: 'flex', gap: 20 }}>
-      <div style={{ width: 400, height: '100%' }}>
-        <DirectoryPanel
-          works={works}
-          selectedId={selectedId}
-          onSelect={setSelectedId}
-          favorites={favorites}
-          onToggleFavorite={toggleFavorite}
-          activePlatform={activePlatform}
-          onSelectPlatform={setActivePlatform}
-          onOpenHall={() => setIsHallOpen(true)}
-          onRescan={handleRescan}
-          isScanning={isScanning}
-          embedded
-        />
+        <VersionModal />
+        <GameMenuModal />
+        <SettingsModal />
+        <LaunchOverlay />
+        <TaskTray />
+        {toastText && (
+          <div style={{ position: 'fixed', top: 18, left: '50%', transform: 'translateX(-50%)', zIndex: 130, padding: '8px 18px', borderRadius: 999, background: '#0f172a', border: '1px solid var(--accent)', color: '#fff', fontSize: 13, fontWeight: 600 }}>
+            {toastText}
+          </div>
+        )}
       </div>
-      <div
-        className="glass-panel"
-        style={{
-          flex: 1,
-          borderRadius: 20,
-          padding: 24,
-          display: 'flex',
-          flexDirection: 'column',
-          justifyContent: 'space-between',
-        }}
-      >
-        <div>
-          <div style={{ fontSize: 11, letterSpacing: '2px', color: '#7CE0C6', fontWeight: 700 }}>
-            RP DUO 副屏 · 实体说明书查阅台
-          </div>
-          <div className="serif" style={{ fontSize: 24, marginTop: 8, color: '#FAF4EC', fontWeight: 700 }}>
-            {activeGame?.titleZh} · 取扱説明書
-          </div>
-          <div style={{ fontSize: 12, color: 'rgba(220,208,194,0.75)', marginTop: 6 }}>
-            双手捧持设备，在下屏左右轻扫即可双页平铺翻阅实体说明书
-          </div>
-        </div>
+    );
+  }
 
-        <div
-          style={{
-            margin: '16px 0',
-            flex: 1,
-            borderRadius: 12,
-            border: '1px solid rgba(255,255,255,0.12)',
-            background: 'rgba(0,0,0,0.3)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            gap: 20,
-            padding: 16,
-          }}
-        >
-          <img
-            src={activeGame?.screenshot || (activeGame?.variants?.[0] && activeGame.variants[0].frontCover)}
-            alt="manual preview"
-            style={{ maxHeight: '90%', maxWidth: '45%', objectFit: 'contain', borderRadius: 6 }}
-          />
-          <img
-            src={activeGame?.variants?.[0] && activeGame.variants[0].cartridge}
-            alt="cartridge preview"
-            style={{ maxHeight: '90%', maxWidth: '45%', objectFit: 'contain', borderRadius: 6 }}
-          />
-        </div>
+  return (
+    <div className="vitrine-shell">
+      {preset === 'ps4' ? (
+        <PS4WavesBackground />
+      ) : preset !== 'ns' ? (
+        <>
+          <div className="global-backdrop" style={backdropUrl ? { backgroundImage: `url("${backdropUrl}")` } : undefined} />
+          <div className="global-scrim" />
+        </>
+      ) : null}
 
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-          <span className="mono" style={{ fontSize: 11, color: '#E8A75D' }}>
-            下屏触摸手势就绪 · 轻触左右侧可翻页
-          </span>
+      <header className="top-nav">
+        <div className="nav-left">
+          <span className="nav-brand">VITRINE</span>
           <button
-            onClick={() => setIsVariantOpen(true)}
-            style={{
-              padding: '6px 16px',
-              borderRadius: 10,
-              background: '#E8A75D',
-              color: '#150E0A',
-              border: 'none',
-              fontWeight: 700,
-              fontSize: 12,
-              cursor: 'pointer',
+            className={`nav-tab ${isLauncher && launcherTab === 'games' ? 'is-active' : ''}`}
+            onClick={() => {
+              setRoute('launcher');
+              setLauncherTab('games');
             }}
           >
-            在副屏展开多版本
+            游戏
+          </button>
+          <button
+            className={`nav-tab ${isLauncher && launcherTab === 'apps' ? 'is-active' : ''}`}
+            onClick={() => {
+              setRoute('launcher');
+              setLauncherTab('apps');
+            }}
+          >
+            应用 <span className="key-cap">L1</span>
+          </button>
+          <button
+            className={`nav-tab ${isLibrary ? 'is-active' : ''}`}
+            onClick={() => setRoute('library-platforms')}
+          >
+            游戏库 <span className="key-cap">R1</span>
           </button>
         </div>
-      </div>
-    </div>
-  );
 
-  return isDualSimulated ? (
-    <DualScreenSimulator primaryContent={primaryView} auxiliaryContent={auxiliaryView} />
-  ) : (
-    primaryView
+        <div className="nav-right">
+          <button
+            className="nav-pill-btn"
+            onClick={enterDualScreen}
+            title="开启安卓双屏 / RP Duo 模式 (快捷键 F10)"
+          >
+            📱 双屏 <span className="key-cap">F10</span>
+          </button>
+          <button className="nav-pill-btn" onClick={() => openSettings('global')} title="点击切换界面方案预设">
+            🎨 {presetLabel}
+          </button>
+          <button
+            className="nav-pill-btn"
+            onClick={() => openSettings('libraries')}
+            title={backendOnline ? '已连接本地/NAS 服务' : '离线预览模式'}
+          >
+            {backendOnline ? '🗄️ 服务在线' : '○ 离线预览'}
+          </button>
+          <button className="nav-pill-btn" onClick={() => openSettings('global')}>
+            ⚙ 设置
+          </button>
+        </div>
+      </header>
+
+      <main className="main-viewport">
+        {loading ? (
+          <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--text-muted)' }}>
+            正在扫描本地与 NAS 游戏库...
+          </div>
+        ) : (
+          <>
+            {route === 'launcher' && <LauncherView />}
+            {route === 'launcher-all' && <LauncherAllView />}
+            {(route === 'library-platforms' || route === 'library-list') && <LibraryView />}
+            {route === 'game-detail' && <GameDetailView />}
+          </>
+        )}
+      </main>
+
+      <footer className="bottom-legend">
+        <span><b>L1 / Q</b> 游戏 ↔ 应用</span>
+        <span><b>R1 / E</b> 启动页 ↔ 游戏库</span>
+        <span><b>A / Enter</b> 启动</span>
+        <span><b>Y / I</b> 详情页</span>
+        <span><b>+ / P</b> 独立设置与移除</span>
+        <span><b>F10</b> 双屏模式</span>
+      </footer>
+
+      <VersionModal />
+      <GameMenuModal />
+      <SettingsModal />
+      <LaunchOverlay />
+      <TaskTray />
+
+      {toastText && (
+        <div
+          style={{
+            position: 'fixed',
+            top: 72,
+            left: '50%',
+            transform: 'translateX(-50%)',
+            zIndex: 130,
+            padding: '8px 18px',
+            borderRadius: 999,
+            background: '#0f172a',
+            border: '1px solid var(--accent)',
+            color: '#fff',
+            fontSize: 13,
+            fontWeight: 600,
+            boxShadow: '0 10px 30px rgba(0,0,0,0.5)',
+          }}
+        >
+          {toastText}
+        </div>
+      )}
+    </div>
   );
 };
+
+export const App: React.FC = () => (
+  <VitrineProvider>
+    <VitrineShell />
+  </VitrineProvider>
+);

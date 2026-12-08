@@ -39,7 +39,17 @@ export default defineConfig({
   base: './',
   server: {
     port: 5173,
-    strictPort: true
+    strictPort: true,
+    proxy: {
+      '/api': {
+        target: 'http://127.0.0.1:8765',
+        changeOrigin: true,
+      },
+      '/media': {
+        target: 'http://127.0.0.1:8765',
+        changeOrigin: true,
+      },
+    },
   },
   build: {
     outDir: 'dist',

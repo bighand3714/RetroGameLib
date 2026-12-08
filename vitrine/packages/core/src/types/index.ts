@@ -113,3 +113,169 @@ export interface CrossScreenSyncEvent {
   payload: any;
   timestamp: number;
 }
+
+// -------------------------------------------------------------
+// 多游戏库（本地 + NAS / Unraid）与前端重设计规范类型
+// -------------------------------------------------------------
+
+export type LibraryKind = 'local' | 'nas_mount' | 'nas_webdav' | 'vitrine_server';
+export type SyncState = 'local_only' | 'nas_only' | 'synced';
+export type QueuePosition = 'top' | 'center' | 'bottom';
+export type IconSizeTier = 'large' | 'medium' | 'small';
+export type BackgroundMetaTier = '1' | '2' | '3';
+export type ModelMode = 'box' | 'cart' | 'vc';
+export type FrontendTheme = 'ps5-3d' | 'ns' | 'ps5' | 'ps4';
+
+export interface LibraryStatus {
+  online: boolean;
+  message: string;
+  gamesCount: number;
+}
+
+export interface LibrarySource {
+  id: string;
+  name: string;
+  kind: LibraryKind;
+  path?: string;
+  url?: string;
+  username?: string;
+  hasPassword?: boolean;
+  enabled: boolean;
+  writable: boolean;
+  isDefaultLocal?: boolean;
+  createdAt?: string;
+  status?: LibraryStatus;
+}
+
+export interface LibraryPlatformSummary {
+  id: string;
+  name: string;
+  short: string;
+  year: number;
+  manufacturer: string;
+  accent: string;
+  defaultModel: ModelMode;
+  count: number;
+  localCount: number;
+  nasCount: number;
+}
+
+export interface LibraryReleaseItem {
+  id: string;
+  label: string;
+  region: string;
+  filename: string;
+  relPath: string;
+  absPath: string;
+  libraryId: string;
+  libraryKind: LibraryKind;
+  libraryName: string;
+  sizeBytes: number;
+  isLocal: boolean;
+}
+
+export interface LibraryGameItem {
+  id: string;
+  ssGameId?: string;
+  platformId: string;
+  platformName: string;
+  platformShort: string;
+  accent: string;
+  title: string;
+  titleEn: string;
+  developer: string;
+  publisher: string;
+  releaseDate: string;
+  genre: string;
+  players: string;
+  synopsis: string;
+  shellColor?: string;
+  media: {
+    cover?: string;
+    backCover?: string;
+    spine?: string;
+    cart?: string;
+    cartLabel?: string;
+    cartBackLabel?: string;
+    fanart?: string;
+    screenshot?: string;
+    wheel?: string;
+    video?: string;
+    manual?: string;
+    modelGlb?: string;
+  };
+  releases: LibraryReleaseItem[];
+  hasLocal: boolean;
+  hasNas: boolean;
+  syncState: SyncState;
+  scraped: boolean;
+  sizeBytes: number;
+}
+
+export interface GameConfigEntry {
+  inLauncher?: boolean;
+  lastTouchAt?: string;
+  playMinutes?: number;
+  selectedReleaseId?: string;
+  firstLaunchChosen?: boolean;
+  configLocked?: boolean;
+  hasCustomConfig?: boolean;
+  overrides?: {
+    metaTier?: BackgroundMetaTier;
+    showText?: boolean;
+    videoDelaySec?: number;
+    modelMode?: ModelMode;
+    title?: string;
+    developer?: string;
+    releaseDate?: string;
+    genre?: string;
+    synopsis?: string;
+    note?: string;
+  };
+}
+
+export interface AppTileItem {
+  id: string;
+  name: string;
+  subtitle?: string;
+  packageName: string;
+  color: string;
+  glyph: string;
+  preset?: boolean;
+}
+
+export interface FrontendStatePayload {
+  theme: FrontendTheme;
+  global: {
+    queuePos: QueuePosition;
+    iconSize: IconSizeTier;
+    metaTier: BackgroundMetaTier;
+    showText: boolean;
+    launcherLimit: number;
+    videoDelaySec: number;
+    writeNasMetadata: boolean;
+    nsLight?: boolean;
+    spatialBackdrop?: boolean;
+    savedBeforeCenter?: {
+      iconSize: IconSizeTier;
+      showText: boolean;
+    };
+  };
+  platformDefaults: Record<string, { modelMode?: ModelMode; metaTier?: BackgroundMetaTier; note?: string }>;
+  gameConfigs: Record<string, GameConfigEntry>;
+  apps: AppTileItem[];
+}
+
+export interface SyncJobItem {
+  jobId: string;
+  type: 'nas_pull' | 'scrape';
+  title: string;
+  state: 'queued' | 'running' | 'done' | 'partial' | 'error';
+  phase?: string;
+  total: number;
+  completed: number;
+  failed: number;
+  currentFile?: string;
+  message: string;
+  logs?: { time: string; text: string }[];
+}

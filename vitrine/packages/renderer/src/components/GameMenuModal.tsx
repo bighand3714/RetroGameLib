@@ -1,0 +1,349 @@
+import React, { useEffect, useState } from 'react';
+import type { BackgroundMetaTier, ModelMode } from '@vitrine/core';
+import { useVitrine } from '../store/VitrineContext';
+import { SyncBadge } from './SyncBadge';
+
+export const GameMenuModal: React.FC = () => {
+  const {
+    games,
+    gameMenu,
+    closeGameMenu,
+    getGameConfig,
+    getMergedGameDisplay,
+    updateGameConfig,
+    clearGameOverride,
+    launchGame,
+    openGameDetail,
+    pullGamesToLocal,
+    removeLocalCopy,
+    scrapeGame,
+  } = useVitrine();
+
+  const gameRaw = gameMenu ? games.find((g) => g.id === gameMenu.gameId) : undefined;
+  const game = gameRaw ? getMergedGameDisplay(gameRaw) : undefined;
+
+  const [tab, setTab] = useState<'menu' | 'config'>('menu');
+  const [releaseId, setReleaseId] = useState('');
+  const [metaTier, setMetaTier] = useState<string>('');
+  const [modelMode, setModelMode] = useState<string>('');
+  const [showTextOv, setShowTextOv] = useState<string>('');
+  const [titleInput, setTitleInput] = useState('');
+  const [devInput, setDevInput] = useState('');
+  const [dateInput, setDateInput] = useState('');
+  const [genreInput, setGenreInput] = useState('');
+  const [synInput, setSynInput] = useState('');
+
+  useEffect(() => {
+    if (!gameMenu || !gameRaw) return;
+    setTab(gameMenu.tab || 'menu');
+    const cfg = getGameConfig(gameRaw.id);
+    const ov = cfg.overrides || {};
+    setReleaseId(cfg.selectedReleaseId || gameRaw.releases[0]?.id || '');
+    setMetaTier(ov.metaTier || '');
+    setModelMode(ov.modelMode || '');
+    setShowTextOv(typeof ov.showText === 'boolean' ? String(ov.showText) : '');
+    setTitleInput(ov.title || gameRaw.title);
+    setDevInput(ov.developer || gameRaw.developer);
+    setDateInput(ov.releaseDate || gameRaw.releaseDate);
+    setGenreInput(ov.genre || gameRaw.genre);
+    setSynInput(ov.synopsis || gameRaw.synopsis);
+  }, [gameMenu, gameRaw, getGameConfig]);
+
+  if (!gameMenu || !gameRaw || !game) return null;
+
+  const cfg = getGameConfig(game.id);
+  const locked = Boolean(cfg.configLocked);
+
+  const handleToggleLauncher = () => {
+    if (cfg.inLauncher) {
+      if (!window.confirm(`确认将「${game.title}」从启动页清除吗？（不会删除游戏库记录）`)) return;
+      updateGameConfig(game.id, { inLauncher: false });
+    } else {
+      updateGameConfig(game.id, {
+        inLauncher: true,
+        lastTouchAt: new Date().toISOString().replace('T', ' ').slice(0, 19),
+      });
+    }
+    closeGameMenu();
+  };
+
+  const handleSaveConfig = () => {
+    if (!locked) {
+      const nextOv = {
+        ...(metaTier ? { metaTier: metaTier as BackgroundMetaTier } : {}),
+        ...(modelMode ? { modelMode: modelMode as ModelMode } : {}),
+        ...(showTextOv === 'true' ? { showText: true } : showTextOv === 'false' ? { showText: false } : {}),
+        ...(titleInput.trim() && titleInput.trim() !== gameRaw.title ? { title: titleInput.trim() } : {}),
+        ...(devInput.trim() && devInput.trim() !== gameRaw.developer ? { developer: devInput.trim() } : {}),
+        ...(dateInput.trim() && dateInput.trim() !== gameRaw.releaseDate ? { releaseDate: dateInput.trim() } : {}),
+        ...(genreInput.trim() && genreInput.trim() !== gameRaw.genre ? { genre: genreInput.trim() } : {}),
+        ...(synInput.trim() && synInput.trim() !== gameRaw.synopsis ? { synopsis: synInput.trim() } : {}),
+      };
+      updateGameConfig(game.id, {
+        selectedReleaseId: releaseId,
+        firstLaunchChosen: Boolean(releaseId),
+        overrides: nextOv,
+      });
+    }
+    closeGameMenu();
+  };
+
+  return (
+    <div className="modal-backdrop" onClick={closeGameMenu}>
+      <div className="modal-panel" style={{ maxWidth: 760 }} onClick={(e) => e.stopPropagation()}>
+        <div className="modal-head">
+          <div>
+            <div style={{ fontSize: 11.5, color: 'var(--accent)', fontWeight: 700 }}>
+              [+] 操作与独立设置 · {game.platformShort}
+            </div>
+            <h3 style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 2 }}>
+              <span>{game.title}</span>
+              <SyncBadge state={game.syncState} compact />
+              {locked && <span className="pill-badge">🔒 已锁定</span>}
+            </h3>
+          </div>
+          <div style={{ display: 'flex', gap: 8 }}>
+            <button
+              className={`nav-tab ${tab === 'menu' ? 'is-active' : ''}`}
+              style={{ padding: '5px 11px', fontSize: 12 }}
+              onClick={() => setTab('menu')}
+            >
+              快捷操作
+            </button>
+            <button
+              className={`nav-tab ${tab === 'config' ? 'is-active' : ''}`}
+              style={{ padding: '5px 11px', fontSize: 12 }}
+              onClick={() => setTab('config')}
+            >
+              独立设置 &amp; 元数据
+            </button>
+            <button className="btn-ghost btn-sm" onClick={closeGameMenu}>
+              ✕
+            </button>
+          </div>
+        </div>
+
+        {tab === 'menu' ? (
+          <div className="modal-body">
+            <div className="form-grid-2">
+              <button
+                className="btn-primary"
+                onClick={() => {
+                  closeGameMenu();
+                  launchGame(game.id);
+                }}
+              >
+                ▶ 直接启动游戏
+              </button>
+              <button
+                className="btn-secondary"
+                onClick={() => {
+                  closeGameMenu();
+                  openGameDetail(game.id);
+                }}
+              >
+                📖 打开游戏详情页
+              </button>
+              <button className={cfg.inLauncher ? 'btn-danger' : 'btn-secondary'} onClick={handleToggleLauncher}>
+                {cfg.inLauncher ? '🗑 从启动页移除' : '➕ 添加到启动页'}
+              </button>
+              <button className="btn-secondary" onClick={() => setTab('config')}>
+                ⚙ 修改独立参数与元数据
+              </button>
+              {game.hasNas && !game.hasLocal && (
+                <button
+                  className="btn-secondary"
+                  onClick={() => {
+                    closeGameMenu();
+                    pullGamesToLocal({ gameKeys: [game.id] });
+                  }}
+                >
+                  📥 从 NAS 拉取到本地
+                </button>
+              )}
+              {game.syncState === 'synced' && (
+                <button
+                  className="btn-danger"
+                  onClick={() => {
+                    if (window.confirm('确认只删除本地 ROM 副本以释放空间？（NAS 源仍保留）')) {
+                      closeGameMenu();
+                      removeLocalCopy(game.id);
+                    }
+                  }}
+                >
+                  🧹 释放本地 ROM 副本
+                </button>
+              )}
+              <button
+                className="btn-ghost"
+                onClick={() => {
+                  closeGameMenu();
+                  scrapeGame(game.id);
+                }}
+              >
+                ⚡ ScreenScraper 刮削更新
+              </button>
+            </div>
+          </div>
+        ) : (
+          <>
+            <div className="modal-body">
+              <div className="cfg-row">
+                <span>🔒 独立配置锁定（防误改 / 防一键清空）</span>
+                <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer' }}>
+                  <input
+                    type="checkbox"
+                    checked={locked}
+                    onChange={(e) => updateGameConfig(game.id, { configLocked: e.target.checked })}
+                  />
+                  <span>{locked ? '已锁定' : '未锁定'}</span>
+                </label>
+              </div>
+
+              <div className="form-grid-2">
+                <label>
+                  默认运行版本 (Release)
+                  <select
+                    className="select-field"
+                    disabled={locked}
+                    value={releaseId}
+                    onChange={(e) => setReleaseId(e.target.value)}
+                  >
+                    {game.releases.map((r) => (
+                      <option key={r.id} value={r.id}>
+                        {r.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                <label>
+                  背景元数据档位（三级继承）
+                  <select
+                    className="select-field"
+                    disabled={locked}
+                    value={metaTier}
+                    onChange={(e) => setMetaTier(e.target.value)}
+                  >
+                    <option value="">继承上级默认</option>
+                    <option value="1">1 · 仅背景图</option>
+                    <option value="2">2 · 背景图 + 3D 盒卡</option>
+                    <option value="3">3 · 背景图 + 3D 盒卡 + 视频演示</option>
+                  </select>
+                </label>
+
+                <label>
+                  3D 模型形态
+                  <select
+                    className="select-field"
+                    disabled={locked}
+                    value={modelMode}
+                    onChange={(e) => setModelMode(e.target.value)}
+                  >
+                    <option value="">继承平台默认</option>
+                    <option value="box">3D 盒装</option>
+                    <option value="cart">3D 卡带</option>
+                    <option value="vc">VC 主机/电视/掌机展台</option>
+                  </select>
+                </label>
+
+                <label>
+                  文字信息显隐
+                  <select
+                    className="select-field"
+                    disabled={locked}
+                    value={showTextOv}
+                    onChange={(e) => setShowTextOv(e.target.value)}
+                  >
+                    <option value="">继承全局设置</option>
+                    <option value="true">显示文字信息</option>
+                    <option value="false">隐藏文字信息</option>
+                  </select>
+                </label>
+              </div>
+
+              <div className="cfg-row">
+                <span>模拟器核心映射</span>
+                <span className="pill-badge">【暂搁置并标记】待后续阶段接入</span>
+              </div>
+
+              <h4 style={{ fontSize: 13.5, marginTop: 4 }}>元数据编辑（收口至独立设置）</h4>
+              <div className="form-grid-2">
+                <label>
+                  显示标题
+                  <input
+                    className="input-field"
+                    disabled={locked}
+                    value={titleInput}
+                    onChange={(e) => setTitleInput(e.target.value)}
+                  />
+                </label>
+                <label>
+                  开发商
+                  <input
+                    className="input-field"
+                    disabled={locked}
+                    value={devInput}
+                    onChange={(e) => setDevInput(e.target.value)}
+                  />
+                </label>
+                <label>
+                  发售日期
+                  <input
+                    className="input-field"
+                    disabled={locked}
+                    value={dateInput}
+                    onChange={(e) => setDateInput(e.target.value)}
+                  />
+                </label>
+                <label>
+                  游戏类型
+                  <input
+                    className="input-field"
+                    disabled={locked}
+                    value={genreInput}
+                    onChange={(e) => setGenreInput(e.target.value)}
+                  />
+                </label>
+              </div>
+
+              <label>
+                剧情简介
+                <textarea
+                  className="textarea-field"
+                  rows={2}
+                  disabled={locked}
+                  value={synInput}
+                  onChange={(e) => setSynInput(e.target.value)}
+                />
+              </label>
+            </div>
+
+            <div className="modal-foot">
+              <button
+                className="btn-danger"
+                disabled={locked}
+                onClick={() => {
+                  if (window.confirm(`确认清空「${game.title}」的独立配置并恢复继承？`)) {
+                    clearGameOverride(game.id);
+                    closeGameMenu();
+                  }
+                }}
+              >
+                清空本游戏独立配置
+              </button>
+              <div style={{ display: 'flex', gap: 8 }}>
+                <button className="btn-ghost" onClick={closeGameMenu}>
+                  取消
+                </button>
+                <button className="btn-primary" onClick={handleSaveConfig}>
+                  保存配置
+                </button>
+              </div>
+            </div>
+          </>
+        )}
+      </div>
+    </div>
+  );
+};
