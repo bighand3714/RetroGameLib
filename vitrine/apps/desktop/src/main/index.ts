@@ -5,6 +5,18 @@ import { VitrineDatabase } from './database.js';
 
 // 启用 Windows Per-Monitor V2 DPI 支持 (§4.9.1)
 app.commandLine.appendSwitch('high-dpi-support', '1');
+if (process.platform === 'win32') {
+  app.setAppUserModelId('com.retrogamelib.vitrine');
+}
+
+function resolveAppIcon(): string | undefined {
+  const filename = process.platform === 'win32' ? 'icon.ico' : 'icon.png';
+  const candidates = [
+    path.resolve(__dirname, '../../resources', filename),
+    path.resolve(process.resourcesPath || '', filename),
+  ];
+  return candidates.find((p) => fs.existsSync(p));
+}
 
 let mainWindow: BrowserWindow | null = null;
 let isFullscreen = false;
@@ -39,6 +51,7 @@ function createMainWindow() {
     center: true,
     minWidth: 1280,
     minHeight: 720,
+    icon: resolveAppIcon(),
     backgroundColor: '#0A0807', // 纯暗场底色，启动防白闪
     show: false,
     frame: true,

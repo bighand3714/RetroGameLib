@@ -1,0 +1,32 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <group
+        android:translateX="17.136"
+        android:translateY="17.856"
+        android:scaleX="0.072"
+        android:scaleY="0.072">
+        <!-- Flanking Archive Cartridges -->
+        <path
+            android:fillColor="#FF000000"
+            android:pathData="M180,252 H260 V756 H180 A28,28 0 0,1 152,728 V280 A28,28 0 0,1 180,252 Z" />
+        <path
+            android:fillColor="#FF000000"
+            android:pathData="M764,252 H812 L872,312 V728 A28,28 0 0,1 844,756 H764 V252 Z" />
+        <!-- Hero Cartridge with Recessed Label Cutout -->
+        <path
+            android:fillColor="#FF000000"
+            android:fillType="evenOdd"
+            android:pathData="M314,174 H648 L740,266 V698 A30,30 0 0,1 710,728 H314 A30,30 0 0,1 284,698 V204 A30,30 0 0,1 314,174 Z M348,314 A24,24 0 0,0 324,338 V656 A24,24 0 0,0 348,680 H676 A24,24 0 0,0 700,656 V338 A24,24 0 0,0 676,314 H348 Z" />
+        <!-- D-Pad Emblem -->
+        <path
+            android:fillColor="#FF000000"
+            android:pathData="M492,390 H532 A14,14 0 0,1 546,404 V456 H598 A14,14 0 0,1 612,470 V510 A14,14 0 0,1 598,524 H546 V576 A14,14 0 0,1 532,590 H492 A14,14 0 0,1 478,576 V524 H426 A14,14 0 0,1 412,510 V470 A14,14 0 0,1 426,456 H478 V404 A14,14 0 0,1 492,390 Z" />
+        <!-- Gold Edge Connector Fingers -->
+        <path
+            android:fillColor="#FF000000"
+            android:pathData="M380,750 H404 V816 H380 Z M418,750 H442 V816 H418 Z M456,750 H480 V816 H456 Z M494,750 H518 V816 H494 Z M532,750 H556 V816 H532 Z M570,750 H594 V816 H570 Z M608,750 H632 V816 H608 Z" />
+    </group>
+</vector>

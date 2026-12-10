@@ -1,0 +1,604 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>RetroGameLib · Artbook 游戏库</title>
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <header class="topbar">
+      <div class="topbar-left">
+        <button id="btn-back" class="btn btn-ghost hidden" type="button">← 返回</button>
+        <div class="brand" id="brand-home" role="button" tabindex="0">
+          <img class="brand-icon" src="/favicon.svg" alt="RetroGameLib" />
+          <span class="brand-name">RETROGAMELIB</span>
+          <span id="breadcrumb" class="breadcrumb">平台选择</span>
+        </div>
+      </div>
+      <div class="topbar-right">
+        <span id="health-pill" class="pill">连接中...</span>
+        <button id="btn-open-upload" class="btn btn-ghost" type="button">
+          <svg class="ico" viewBox="0 0 24 24"><path d="M12 16V4m0 0l-4 4m4-4l4 4M4 17v2a2 2 0 002 2h12a2 2 0 002-2v-2"/></svg>
+          上传 ROM
+        </button>
+        <button id="btn-open-fs" class="btn btn-ghost" type="button">
+          <svg class="ico" viewBox="0 0 24 24"><path d="M3 7a2 2 0 012-2h5l2 2h7a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2V7z"/></svg>
+          文件管理
+        </button>
+        <button id="btn-open-gf" class="btn btn-ghost" type="button">GameFAQs</button>
+        <button id="btn-open-ss-config" class="btn btn-ghost" type="button">⚙ SS 配置</button>
+        <button id="btn-lan" class="btn btn-ghost" type="button">
+          <svg class="ico" viewBox="0 0 24 24"><path d="M5 12.55a11 11 0 0114.08 0M8.53 16.11a6 6 0 016.95 0M12 20h.01"/></svg>
+          局域网
+        </button>
+        <label class="toggle-inline" title="开启后将尝试对未匹配 ROM 调用 ScreenScraper 在线刮削">
+          <input id="chk-scrape" type="checkbox" />
+          <span>在线刮削</span>
+        </label>
+        <button id="btn-scan" class="btn btn-primary" type="button">
+          <svg class="ico" viewBox="0 0 24 24"><path d="M21 12a9 9 0 11-3.2-6.9M21 3v6h-6"/></svg>
+          扫描 ROM 库
+        </button>
+      </div>
+    </header>
+
+    <div id="job-banner" class="job-banner hidden">
+      <div class="job-banner-top">
+        <span id="job-banner-text">任务运行中...</span>
+        <span id="job-banner-pct" class="muted">0%</span>
+      </div>
+      <div class="progress-track">
+        <div id="job-banner-bar" class="progress-bar"></div>
+      </div>
+    </div>
+
+    <main id="view-container" class="view-container">
+      <!-- Page 1: 平台选择页 -->
+      <section id="page-systems" class="page active">
+        <div class="section-head">
+          <div>
+            <h1>游戏平台馆藏</h1>
+            <p id="systems-subtitle" class="muted">按 ES-DE Artbook 逻辑浏览 · 仅游戏库层</p>
+          </div>
+          <div class="inline-row" style="gap: 12px; flex-wrap: wrap;">
+            <label class="toggle-inline">
+              <span>排序</span>
+              <select id="sort-platforms" class="select">
+                <option value="default">默认顺序</option>
+                <option value="year_asc">按发售年份（早 → 晚）</option>
+                <option value="year_desc">按发售年份（晚 → 早）</option>
+                <option value="manufacturer">按平台厂商</option>
+                <option value="alpha">按平台首字母（A → Z）</option>
+              </select>
+            </label>
+            <label class="toggle-inline">
+              <input id="chk-show-empty" type="checkbox" />
+              <span>显示空平台（全部平台）</span>
+            </label>
+          </div>
+        </div>
+        <div id="systems-grid" class="systems-grid"></div>
+      </section>
+
+      <!-- Page 2: 单平台列表页 (Artbook miximage 双栏) -->
+      <section id="page-gamelist" class="page hidden">
+        <div class="artbook-layout">
+          <div class="list-pane">
+            <div class="list-toolbar">
+              <input id="search-input" class="input" type="search" placeholder="搜索中文名 / 英文名 / 开发商..." />
+              <select id="filter-status" class="select">
+                <option value="">全部状态</option>
+                <option value="bound">已绑定 SS</option>
+                <option value="pending_confirm">待确认</option>
+                <option value="unbound">未绑定</option>
+              </select>
+              <button id="btn-scrape-platform" class="btn btn-accent btn-sm" type="button" title="仅刮削本平台尚未绑定 SS 的作品">⚡ 刮削本平台</button>
+            </div>
+            <div id="alpha-bar" class="alpha-bar"></div>
+            <div id="works-list" class="works-list"></div>
+          </div>
+
+          <div class="preview-pane" id="preview-pane">
+            <div id="preview-fanart" class="preview-fanart"></div>
+            <div class="preview-stage">
+              <div class="stage-controls">
+                <button id="btn-toggle-video" class="btn btn-stage hidden" type="button">▶ 播放演示视频</button>
+              </div>
+              <div id="preview-visual" class="preview-visual">
+                <img id="preview-miximage" class="preview-miximage hidden" alt="Miximage" />
+                <video id="preview-video" class="preview-video hidden" loop playsinline controls></video>
+                <div id="preview-fallback" class="preview-fallback hidden">
+                  <div class="fallback-badge" id="fallback-plat"></div>
+                  <div class="fallback-title" id="fallback-title"></div>
+                  <div class="fallback-sub">暂无合成预览图，可直接进入展示页绑定或上传媒体</div>
+                </div>
+              </div>
+            </div>
+            <div class="preview-meta">
+              <div class="meta-title-row">
+                <h2 id="meta-title">请选择左侧游戏</h2>
+                <div class="inline-row">
+                  <a id="btn-quick-download" class="btn btn-ghost hidden" href="#" download>⬇ 下载 ROM</a>
+                  <button id="btn-open-detail" class="btn btn-accent hidden" type="button">进入展示页 →</button>
+                </div>
+              </div>
+              <div id="meta-grid" class="meta-grid"></div>
+              <p id="meta-synopsis" class="meta-synopsis"></p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Page 3: 游戏展示页 -->
+      <section id="page-detail" class="page hidden">
+        <div id="detail-hero" class="detail-hero">
+          <div id="detail-fanart" class="detail-fanart"></div>
+          <div class="detail-hero-inner">
+            <div class="detail-cover-col">
+              <img id="detail-miximage" class="detail-miximage hidden" alt="Miximage" />
+              <div id="detail-fallback-box" class="detail-fallback-box hidden"></div>
+            </div>
+            <div class="detail-info-col">
+              <div class="detail-badges" id="detail-badges"></div>
+              <div class="detail-title-row">
+                <h1 id="detail-title"></h1>
+                <div id="detail-title-picker-wrap" class="detail-title-picker-wrap hidden">
+                  <label class="muted" for="detail-title-picker">显示名称</label>
+                  <select id="detail-title-picker" class="select select-sm"></select>
+                </div>
+              </div>
+              <p id="detail-subtitles" class="muted"></p>
+              <div id="detail-specs" class="meta-grid"></div>
+              <p id="detail-synopsis" class="detail-synopsis"></p>
+              <div class="detail-actions">
+                <a id="btn-download-rom" class="btn btn-primary" href="#" download>⬇ 下载当前版本</a>
+                <button id="btn-scrape-work" class="btn btn-accent" type="button">⚡ 刮削此游戏 (SS)</button>
+                <button id="btn-view-raw" class="btn btn-ghost" type="button">查看 Raw JSON</button>
+                <button id="btn-audit-backfill" class="btn btn-ghost" type="button">离线审计/回填</button>
+                <a id="btn-open-gamefaqs" class="btn btn-ghost hidden" href="#" target="_blank" rel="noopener">📘 GameFAQs</a>
+                <a id="btn-open-manual" class="btn btn-ghost hidden" href="#" target="_blank" rel="noopener">查看说明书 (PDF)</a>
+              </div>
+              <div id="detail-regions-bar" class="region-fetch-bar"></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="detail-panels">
+          <div class="detail-col-left">
+            <div class="panel">
+              <h3>多版本 / 多碟合并列表（Releases）</h3>
+              <div id="detail-releases" class="releases-list"></div>
+            </div>
+
+            <div class="panel">
+              <div class="panel-head-row" style="margin-bottom:10px;">
+                <h3 style="margin:0;">GameFAQs 数据总览</h3>
+                <span id="detail-gf-badge" class="muted"></span>
+              </div>
+              <div id="detail-gf-showcase" class="gf-showcase"></div>
+            </div>
+          </div>
+
+          <div class="detail-col-right">
+            <div class="panel">
+              <div class="panel-head-row">
+                <h3>分区域媒体画廊 &amp; 演示视频</h3>
+                <div class="inline-row gallery-controls">
+                  <div class="gallery-group-tabs" role="tablist" aria-label="画廊排列方式">
+                    <button id="btn-gal-by-region" class="btn btn-sm btn-ghost active" type="button" data-group="region">按区域排列</button>
+                    <button id="btn-gal-by-type" class="btn btn-sm btn-ghost" type="button" data-group="type">按类型排列</button>
+                    <button id="btn-gal-flat" class="btn btn-sm btn-ghost" type="button" data-group="flat">全部平铺</button>
+                  </div>
+                  <select id="gallery-filter-type" class="select select-sm">
+                    <option value="">全部类型</option>
+                  </select>
+                  <select id="gallery-filter-region" class="select select-sm">
+                    <option value="">全部区域</option>
+                  </select>
+                  <button id="btn-open-asset-upload" class="btn btn-sm btn-blue" type="button">⬆ 上传/替换</button>
+                </div>
+              </div>
+              <div id="detail-media-gallery" class="media-gallery"></div>
+            </div>
+
+            <div class="panel">
+              <h3>云存档状态</h3>
+              <div id="detail-saves-box" class="saves-gf-box"></div>
+            </div>
+
+            <div class="panel">
+              <h3>SS 管理（元数据编辑 &amp; SS 绑定）</h3>
+              <div class="form-grid">
+                <label class="full-span">搜索 ScreenScraper 候选并一键绑定刮削
+                  <div class="inline-row">
+                    <input id="ss-search-input" class="input" type="text" placeholder="输入英文/日文标题搜索 ScreenScraper..." />
+                    <button id="btn-ss-search" class="btn btn-ghost" type="button">🔍 搜候选</button>
+                  </div>
+                  <div id="ss-search-results" class="ss-results hidden"></div>
+                </label>
+                <label>绑定 ScreenScraper ID
+                  <div class="inline-row">
+                    <input id="bind-ssid-input" class="input" type="text" placeholder="例如 1278" />
+                    <button id="btn-bind-ssid" class="btn btn-accent" type="button">绑定并刷新</button>
+                  </div>
+                </label>
+                <label>中文/显示标题覆写
+                  <input id="edit-title-zh" class="input" type="text" />
+                </label>
+                <label>开发商覆写
+                  <input id="edit-developer" class="input" type="text" />
+                </label>
+                <label>发售日期覆写 (YYYY-MM-DD)
+                  <input id="edit-release-date" class="input" type="text" placeholder="例如 1991-11-21" />
+                </label>
+                <label class="full-span">简介覆写
+                  <textarea id="edit-synopsis" class="textarea" rows="3"></textarea>
+                </label>
+              </div>
+              <div class="panel-foot">
+                <button id="btn-save-overrides" class="btn btn-primary" type="button">保存元数据覆写</button>
+                <span id="detail-status-msg" class="muted"></span>
+              </div>
+            </div>
+
+            <div class="panel">
+              <h3>GameFAQs 档案管理</h3>
+              <div id="detail-gf-manage" class="saves-gf-box"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- 局域网访问与接入弹窗 -->
+  <div id="lan-modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-backdrop" id="lan-modal-backdrop"></div>
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3>局域网访问与客户端接入</h3>
+        <button id="btn-close-lan" class="btn btn-ghost" type="button">关闭</button>
+      </div>
+      <div id="lan-modal-body" class="modal-body">
+        <p class="muted">正在读取网络状态...</p>
+      </div>
+    </div>
+  </div>
+
+  <!-- ROM 上传弹窗 -->
+  <div id="upload-modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-backdrop" id="upload-modal-backdrop"></div>
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3>上传 ROM 到服务端</h3>
+        <button id="btn-close-upload" class="btn btn-ghost" type="button">关闭</button>
+      </div>
+      <div class="modal-body">
+        <label class="field-col">
+          <span>目标平台目录</span>
+          <select id="upload-platform-select" class="select"></select>
+        </label>
+        <label class="field-col">
+          <span>选择本地 ROM 文件（支持多选，推荐按 `英文名 [中文名][区域].ext` 命名）</span>
+          <input id="upload-file-input" class="input" type="file" multiple />
+        </label>
+        <div class="inline-row" style="justify-content: space-between;">
+          <label class="toggle-inline">
+            <input id="upload-overwrite" type="checkbox" />
+            <span>若同名则覆盖</span>
+          </label>
+          <button id="btn-start-upload" class="btn btn-primary" type="button">开始上传并刷新索引</button>
+        </div>
+        <div id="upload-progress-wrap" class="hidden">
+          <div class="progress-track"><div id="upload-progress-bar" class="progress-bar"></div></div>
+          <div id="upload-progress-text" class="muted" style="margin-top:6px;">准备中...</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 文件管理小工具弹窗 (ROMs & RetroGameLib) -->
+  <div id="fs-modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-backdrop" id="fs-modal-backdrop"></div>
+    <div class="modal-card modal-wide">
+      <div class="modal-head">
+        <div class="inline-row">
+          <h3>目录文件管理</h3>
+          <div class="seg-tabs">
+            <button id="tab-fs-roms" class="seg-btn active" type="button">ROMs 文件夹</button>
+            <button id="tab-fs-data" class="seg-btn" type="button">RetroGameLib 数据</button>
+          </div>
+        </div>
+        <button id="btn-close-fs" class="btn btn-ghost" type="button">关闭</button>
+      </div>
+      <div class="modal-body">
+        <div class="fs-toolbar">
+          <div id="fs-breadcrumbs" class="fs-breadcrumbs"></div>
+          <div class="inline-row">
+            <input id="fs-search" class="input" type="search" placeholder="筛选当前目录..." />
+            <button id="btn-fs-mkdir" class="btn btn-ghost" type="button">+ 新建文件夹</button>
+            <label class="btn btn-accent" style="cursor:pointer;">
+              上传至此目录
+              <input id="fs-upload-input" type="file" multiple class="hidden" />
+            </label>
+            <button id="btn-fs-refresh" class="btn btn-ghost" type="button">刷新</button>
+          </div>
+        </div>
+        <div id="fs-status" class="muted"></div>
+        <div class="fs-table-wrap">
+          <table class="fs-table">
+            <thead>
+              <tr>
+                <th>名称</th>
+                <th style="width:100px;">大小</th>
+                <th style="width:155px;">修改时间</th>
+                <th style="width:210px; text-align:right;">操作</th>
+              </tr>
+            </thead>
+            <tbody id="fs-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- SS 配置与区域策略弹窗 -->
+  <div id="ss-config-modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-backdrop" id="ss-config-modal-backdrop"></div>
+    <div class="modal-card modal-wide">
+      <div class="modal-head">
+        <h3>ScreenScraper 凭据、配额与默认抓取区域</h3>
+        <button id="btn-close-ss-config" class="btn btn-ghost" type="button">关闭</button>
+      </div>
+      <div class="modal-body">
+        <div id="ss-quota-box" class="audit-box">尚未检测配额</div>
+        <div class="form-grid">
+          <label>开发者 ID (SS_DEV_ID)
+            <input id="ss-cfg-devid" class="input" type="text" placeholder="devid" />
+          </label>
+          <label>开发者密码 (SS_DEV_PASSWORD)
+            <input id="ss-cfg-devpw" class="input" type="password" placeholder="留空则保持原值" />
+          </label>
+          <label>ScreenScraper 账号 (SS_USER)
+            <input id="ss-cfg-ssid" class="input" type="text" placeholder="username" />
+          </label>
+          <label>ScreenScraper 密码 (SS_PASSWORD)
+            <input id="ss-cfg-sspw" class="input" type="password" placeholder="留空则保持原值" />
+          </label>
+          <label>软件标识 (SS_SOFT_NAME)
+            <input id="ss-cfg-soft" class="input" type="text" value="VITRINE" />
+          </label>
+        </div>
+        <div class="inline-row" style="justify-content: flex-end; gap: 10px;">
+          <button id="btn-check-ss-quota" class="btn btn-ghost" type="button">测试凭据与配额</button>
+          <button id="btn-save-ss-creds" class="btn btn-primary" type="button">保存凭据到 _server/.env</button>
+        </div>
+        <div style="border-top: 1px solid var(--border); padding-top: 12px;">
+          <div style="font-weight: 600; margin-bottom: 8px;">默认自动抓取区域（写入 _server/server_config.json）</div>
+          <div id="ss-regions-checks" class="region-checks-grid"></div>
+          <div class="inline-row" style="justify-content: space-between; margin-top: 10px;">
+            <span id="ss-cfg-msg" class="muted"></span>
+            <button id="btn-save-ss-regions" class="btn btn-accent" type="button">保存默认抓取区域</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Raw JSON & 离线审计回填弹窗 -->
+  <div id="raw-modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-backdrop" id="raw-modal-backdrop"></div>
+    <div class="modal-card modal-wide">
+      <div class="modal-head">
+        <div class="inline-row" style="flex-wrap:wrap; gap:10px;">
+          <h3 id="raw-modal-title">原始数据查看与可视化</h3>
+          <div class="seg-tabs" title="选择数据源">
+            <button id="src-raw-ss" class="seg-btn active" type="button">ScreenScraper</button>
+            <button id="src-raw-gf" class="seg-btn" type="button">GameFAQs</button>
+          </div>
+          <div class="seg-tabs" title="选择展示方式">
+            <button id="tab-raw-visual" class="seg-btn active" type="button">可视化概览</button>
+            <button id="tab-raw-code" class="seg-btn" type="button">原始 JSON</button>
+          </div>
+        </div>
+        <div class="inline-row">
+          <button id="btn-copy-raw-json" class="btn btn-ghost btn-sm" type="button">复制 JSON</button>
+          <button id="btn-close-raw" class="btn btn-ghost" type="button">关闭</button>
+        </div>
+      </div>
+      <div class="modal-body">
+        <div id="raw-audit-summary" class="audit-box">加载中...</div>
+        <div id="raw-ss-actions" class="inline-row" style="justify-content: space-between; flex-wrap: wrap;">
+          <span id="raw-action-msg" class="muted"></span>
+          <div class="inline-row">
+            <button id="btn-do-backfill-offline" class="btn btn-accent" type="button">执行零配额离线回填</button>
+            <button id="btn-do-backfill-download" class="btn btn-ghost" type="button">回填并补下载缺失媒体</button>
+          </div>
+        </div>
+        <div id="raw-visual-panel" class="raw-visual-panel"></div>
+        <pre id="raw-json-pre" class="raw-json-pre hidden"></pre>
+      </div>
+    </div>
+  </div>
+
+  <!-- GameFAQs 管理弹窗 -->
+  <div id="gf-modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-backdrop" id="gf-modal-backdrop"></div>
+    <div class="modal-card modal-wide">
+      <div class="modal-head">
+        <h3>GameFAQs 档案导入、绑定与封面缓存</h3>
+        <button id="btn-close-gf" class="btn btn-ghost" type="button">关闭</button>
+      </div>
+      <div class="modal-body">
+        <div class="fs-toolbar">
+          <div class="inline-row">
+            <select id="gf-filter-status" class="select select-sm">
+              <option value="">全部状态</option>
+              <option value="unbound">未绑定作品</option>
+              <option value="bound">已绑定作品</option>
+            </select>
+            <input id="gf-search" class="input input-sm" type="search" placeholder="筛选游戏标题/平台..." />
+          </div>
+          <div class="inline-row">
+            <label class="btn btn-accent btn-sm" style="cursor:pointer;">
+              导入 GameFAQs JSON
+              <input id="gf-import-file" type="file" accept=".json,application/json" multiple class="hidden" />
+            </label>
+            <button id="btn-gf-resolve-ap" class="btn btn-ghost btn-sm" type="button">🔗 核验 GameFAQs 外链</button>
+            <button id="btn-gf-refresh" class="btn btn-ghost btn-sm" type="button">刷新</button>
+          </div>
+        </div>
+        <div id="gf-status" class="muted"></div>
+        <div class="fs-table-wrap">
+          <table class="fs-table">
+            <thead>
+              <tr>
+                <th>游戏标题</th>
+                <th style="width:95px;">平台</th>
+                <th style="width:90px;">评分</th>
+                <th style="width:160px;">绑定状态</th>
+                <th style="width:155px; text-align:right;">操作</th>
+              </tr>
+            </thead>
+            <tbody id="gf-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 类 ES-DE 交互式单游戏刮削选择弹窗 -->
+  <div id="scrape-work-modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-backdrop" id="scrape-work-modal-backdrop"></div>
+    <div class="modal-card modal-wide">
+      <div class="modal-head">
+        <div>
+          <h3 id="sw-modal-title">刮削游戏 (ScreenScraper)</h3>
+          <div id="sw-rom-hint" class="muted" style="font-size:12px;"></div>
+        </div>
+        <button id="btn-close-sw" class="btn btn-ghost" type="button">关闭</button>
+      </div>
+      <div class="modal-body">
+        <div class="sw-search-bar">
+          <input id="sw-query-input" class="input" type="text" placeholder="输入英文/日文关键词搜索 ScreenScraper 候选..." />
+          <button id="btn-sw-search" class="btn btn-accent" type="button">🔍 搜索候选</button>
+          <button id="btn-sw-probe" class="btn btn-ghost" type="button" title="同时使用本地 ROM CRC/SHA1 指纹匹配">🎯 指纹搜索</button>
+          <div class="inline-row">
+            <span class="muted" style="font-size:12px;">SS ID</span>
+            <input id="sw-manual-ssid" class="input input-sm" style="width:96px;" type="text" placeholder="自动" />
+          </div>
+        </div>
+
+        <div class="sw-layout">
+          <div class="sw-left">
+            <div class="sw-col-head">
+              <span>选择匹配游戏（ES-DE 候选列表）</span>
+              <span id="sw-cand-count" class="muted"></span>
+            </div>
+            <div id="sw-candidates-list" class="sw-candidates-list"></div>
+          </div>
+
+          <div class="sw-right">
+            <div class="sw-col-head">
+              <span>抓取区域</span>
+              <button id="btn-sw-reg-all" class="btn btn-sm btn-ghost" type="button">全选/默认</button>
+            </div>
+            <div id="sw-regions-checks" class="sw-checks-grid"></div>
+
+            <div class="sw-col-head" style="margin-top:10px;">
+              <span>下载媒体类型</span>
+              <div class="inline-row">
+                <button id="btn-sw-media-all" class="btn btn-sm btn-ghost" type="button">全选</button>
+                <button id="btn-sw-media-core" class="btn btn-sm btn-ghost" type="button">仅核心</button>
+              </div>
+            </div>
+            <div id="sw-media-checks" class="sw-checks-grid"></div>
+
+            <div class="sw-options-box">
+              <label class="toggle-inline">
+                <input id="sw-overwrite" type="checkbox" />
+                <span>覆盖已存在媒体文件</span>
+              </label>
+              <label class="toggle-inline">
+                <input id="sw-build-mix" type="checkbox" checked />
+                <span>自动合成 Artbook Miximage</span>
+              </label>
+            </div>
+          </div>
+        </div>
+
+        <div id="sw-progress-wrap" class="sw-progress-wrap hidden">
+          <div class="job-banner-top">
+            <span id="sw-progress-label">准备刮削...</span>
+            <span id="sw-progress-pct" class="muted">0%</span>
+          </div>
+          <div class="progress-track">
+            <div id="sw-progress-bar" class="progress-bar"></div>
+          </div>
+          <div id="sw-progress-logs" class="sw-progress-logs"></div>
+        </div>
+
+        <div class="inline-row" style="justify-content: space-between; margin-top: 6px;">
+          <span id="sw-status-msg" class="muted">请选择左侧候选作品（或保持已绑定 ID），确认右侧选项后开始刮削。</span>
+          <button id="btn-sw-start" class="btn btn-primary" type="button">⚡ 开始刮削所选作品</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 媒体资产上传/替换弹窗 -->
+  <div id="asset-upload-modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-backdrop" id="asset-upload-modal-backdrop"></div>
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3>上传 / 替换媒体资产</h3>
+        <button id="btn-close-asset-upload" class="btn btn-ghost" type="button">关闭</button>
+      </div>
+      <div class="modal-body" style="display:flex;flex-direction:column;gap:12px;">
+        <label class="field-col">
+          <span>媒体类型</span>
+          <select id="asset-upload-type" class="select">
+            <option value="box2dfront">2D 封面 (box2dfront)</option>
+            <option value="box3d">3D 盒装 (box3d)</option>
+            <option value="box2dside">侧封 (box2dside)</option>
+            <option value="box2dback">封底 (box2dback)</option>
+            <option value="wheel">标题 Logo (wheel)</option>
+            <option value="support">卡带/光盘 (support)</option>
+            <option value="screenshot">实机截图 (screenshot)</option>
+            <option value="screenshottitle">标题画面 (screenshottitle)</option>
+            <option value="fanart">同人背景 (fanart)</option>
+            <option value="manual">说明书 PDF (manual)</option>
+            <option value="video">演示视频 MP4 (video)</option>
+          </select>
+        </label>
+        <label class="field-col">
+          <span>所属区域</span>
+          <select id="asset-upload-region" class="select">
+            <option value="wor">wor</option>
+            <option value="ss">ss</option>
+            <option value="jp">jp</option>
+            <option value="us">us</option>
+            <option value="eu">eu</option>
+            <option value="cn">cn</option>
+            <option value="tw">tw</option>
+            <option value="hk">hk</option>
+          </select>
+        </label>
+        <label class="field-col">
+          <span>选择本地图片 / 视频 / PDF 文件（上传后自动刷新并重建对应 Miximage）</span>
+          <input id="asset-upload-file" class="input" type="file" />
+        </label>
+        <div class="inline-row" style="justify-content:space-between;">
+          <span id="asset-upload-msg" class="muted"></span>
+          <button id="btn-upload-asset" class="btn btn-blue" type="button">确认上传/替换</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,2896 @@
+(() => {
+  const state = {
+    page: "systems",
+    platforms: [],
+    allPlatforms: [],
+    currentPlatform: null,
+    works: [],
+    selectedWork: null,
+    selectedReleaseId: null,
+    detailWork: null,
+    activeLetter: "",
+    videoPlaying: false,
+    lanInfo: null,
+    fs: {
+      root: "roms",
+      path: "",
+      items: [],
+    },
+    gfItems: [],
+    galleryGroupBy: "region",
+    cacheBust: 0,
+  };
+
+  const $ = (id) => document.getElementById(id);
+
+  function getToken() {
+    return (localStorage.getItem("retro_api_token") || "").trim();
+  }
+
+  function withTokenParam(url) {
+    const t = getToken();
+    if (!t || !url) return url;
+    const sep = url.includes("?") ? "&" : "?";
+    return `${url}${sep}token=${encodeURIComponent(t)}`;
+  }
+
+  function familyIcon(family) {
+    const icons = {
+      handheld: `<svg class="ico" viewBox="0 0 24 24"><rect x="6" y="2" width="12" height="20" rx="2"/><rect x="8" y="5" width="8" height="6"/><path d="M9 15h2m-1-1v2m4-1h1"/></svg>`,
+      arcade: `<svg class="ico" viewBox="0 0 24 24"><rect x="5" y="4" width="14" height="10" rx="2"/><path d="M7 14l-2 6h14l-2-6M12 10v-3"/></svg>`,
+      computer: `<svg class="ico" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>`,
+      mobile: `<svg class="ico" viewBox="0 0 24 24"><rect x="7" y="2" width="10" height="20" rx="2"/><path d="M11 18h2"/></svg>`,
+      console: `<svg class="ico" viewBox="0 0 24 24"><rect x="2" y="7" width="20" height="10" rx="4"/><path d="M6 12h4m-2-2v4m7-2h.01M18 11h.01"/></svg>`,
+    };
+    return icons[family] || icons.console;
+  }
+
+  async function api(url, opts = {}) {
+    const headers = { ...(opts.headers || {}) };
+    const t = getToken();
+    if (t) headers.Authorization = `Bearer ${t}`;
+    const res = await fetch(url, { ...opts, headers });
+    const data = await res.json();
+    if (!res.ok || data.ok === false) {
+      if (res.status === 401) openLanModal(true);
+      throw new Error(data.error || `HTTP ${res.status}`);
+    }
+    return data;
+  }
+
+  async function copyText(text, btn) {
+    try {
+      if (navigator.clipboard && window.isSecureContext) {
+        await navigator.clipboard.writeText(text);
+      } else {
+        const ta = document.createElement("textarea");
+        ta.value = text;
+        ta.style.position = "fixed";
+        ta.style.left = "-9999px";
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand("copy");
+        document.body.removeChild(ta);
+      }
+      if (btn) {
+        const old = btn.textContent;
+        btn.textContent = "已复制";
+        setTimeout(() => { btn.textContent = old; }, 1200);
+      }
+    } catch {
+      alert(`请手动复制：${text}`);
+    }
+  }
+
+  function fmtBytes(bytes) {
+    if (!bytes) return "0 B";
+    const units = ["B", "KB", "MB", "GB"];
+    let i = 0;
+    let n = bytes;
+    while (n >= 1024 && i < units.length - 1) {
+      n /= 1024;
+      i++;
+    }
+    return `${n.toFixed(i === 0 ? 0 : 1)} ${units[i]}`;
+  }
+
+  function fmtTime(ts) {
+    if (!ts) return "-";
+    return new Date(ts * 1000).toLocaleString("zh-CN", { hour12: false });
+  }
+
+  function showPage(name) {
+    state.page = name;
+    ["systems", "gamelist", "detail"].forEach((p) => {
+      $(`page-${p}`).classList.toggle("hidden", p !== name);
+    });
+    $("btn-back").classList.toggle("hidden", name === "systems");
+    if (name === "systems") {
+      $("breadcrumb").textContent = "平台选择";
+      stopPreviewVideo();
+    } else if (name === "gamelist" && state.currentPlatform) {
+      $("breadcrumb").textContent = `${state.currentPlatform.name} · 列表`;
+    } else if (name === "detail" && state.detailWork) {
+      $("breadcrumb").textContent = `${state.currentPlatform?.short || ""} · ${displayTitle(state.detailWork)}`;
+    }
+  }
+
+  function escHtml(s) {
+    return String(s ?? "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  function displayTitle(w) {
+    return w.title_zh || w.title_en || w.title_jp || w.work_key;
+  }
+
+  async function loadHealth() {
+    try {
+      const h = await api("/api/v2/health");
+      state.lanInfo = h.lan || null;
+      const lanTag = h.lan?.primary_lan_url ? ` · LAN: ${h.lan.primary_lan_url.replace("http://", "")}` : "";
+      $("health-pill").textContent = `作品 ${h.stats.works} · 版本 ${h.stats.releases}${lanTag}`;
+    } catch {
+      $("health-pill").textContent = "服务离线或需 Token";
+    }
+  }
+
+  function sortPlatformList(items, mode) {
+    const arr = [...items];
+    if (mode === "default") return arr;
+    return arr.sort((a, b) => {
+      if (mode === "year_asc") {
+        const dy = (a.year || 9999) - (b.year || 9999);
+        if (dy !== 0) return dy;
+      } else if (mode === "year_desc") {
+        const dy = (b.year || 0) - (a.year || 0);
+        if (dy !== 0) return dy;
+      } else if (mode === "manufacturer") {
+        const ma = (a.manufacturer || "ZZZ").toLowerCase();
+        const mb = (b.manufacturer || "ZZZ").toLowerCase();
+        const cm = ma.localeCompare(mb);
+        if (cm !== 0) return cm;
+        const dy = (a.year || 9999) - (b.year || 9999);
+        if (dy !== 0) return dy;
+      } else if (mode === "alpha") {
+        const ca = (a.name || a.id || "").toLowerCase().localeCompare((b.name || b.id || "").toLowerCase());
+        if (ca !== 0) return ca;
+      }
+      return (a.name || a.id || "").toLowerCase().localeCompare((b.name || b.id || "").toLowerCase());
+    });
+  }
+
+  function renderPlatforms() {
+    const grid = $("systems-grid");
+    grid.innerHTML = "";
+    if (!state.platforms.length) {
+      grid.innerHTML = `<div class="muted">当前尚未扫描到平台数据，请点击右上角「扫描 ROM 库」或「上传 ROM」。</div>`;
+      return;
+    }
+    const mode = $("sort-platforms").value || "default";
+    const sorted = sortPlatformList(state.platforms, mode);
+    sorted.forEach((p) => {
+      const card = document.createElement("div");
+      card.className = "system-card";
+      card.style.setProperty("--card-accent", p.accent || "#d97757");
+      card.innerHTML = `
+        <div class="system-card-head">
+          <span class="system-short">${familyIcon(p.family)} ${p.short}</span>
+          <span class="muted">${p.year || ""}</span>
+        </div>
+        <div class="system-name">${p.name}</div>
+        <div class="muted">${p.manufacturer || ""}</div>
+        <div class="system-stats">
+          <span>${p.work_count} 款作品 / ${p.release_count} 文件</span>
+          <span>${fmtBytes(p.total_bytes)}</span>
+        </div>
+      `;
+      card.onclick = () => openPlatform(p);
+      grid.appendChild(card);
+    });
+  }
+
+  async function loadPlatforms() {
+    const includeEmpty = $("chk-show-empty").checked ? "1" : "0";
+    const [activeRes, allRes] = await Promise.all([
+      api(`/api/v2/platforms?include_empty=${includeEmpty}`),
+      api("/api/v2/platforms?include_empty=1"),
+    ]);
+    state.platforms = activeRes.platforms || [];
+    state.allPlatforms = allRes.platforms || [];
+    renderPlatforms();
+  }
+
+  async function openPlatform(platform) {
+    state.currentPlatform = platform;
+    state.activeLetter = "";
+    $("search-input").value = "";
+    $("filter-status").value = "";
+    buildAlphaBar();
+    showPage("gamelist");
+    await fetchPlatformWorks();
+  }
+
+  function buildAlphaBar() {
+    const letters = ["", ..."ABCDEFGHIJKLMNOPQRSTUVWXYZ#"];
+    const bar = $("alpha-bar");
+    bar.innerHTML = "";
+    letters.forEach((l) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = `alpha-btn ${state.activeLetter === l ? "active" : ""}`;
+      btn.textContent = l || "全部";
+      btn.onclick = () => {
+        state.activeLetter = l;
+        buildAlphaBar();
+        fetchPlatformWorks();
+      };
+      bar.appendChild(btn);
+    });
+  }
+
+  async function fetchPlatformWorks() {
+    if (!state.currentPlatform) return;
+    const params = new URLSearchParams();
+    const q = $("search-input").value.trim();
+    const st = $("filter-status").value;
+    if (q) params.set("q", q);
+    if (state.activeLetter) params.set("letter", state.activeLetter);
+    if (st) params.set("bind_status", st);
+    const data = await api(`/api/v2/platforms/${state.currentPlatform.id}/works?${params}`);
+    state.works = data.works || [];
+    renderWorksList();
+    if (state.works.length) {
+      selectWork(state.works[0]);
+    } else {
+      state.selectedWork = null;
+      stopPreviewVideo();
+      $("meta-title").textContent = "没有匹配的游戏";
+      $("meta-grid").innerHTML = "";
+      $("meta-synopsis").textContent = "";
+      $("btn-open-detail").classList.add("hidden");
+      $("btn-quick-download").classList.add("hidden");
+      $("btn-toggle-video").classList.add("hidden");
+    }
+  }
+
+  function renderWorksList() {
+    const list = $("works-list");
+    list.innerHTML = "";
+    state.works.forEach((w) => {
+      const row = document.createElement("div");
+      row.className = `work-row ${state.selectedWork?.work_key === w.work_key ? "active" : ""}`;
+      row.dataset.key = w.work_key;
+      const relCount = (w.releases || []).length;
+      const statusBadge = w.bind_status === "bound"
+        ? `<span class="tag ok">SS:${w.ss_game_id}</span>`
+        : w.bind_status === "pending_confirm"
+          ? `<span class="tag warn">待确认</span>`
+          : `<span class="tag">未绑定</span>`;
+      row.innerHTML = `
+        <span class="work-row-title">${displayTitle(w)}</span>
+        <span class="work-row-badges">
+          ${relCount > 1 ? `<span class="tag">${relCount} 版</span>` : ""}
+          ${w.has_save ? `<span class="tag ok">存档</span>` : ""}
+          ${statusBadge}
+        </span>
+      `;
+      row.onclick = () => selectWork(w);
+      row.ondblclick = () => openDetail(w.work_key);
+      list.appendChild(row);
+    });
+  }
+
+  function stopPreviewVideo() {
+    state.videoPlaying = false;
+    const vid = $("preview-video");
+    vid.pause();
+    vid.removeAttribute("src");
+    vid.classList.add("hidden");
+    const btn = $("btn-toggle-video");
+    btn.classList.remove("is-playing");
+    btn.textContent = "▶ 播放演示视频";
+    showStaticMiximageOrFallback();
+  }
+
+  function showStaticMiximageOrFallback() {
+    const w = state.selectedWork;
+    const mix = $("preview-miximage");
+    const fb = $("preview-fallback");
+    if (!w) {
+      mix.classList.add("hidden");
+      fb.classList.add("hidden");
+      return;
+    }
+    const media = w.media_summary || {};
+    if (media.miximage) {
+      mix.onerror = () => { mix.classList.add("hidden"); fb.classList.remove("hidden"); };
+      mix.onload = () => { mix.classList.remove("hidden"); fb.classList.add("hidden"); };
+      mix.src = withTokenParam(media.miximage);
+    } else {
+      mix.classList.add("hidden");
+      fb.classList.remove("hidden");
+    }
+  }
+
+  function togglePreviewVideo() {
+    const w = state.selectedWork;
+    const videoUrl = w?.media_summary?.video;
+    if (!videoUrl) return;
+    if (state.videoPlaying) {
+      stopPreviewVideo();
+      return;
+    }
+    state.videoPlaying = true;
+    const vid = $("preview-video");
+    vid.src = withTokenParam(videoUrl);
+    vid.classList.remove("hidden");
+    $("preview-miximage").classList.add("hidden");
+    $("preview-fallback").classList.add("hidden");
+    const btn = $("btn-toggle-video");
+    btn.classList.add("is-playing");
+    btn.textContent = "⏹ 返回预览图";
+    vid.play().catch(() => {});
+  }
+
+  function selectWork(w) {
+    state.selectedWork = w;
+    document.querySelectorAll(".work-row").forEach((el) => {
+      el.classList.toggle("active", el.dataset.key === w.work_key);
+    });
+
+    // 默认绝不自动播放视频，先停掉上一个游戏的视频
+    stopPreviewVideo();
+
+    const media = w.media_summary || {};
+    $("preview-fanart").style.backgroundImage = media.fanart ? `url("${withTokenParam(media.fanart)}")` : "none";
+
+    const vidBtn = $("btn-toggle-video");
+    vidBtn.classList.toggle("hidden", !media.video);
+
+    $("fallback-plat").textContent = state.currentPlatform?.short || w.platform_id;
+    $("fallback-title").textContent = displayTitle(w);
+    showStaticMiximageOrFallback();
+
+    $("meta-title").textContent = displayTitle(w);
+    $("btn-open-detail").classList.remove("hidden");
+    const qdl = $("btn-quick-download");
+    const firstRel = (w.releases || [])[0];
+    if (firstRel) {
+      qdl.href = withTokenParam(`/api/v2/roms/${encodeURIComponent(firstRel.id)}/download`);
+      qdl.classList.remove("hidden");
+    } else {
+      qdl.classList.add("hidden");
+    }
+
+    $("meta-grid").innerHTML = `
+      <div><b>开发商</b>：${w.developer || "-"}</div>
+      <div><b>发行商</b>：${w.publisher || "-"}</div>
+      <div><b>发售日期</b>：${escHtml(formatDisplayDate(w.release_date) || w.year || "-")}</div>
+      <div><b>类型</b>：${(w.genres || []).join(" / ") || "-"}</div>
+      <div><b>人数</b>：${w.players || "-"}</div>
+      <div><b>评分</b>：SS ${w.rating_ss || "-"}${w.rating_gf ? ` · GF ${w.rating_gf}` : ""}</div>
+    `;
+    $("meta-synopsis").textContent = w.synopsis || "暂无简介，可在展示页编辑或关联 ScreenScraper / GameFAQs 数据。";
+  }
+
+  async function openDetail(workKey) {
+    stopPreviewVideo();
+    const data = await api(`/api/v2/works/${encodeURIComponent(workKey)}`);
+    const w = data.work;
+    state.detailWork = w;
+    state.selectedReleaseId = w.releases?.[0]?.id || null;
+    showPage("detail");
+    renderDetail();
+  }
+
+  function renderDetail() {
+    const w = state.detailWork;
+    if (!w) return;
+    const media = w.media_summary || {};
+    $("detail-fanart").style.backgroundImage = media.fanart ? `url("${withTokenParam(media.fanart)}")` : "none";
+
+    const dMix = $("detail-miximage");
+    const dFb = $("detail-fallback-box");
+    if (media.miximage) {
+      const sep = media.miximage.includes("?") ? "&" : "?";
+      const mixUrl = state.cacheBust ? `${media.miximage}${sep}v=${state.cacheBust}` : media.miximage;
+      dMix.onerror = () => { dMix.classList.add("hidden"); dFb.classList.remove("hidden"); };
+      dMix.onload = () => { dMix.classList.remove("hidden"); dFb.classList.add("hidden"); };
+      dMix.src = withTokenParam(mixUrl);
+    } else {
+      dMix.classList.add("hidden");
+      dFb.classList.remove("hidden");
+    }
+    dFb.textContent = displayTitle(w);
+
+    $("detail-badges").innerHTML = `
+      <span class="tag">${w.platform_id}</span>
+      <span class="tag ${w.bind_status === "bound" ? "ok" : "warn"}">${w.bind_status}${w.ss_game_id ? ` #${w.ss_game_id}` : ""}</span>
+      ${w.gamefaqs_id ? `<span class="tag ok">GameFAQs #${w.gamefaqs_id}</span>` : ""}
+    `;
+    $("detail-title").textContent = displayTitle(w);
+    $("detail-subtitles").textContent = [w.title_en, w.title_jp].filter(Boolean).join(" / ");
+    populateDetailTitlePicker(w);
+    $("detail-specs").innerHTML = `
+      <div><b>开发商</b>：${w.developer || "-"}</div>
+      <div><b>发行商</b>：${w.publisher || "-"}</div>
+      <div><b>发售日期</b>：${escHtml(formatDisplayDate(w.release_date) || w.year || "-")}</div>
+      <div><b>类型</b>：${(w.genres || []).join(" / ") || "-"}</div>
+      <div><b>人数</b>：${w.players || "-"}</div>
+      <div><b>评分</b>：SS ${w.rating_ss || "-"}${w.rating_gf ? ` · GF ${w.rating_gf}` : ""}${w.metascore ? ` · Meta ${w.metascore}` : ""}</div>
+    `;
+    $("detail-synopsis").textContent = w.synopsis || "暂无简介";
+
+    const regBar = $("detail-regions-bar");
+    const dlInv = (w.ss_metadata?.media_inventory || []).filter((it) => it.downloaded);
+    const fetchedSet = new Set(
+      dlInv.map((it) => String(it.region || "").toLowerCase()).filter((r) => r && r !== "wor" && r !== "ss")
+    );
+    const regsFetched = Array.from(fetchedSet).sort(
+      (a, b) => orderRank(a, GALLERY_REGION_ORDER) - orderRank(b, GALLERY_REGION_ORDER) || a.localeCompare(b)
+    );
+    const candRegions = ["jp", "us", "eu", "cn", "tw", "hk", "kr", "es", "fr", "de"];
+    if (w.ss_game_id) {
+      const chips = regsFetched.length
+        ? regsFetched.map((r) => `<span class="tag ok">${r.toUpperCase()}</span>`).join("")
+        : `<span class="muted">仅默认 (WOR/SS)</span>`;
+      const opts = candRegions.map((r) => `<option value="${r}">${r.toUpperCase()}</option>`).join("");
+      regBar.innerHTML = `
+        <span><b>已抓取区域</b>：</span>
+        ${chips}
+        <select id="fetch-region-select" class="select select-sm">${opts}</select>
+        <button id="btn-fetch-region" class="btn btn-sm btn-ghost" type="button">⬇ 补抓该区</button>
+        <span id="fetch-region-msg" class="muted"></span>
+      `;
+      $("btn-fetch-region").onclick = fetchSingleRegionForDetail;
+    } else {
+      regBar.innerHTML = `<span class="muted">关联 ScreenScraper ID 后可分区域按需补抓媒体</span>`;
+    }
+
+    const manualBtn = $("btn-open-manual");
+    if (media.manual) {
+      manualBtn.href = withTokenParam(media.manual);
+      manualBtn.classList.remove("hidden");
+    } else {
+      manualBtn.classList.add("hidden");
+    }
+
+    const gfBtn = $("btn-open-gamefaqs");
+    const directGfUrl = w.gamefaqs_data?.header?.game_url;
+    const firstRel = (w.releases || [])[0] || {};
+    const gfQuery = (w.title_en || firstRel.clean_title_en || w.title_zh || "").trim();
+    if (directGfUrl) {
+      gfBtn.href = directGfUrl;
+      gfBtn.textContent = "📘 打开 GameFAQs";
+      gfBtn.classList.remove("hidden");
+    } else if (gfQuery) {
+      gfBtn.href = `https://gamefaqs.gamespot.com/search?game=${encodeURIComponent(gfQuery)}`;
+      gfBtn.textContent = "🔍 去 GameFAQs 搜索";
+      gfBtn.classList.remove("hidden");
+    } else {
+      gfBtn.classList.add("hidden");
+    }
+
+    const hasSs = Boolean(w.ss_game_id);
+    const hasGf = Boolean(w.gamefaqs_key || w.gamefaqs_data);
+    $("btn-view-raw").classList.toggle("hidden", !hasSs && !hasGf);
+    $("btn-audit-backfill").classList.toggle("hidden", !hasSs);
+
+    renderReleases();
+    renderDetailGfShowcase();
+    renderMediaGallery();
+    renderEditorsAndSaves();
+  }
+
+  function formatDisplayDate(raw) {
+    const s = String(raw || "").trim();
+    if (!s) return "";
+    const m = s.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (m) {
+      if (m[2] === "00") return m[1];
+      if (m[3] === "00") return `${m[1]}-${m[2]}`;
+      return s;
+    }
+    const digits = s.replace(/\D/g, "");
+    if (digits.length >= 8) {
+      const y = digits.slice(0, 4);
+      const mo = digits.slice(4, 6);
+      const d = digits.slice(6, 8);
+      if (mo === "00") return y;
+      if (d === "00") return `${y}-${mo}`;
+      return `${y}-${mo}-${d}`;
+    }
+    if (digits.length === 6) return `${digits.slice(0, 4)}-${digits.slice(4, 6)}`;
+    return s;
+  }
+
+  const TITLE_REGION_PRIORITY = ["chs", "zh", "cn", "cht", "tw", "hk", "jp", "us", "en", "wor", "ss", "eu"];
+
+  function populateDetailTitlePicker(w) {
+    const wrap = $("detail-title-picker-wrap");
+    const sel = $("detail-title-picker");
+    if (!wrap || !sel) return;
+
+    const candidates = [];
+    const seen = new Set();
+    const pushCand = (title, tag) => {
+      const t = String(title || "").trim();
+      if (!t || seen.has(t)) return;
+      seen.add(t);
+      candidates.push({ title: t, tag });
+    };
+
+    const sortedRels = [...(w.releases || [])].sort((a, b) => {
+      const ra = orderRank(a.region, TITLE_REGION_PRIORITY);
+      const rb = orderRank(b.region, TITLE_REGION_PRIORITY);
+      return ra - rb || String(a.file_name || "").localeCompare(String(b.file_name || ""));
+    });
+
+    // 严格按 CHS - CHT - JP - EN - 其他顺序采集收录版本标题
+    sortedRels.forEach((r) => {
+      const reg = String(r.region || "wor").toUpperCase();
+      if (r.title_zh && r.title_zh !== r.title_en) {
+        pushCand(r.title_zh, `${reg} · ROM名称`);
+      }
+      if (r.clean_title_en || r.title_en) {
+        pushCand(r.clean_title_en || r.title_en, `${reg} · 原名`);
+      }
+    });
+
+    const ssTitles = w.ss_metadata?.titles || {};
+    const ssKeys = Object.keys(ssTitles).sort((a, b) => orderRank(a, TITLE_REGION_PRIORITY) - orderRank(b, TITLE_REGION_PRIORITY) || a.localeCompare(b));
+    ssKeys.forEach((k) => {
+      pushCand(ssTitles[k], `${k.toUpperCase()} · SS`);
+    });
+
+    const cur = displayTitle(w);
+    if (cur) pushCand(cur, "当前");
+
+    if (candidates.length <= 1) {
+      wrap.classList.add("hidden");
+      return;
+    }
+    wrap.classList.remove("hidden");
+    sel.innerHTML = candidates.map((c) => `<option value="${escHtml(c.title)}">${escHtml(`[${c.tag}] ${c.title}`)}</option>`).join("");
+    sel.value = cur;
+    sel.onchange = async () => {
+      const picked = sel.value.trim();
+      if (!picked || !state.detailWork) return;
+      if (!state.detailWork.ss_game_id) {
+        $("detail-title").textContent = picked;
+        $("detail-status-msg").textContent = "已临时切换显示名称（绑定 SS ID 后可永久保存）";
+        return;
+      }
+      try {
+        const res = await api(`/api/v2/works/${encodeURIComponent(state.detailWork.work_key)}/metadata`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ title_zh: picked }),
+        });
+        state.detailWork = res.work;
+        renderDetail();
+        $("detail-status-msg").textContent = `已切换并保存显示名称：${picked}`;
+      } catch (err) {
+        alert(`切换名称失败: ${err.message}`);
+      }
+    };
+  }
+
+  function renderReleases() {
+    const w = state.detailWork;
+    const box = $("detail-releases");
+    box.innerHTML = "";
+    (w.releases || []).forEach((r) => {
+      const div = document.createElement("div");
+      div.className = `release-item ${state.selectedReleaseId === r.id ? "active" : ""}`;
+      const tags = (r.edition_tags || []).join(" · ");
+      const compCount = (r.companion_files || []).length;
+      const dlHref = withTokenParam(`/api/v2/roms/${encodeURIComponent(r.id)}/download`);
+      div.innerHTML = `
+        <div>
+          <div><b>${r.file_name}</b></div>
+          <div class="muted">${r.region.toUpperCase()} · ${fmtBytes(r.file_size)}${r.crc32 ? ` · CRC ${r.crc32}` : ""}${tags ? ` · ${tags}` : ""}${compCount ? ` · 含 ${compCount} 附属文件` : ""}</div>
+        </div>
+        <div class="inline-row">
+          <a class="btn btn-sm btn-ghost btn-dl-rel" href="${dlHref}" download>⬇ 下载</a>
+          ${(w.releases || []).length > 1 ? `<button class="btn btn-sm btn-ghost btn-split" data-rid="${r.id}" type="button">拆出</button>` : ""}
+        </div>
+      `;
+      div.onclick = (ev) => {
+        if (ev.target.closest(".btn-split") || ev.target.closest(".btn-dl-rel")) return;
+        state.selectedReleaseId = r.id;
+        renderReleases();
+        updateDownloadLink();
+      };
+      const splitBtn = div.querySelector(".btn-split");
+      if (splitBtn) {
+        splitBtn.onclick = () => splitRelease(r.id);
+      }
+      box.appendChild(div);
+    });
+    updateDownloadLink();
+  }
+
+  function updateDownloadLink() {
+    const btn = $("btn-download-rom");
+    if (state.selectedReleaseId) {
+      btn.href = withTokenParam(`/api/v2/roms/${encodeURIComponent(state.selectedReleaseId)}/download`);
+      btn.classList.remove("hidden");
+    } else {
+      btn.classList.add("hidden");
+    }
+  }
+
+  const GALLERY_TYPE_ORDER = [
+    "box2dfront",
+    "box3d",
+    "box2dside",
+    "box2dback",
+    "support",
+    "wheel",
+    "screenshottitle",
+    "screenshot",
+    "fanart",
+    "manual",
+    "video",
+  ];
+  const GALLERY_REGION_ORDER = ["wor", "ss", "jp", "us", "en", "eu", "cn", "tw", "hk"];
+
+  function orderRank(val, orderList) {
+    const idx = orderList.indexOf(String(val || "").toLowerCase());
+    return idx >= 0 ? idx : orderList.length + 10;
+  }
+
+  function buildGalleryCardEl(w, it, groupBy) {
+    const card = document.createElement("div");
+    card.className = "gallery-card";
+    const rawUrl = it.url || `/media/${w.platform_id}/${w.ss_game_id}/${it.filename}`;
+    const sep = rawUrl.includes("?") ? "&" : "?";
+    const u = withTokenParam(state.cacheBust ? `${rawUrl}${sep}v=${state.cacheBust}` : rawUrl);
+    const dim = it.width && it.height ? `${it.width}×${it.height}` : "";
+    const reg = it.region || "wor";
+    const customBadge = it.custom ? ` <span class="tag ok">自定义</span>` : "";
+
+    let mainLabel = "";
+    if (groupBy === "region") {
+      mainLabel = escHtml(it.type || "media");
+    } else if (groupBy === "type") {
+      mainLabel = escHtml(reg);
+    } else {
+      mainLabel = `${escHtml(it.type || "media")} (${escHtml(reg)})`;
+    }
+    const subLine = dim ? `<div class="gallery-caption-sub">${escHtml(dim)}</div>` : "";
+
+    let thumbHtml = "";
+    if (it.format === "mp4" || it.type === "video") {
+      thumbHtml = `<video src="${u}" controls preload="metadata"></video>`;
+    } else if (it.format === "pdf" || it.type === "manual") {
+      thumbHtml = `<a href="${u}" target="_blank" rel="noopener" style="color:var(--accent-2);text-decoration:none;">📄 PDF 说明书</a>`;
+    } else {
+      thumbHtml = `<a href="${u}" target="_blank" rel="noopener"><img src="${u}" alt="${escHtml(it.filename || it.type || "")}" loading="lazy" /></a>`;
+    }
+
+    card.innerHTML = `
+      <div class="gallery-thumb-box">${thumbHtml}</div>
+      <div class="gallery-caption">${mainLabel}${customBadge}${subLine}</div>
+    `;
+    return card;
+  }
+
+  function setGalleryGroupBy(mode) {
+    state.galleryGroupBy = ["region", "type", "flat"].includes(mode) ? mode : "region";
+    renderMediaGallery();
+  }
+
+  function renderMediaGallery() {
+    const w = state.detailWork;
+    const gal = $("detail-media-gallery");
+    gal.innerHTML = "";
+    const inv = w.ss_metadata?.media_inventory || [];
+    const downloadedAll = inv.filter((it) => it.downloaded);
+
+    document.querySelectorAll(".gallery-group-tabs button").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.group === state.galleryGroupBy);
+    });
+
+    const typeSel = $("gallery-filter-type");
+    const regSel = $("gallery-filter-region");
+    const prevType = typeSel.value;
+    const prevReg = regSel.value;
+    const types = Array.from(new Set(downloadedAll.map((it) => it.type).filter(Boolean))).sort(
+      (a, b) => orderRank(a, GALLERY_TYPE_ORDER) - orderRank(b, GALLERY_TYPE_ORDER) || a.localeCompare(b),
+    );
+    const regs = Array.from(new Set(downloadedAll.map((it) => it.region).filter(Boolean))).sort(
+      (a, b) => orderRank(a, GALLERY_REGION_ORDER) - orderRank(b, GALLERY_REGION_ORDER) || a.localeCompare(b),
+    );
+    typeSel.innerHTML = `<option value="">全部类型 (${downloadedAll.length})</option>` + types.map((t) => `<option value="${t}">${t}</option>`).join("");
+    regSel.innerHTML = `<option value="">全部区域</option>` + regs.map((r) => `<option value="${r}">${r}</option>`).join("");
+    if (types.includes(prevType)) typeSel.value = prevType;
+    if (regs.includes(prevReg)) regSel.value = prevReg;
+
+    const fType = typeSel.value;
+    const fReg = regSel.value;
+    const filtered = downloadedAll.filter((it) => (!fType || it.type === fType) && (!fReg || it.region === fReg));
+    if (!filtered.length) {
+      gal.classList.remove("grouped");
+      gal.innerHTML = `<div class="muted">当前筛选条件下暂无本地下载的媒体文件</div>`;
+      return;
+    }
+
+    const mode = state.galleryGroupBy || "region";
+    if (mode === "flat") {
+      gal.classList.remove("grouped");
+      filtered.slice(0, 96).forEach((it) => {
+        gal.appendChild(buildGalleryCardEl(w, it, "flat"));
+      });
+      return;
+    }
+
+    gal.classList.add("grouped");
+    const groups = new Map();
+    filtered.slice(0, 120).forEach((it) => {
+      const k = mode === "region" ? (it.region || "wor") : (it.type || "other");
+      if (!groups.has(k)) groups.set(k, []);
+      groups.get(k).push(it);
+    });
+
+    const primaryOrder = mode === "region" ? GALLERY_REGION_ORDER : GALLERY_TYPE_ORDER;
+    const innerOrder = mode === "region" ? GALLERY_TYPE_ORDER : GALLERY_REGION_ORDER;
+    const sortedKeys = Array.from(groups.keys()).sort((a, b) => {
+      const ra = orderRank(a, primaryOrder);
+      const rb = orderRank(b, primaryOrder);
+      return ra - rb || String(a).localeCompare(String(b));
+    });
+
+    sortedKeys.forEach((groupKey) => {
+      const items = groups.get(groupKey) || [];
+      items.sort((a, b) => {
+        const va = mode === "region" ? a.type : a.region;
+        const vb = mode === "region" ? b.type : b.region;
+        return orderRank(va, innerOrder) - orderRank(vb, innerOrder) || String(va || "").localeCompare(String(vb || ""));
+      });
+
+      const sec = document.createElement("div");
+      sec.className = "media-group-section";
+      sec.innerHTML = `
+        <div class="media-group-bar">
+          <span class="media-group-key">${mode === "region" ? "区域:" : "类型:"}</span>
+          <span class="media-group-val">${escHtml(groupKey)}</span>
+          <span class="media-group-count">${items.length} 项</span>
+        </div>
+        <div class="media-group-grid"></div>
+      `;
+      const grid = sec.querySelector(".media-group-grid");
+      items.forEach((it) => grid.appendChild(buildGalleryCardEl(w, it, mode)));
+      gal.appendChild(sec);
+    });
+  }
+
+  function renderEditorsAndSaves() {
+    const w = state.detailWork;
+    $("bind-ssid-input").value = w.ss_game_id || "";
+    $("ss-search-input").value = w.title_en || w.title_zh || "";
+    $("ss-search-results").classList.add("hidden");
+    $("ss-search-results").innerHTML = "";
+    $("edit-title-zh").value = w.title_zh || "";
+    $("edit-developer").value = w.developer || "";
+    $("edit-release-date").value = formatDisplayDate(w.release_date) || (w.year ? String(w.year) : "");
+    $("edit-synopsis").value = w.synopsis || "";
+    $("detail-status-msg").textContent = "";
+    $("asset-upload-msg").textContent = "";
+
+    const saves = w.saves || [];
+    const savesBox = $("detail-saves-box");
+    if (savesBox) {
+      const safeSlug = String(displayTitle(w) || w.work_key || "save").replace(/[^\w\u4e00-\u9fff.-]+/g, "_");
+      const savesListHtml = saves.length
+        ? saves.map((s) => {
+            const dlName = `${safeSlug}_v${s.version}.zip`;
+            const dlUrl = withTokenParam(`/api/v2/saves/${encodeURIComponent(s.save_key)}/download?name=${encodeURIComponent(dlName)}`);
+            const histArr = Array.isArray(s.history) ? s.history : [];
+            const histOpts = histArr.slice(0, 8).map((h) => `<option value="${escHtml(h.filename)}">${escHtml(h.filename)} (${fmtBytes(h.size_bytes)})</option>`).join("");
+            const histPicker = histArr.length
+              ? `<select class="select select-sm save-hist-sel" data-key="${escHtml(s.save_key)}" style="max-width:170px;"><option value="">历史快照 (${histArr.length})...</option>${histOpts}</select>`
+              : "";
+            const relShort = String(s.rom_rel_path || "").split(/[\\/]/).pop() || s.release_key || s.save_key;
+            return `
+              <div class="save-item-row">
+                <div>
+                  <div><b>v${s.version}</b> · ${escHtml(relShort)} ${s.size_bytes ? `(${fmtBytes(s.size_bytes)})` : ""}</div>
+                  <div class="muted" style="font-size:11px;">设备 ${escHtml(s.last_device_id || "-")} · ${escHtml(s.updated_at || "")}</div>
+                </div>
+                <div class="inline-row">
+                  ${histPicker}
+                  <a class="btn btn-sm btn-ghost" href="${dlUrl}" download="${escHtml(dlName)}">⬇ 导出存档</a>
+                </div>
+              </div>
+            `;
+          }).join("")
+        : `<div class="muted">暂无云存档记录（可从下方导入本地 .zip / .srm / .sav 存档，或通过客户端同步）</div>`;
+
+      const relOpts = (w.releases || []).map((r) => `<option value="${escHtml(r.id)}"${r.id === state.selectedReleaseId ? " selected" : ""}>${escHtml(r.file_name)}</option>`).join("");
+      savesBox.innerHTML = `
+        ${savesListHtml}
+        <div class="save-import-bar">
+          ${relOpts ? `<select id="save-import-release" class="select select-sm" style="max-width:220px;">${relOpts}</select>` : ""}
+          <input id="save-import-file" class="input input-sm" type="file" accept=".zip,.srm,.sav,.eep,.fla,.rtc,.mcr,.mcd,.dsv,.state*" style="max-width:220px;" />
+          <button id="btn-import-save" class="btn btn-sm btn-accent" type="button">⬆ 导入存档</button>
+          <span id="save-import-msg" class="muted"></span>
+        </div>
+      `;
+      savesBox.querySelectorAll(".save-hist-sel").forEach((sel) => {
+        sel.onchange = () => {
+          const hist = sel.value;
+          if (!hist) return;
+          const sk = sel.dataset.key;
+          const hName = `${safeSlug}_${hist}`;
+          window.open(withTokenParam(`/api/v2/saves/${encodeURIComponent(sk)}/download?history=${encodeURIComponent(hist)}&name=${encodeURIComponent(hName)}`), "_blank");
+          sel.value = "";
+        };
+      });
+      const impBtn = $("btn-import-save");
+      if (impBtn) impBtn.onclick = importCloudSaveForDetail;
+    }
+
+    const gf = w.gamefaqs_data?.game;
+    let gfHtml = "";
+    if (gf) {
+      const gfPageUrl = w.gamefaqs_data?.header?.game_url;
+      const gfCoverCand = [gf.covers?.jp, gf.covers?.us, gf.covers?.eu, gf.cover_url, gf.cover_thumb_url]
+        .find((u) => u && !String(u).includes("gamefaqs.gamespot.com")) || "";
+      gfHtml += `
+        <div><b>已关联档案</b>：${gfPageUrl ? `<a href="${escHtml(gfPageUrl)}" target="_blank" rel="noopener" style="color:var(--accent-2);">${escHtml(gf.title)} ↗</a>` : escHtml(gf.title)} · 评分 ${gf.community_stats?.rating?.score ?? "-"} · 难度 ${gf.community_stats?.difficulty?.level ?? gf.community_stats?.difficulty?.consensus ?? "-"} · 时长 ${gf.community_stats?.length?.hours ?? gf.community_stats?.length?.consensus ?? "-"}h${gfCoverCand ? ` · <a href="${escHtml(gfCoverCand)}" target="_blank" rel="noopener" style="color:var(--accent-2);">封面外链 ↗</a>` : ""}</div>
+      `;
+    } else {
+      const firstRel = (w.releases || [])[0] || {};
+      const gfQuery = (w.title_en || firstRel.clean_title_en || w.title_zh || "").trim();
+      const searchHref = gfQuery ? `https://gamefaqs.gamespot.com/search?game=${encodeURIComponent(gfQuery)}` : "https://gamefaqs.gamespot.com/";
+      gfHtml += `<div class="muted">暂未关联 GameFAQs JSON · <a href="${searchHref}" target="_blank" rel="noopener" style="color:var(--accent-2);">前往 GameFAQs 搜索直传 ↗</a></div>`;
+    }
+    gfHtml += `
+      <div class="gf-bind-row">
+        <select id="detail-gf-select" class="select select-sm" style="min-width:220px;"><option value="">选择已导入 GameFAQs 条目...</option></select>
+        <button id="btn-detail-gf-bind" class="btn btn-sm btn-accent" type="button">绑定 GameFAQs</button>
+        ${w.gamefaqs_key ? `<button id="btn-detail-gf-unbind" class="btn btn-sm btn-ghost" type="button">解除绑定</button>` : ""}
+        <button id="btn-detail-open-gf-mgr" class="btn btn-sm btn-ghost" type="button">管理 / 导入</button>
+      </div>
+    `;
+    const gfManageEl = $("detail-gf-manage");
+    if (gfManageEl) {
+      gfManageEl.innerHTML = gfHtml;
+      $("btn-detail-open-gf-mgr").onclick = openGfModal;
+      $("btn-detail-gf-bind").onclick = bindSelectedGfToDetail;
+      const unbindBtn = $("btn-detail-gf-unbind");
+      if (unbindBtn) unbindBtn.onclick = unbindGfFromDetail;
+    }
+    populateDetailGfSelect();
+  }
+
+  async function importCloudSaveForDetail() {
+    if (!state.detailWork) return;
+    const fileInput = $("save-import-file");
+    const file = fileInput?.files?.[0];
+    if (!file) return alert("请先选择要导入的存档文件（.zip / .srm / .sav 等）");
+    const relId = $("save-import-release")?.value || state.selectedReleaseId || "";
+    const msg = $("save-import-msg");
+    msg.textContent = "正在导入...";
+    try {
+      const url = `/api/v2/works/${encodeURIComponent(state.detailWork.work_key)}/saves/import?release_id=${encodeURIComponent(relId)}&filename=${encodeURIComponent(file.name)}&device_id=web-ui`;
+      const res = await uploadBinaryFile(url, file, (loaded, total) => {
+        const pct = Math.round((loaded / Math.max(1, total)) * 100);
+        msg.textContent = `导入中 ${pct}%`;
+      });
+      fileInput.value = "";
+      await openDetail(state.detailWork.work_key);
+      const newVer = res?.save?.version ? ` v${res.save.version}` : "";
+      if ($("save-import-msg")) $("save-import-msg").textContent = `导入成功${newVer}`;
+    } catch (err) {
+      msg.textContent = `导入失败: ${err.message}`;
+    }
+  }
+
+  async function populateDetailGfSelect() {
+    const sel = $("detail-gf-select");
+    if (!sel || !state.detailWork) return;
+    try {
+      const data = await api("/api/v2/gamefaqs");
+      state.gfItems = data.items || [];
+      const pid = state.detailWork.platform_id;
+      const sorted = [...state.gfItems].sort((a, b) => {
+        const am = a.platform === pid ? 0 : 1;
+        const bm = b.platform === pid ? 0 : 1;
+        return am - bm || a.title.localeCompare(b.title);
+      });
+      sel.innerHTML = `<option value="">选择已导入 GameFAQs 条目 (${sorted.length})...</option>` + sorted.map((it) => {
+        const tag = it.platform === pid ? "★同平台 " : `[${it.platform}] `;
+        const cur = it.key === state.detailWork.gamefaqs_key ? " selected" : "";
+        return `<option value="${it.key}"${cur}>${tag}${it.title}${it.rating ? ` (${it.rating})` : ""}</option>`;
+      }).join("");
+    } catch (_err) {
+      // ignore background list fetch failure
+    }
+  }
+
+  async function bindSelectedGfToDetail() {
+    if (!state.detailWork) return;
+    const gfKey = $("detail-gf-select")?.value;
+    if (!gfKey) return alert("请先选择一个 GameFAQs 条目");
+    try {
+      await api("/api/v2/gamefaqs/bind", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ work_key: state.detailWork.work_key, gf_key: gfKey }),
+      });
+      await openDetail(state.detailWork.work_key);
+      $("detail-status-msg").textContent = "已关联 GameFAQs 数据";
+    } catch (err) {
+      alert(`绑定失败: ${err.message}`);
+    }
+  }
+
+  async function unbindGfFromDetail() {
+    if (!state.detailWork) return;
+    try {
+      await api("/api/v2/gamefaqs/bind", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "unbind", work_key: state.detailWork.work_key }),
+      });
+      await openDetail(state.detailWork.work_key);
+      $("detail-status-msg").textContent = "已解除 GameFAQs 关联";
+    } catch (err) {
+      alert(`解绑失败: ${err.message}`);
+    }
+  }
+
+  async function fetchSingleRegionForDetail() {
+    if (!state.detailWork) return;
+    const reg = $("fetch-region-select").value;
+    const msg = $("fetch-region-msg");
+    msg.textContent = `正在补抓 ${reg.toUpperCase()} ...`;
+    try {
+      const res = await api(`/api/v2/works/${encodeURIComponent(state.detailWork.work_key)}/fetch-region`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ region: reg }),
+      });
+      state.cacheBust = Date.now();
+      await openDetail(state.detailWork.work_key);
+      $("fetch-region-msg").textContent = `补抓完成：新增 ${res.downloaded_count} 个媒体`;
+    } catch (err) {
+      msg.textContent = `补抓失败: ${err.message}`;
+    }
+  }
+
+  async function uploadCustomAssetForDetail() {
+    if (!state.detailWork) return;
+    const fileInput = $("asset-upload-file");
+    const file = fileInput.files?.[0];
+    if (!file) return alert("请先选择要上传的图片/视频/PDF 文件");
+    const mtype = $("asset-upload-type").value;
+    const reg = $("asset-upload-region").value;
+    const msg = $("asset-upload-msg");
+    msg.textContent = "正在上传...";
+    try {
+      const url = `/api/v2/works/${encodeURIComponent(state.detailWork.work_key)}/assets/upload?media_type=${encodeURIComponent(mtype)}&region=${encodeURIComponent(reg)}&filename=${encodeURIComponent(file.name)}`;
+      await uploadBinaryFile(url, file, (loaded, total) => {
+        const pct = Math.round((loaded / Math.max(1, total)) * 100);
+        msg.textContent = `上传中 ${pct}%`;
+      });
+      fileInput.value = "";
+      state.cacheBust = Date.now();
+      await openDetail(state.detailWork.work_key);
+      $("asset-upload-msg").textContent = `已替换 ${mtype} (${reg}) 并重置 miximage`;
+      setTimeout(() => {
+        $("asset-upload-modal")?.classList.add("hidden");
+      }, 600);
+    } catch (err) {
+      msg.textContent = `上传失败: ${err.message}`;
+    }
+  }
+
+  async function splitRelease(releaseId) {
+    if (!state.detailWork) return;
+    await api(`/api/v2/works/${encodeURIComponent(state.detailWork.work_key)}/bind`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "split", release_id: releaseId }),
+    });
+    await fetchPlatformWorks();
+    showPage("gamelist");
+  }
+
+  async function bindSsid() {
+    if (!state.detailWork) return;
+    const ssId = $("bind-ssid-input").value.trim();
+    if (!ssId) return;
+    const res = await api(`/api/v2/works/${encodeURIComponent(state.detailWork.work_key)}/bind`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "bind", ss_game_id: ssId }),
+    });
+    await openDetail(res.bound_work_key);
+    $("detail-status-msg").textContent = "已绑定并重新聚合";
+  }
+
+  async function saveOverrides() {
+    if (!state.detailWork) return;
+    const rawDt = $("edit-release-date").value.trim();
+    const payload = {
+      title_zh: $("edit-title-zh").value.trim(),
+      developer: $("edit-developer").value.trim(),
+      release_date: rawDt,
+      synopsis: $("edit-synopsis").value.trim(),
+    };
+    const res = await api(`/api/v2/works/${encodeURIComponent(state.detailWork.work_key)}/metadata`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    state.detailWork = res.work;
+    renderDetail();
+    $("detail-status-msg").textContent = "已保存到 metadata.json overrides";
+  }
+
+  const SW_MEDIA_OPTIONS = [
+    ["box2dfront", "2D封面", true],
+    ["box3d", "3D盒装", true],
+    ["box2dback", "封底", true],
+    ["box2dside", "侧封", true],
+    ["wheel", "Logo", true],
+    ["support", "卡带/光盘", true],
+    ["screenshot", "实机截图", true],
+    ["screenshottitle", "标题画面", true],
+    ["fanart", "同人背景", true],
+    ["manual", "说明书", true],
+    ["video", "演示视频", true],
+  ];
+
+  async function openSingleWorkScrapeModal(presetSsId = "") {
+    if (!state.detailWork) return;
+    const w = state.detailWork;
+    const firstRel = (w.releases || [])[0] || {};
+    $("scrape-work-modal").classList.remove("hidden");
+    $("sw-modal-title").textContent = `刮削游戏（ES-DE 模式）· ${displayTitle(w)}`;
+    $("sw-rom-hint").textContent = firstRel.file_name
+      ? `ROM: ${firstRel.file_name}${firstRel.crc32 ? ` · CRC ${firstRel.crc32.toUpperCase()}` : ""}`
+      : `Work: ${w.work_key}`;
+    $("sw-query-input").value = w.title_en || firstRel.title_en || w.title_zh || "";
+    $("sw-manual-ssid").value = presetSsId || w.ss_game_id || "";
+    $("sw-progress-wrap").classList.add("hidden");
+    $("sw-progress-bar").style.width = "0%";
+    $("sw-progress-pct").textContent = "0%";
+    $("sw-progress-logs").innerHTML = "";
+    $("sw-status-msg").textContent = "请选择左侧候选游戏或指定 SS ID，调整区域/媒体选项后开始刮削。";
+    $("btn-sw-start").disabled = false;
+    $("btn-sw-start").textContent = "⚡ 开始刮削所选作品";
+
+    // 初始化媒体多选
+    $("sw-media-checks").innerHTML = SW_MEDIA_OPTIONS.map(([val, label, defChecked]) => `
+      <label class="toggle-inline">
+        <input type="checkbox" class="sw-media-chk" value="${val}" ${defChecked ? "checked" : ""} />
+        <span>${label}</span>
+      </label>
+    `).join("");
+
+    // 加载全局默认区域（默认去掉 EU -> jp / us / wor）
+    let defRegs = ["jp", "us", "wor"];
+    try {
+      const regRes = await api("/api/v2/ss/regions");
+      if (Array.isArray(regRes.fetch_regions) && regRes.fetch_regions.length) {
+        defRegs = regRes.fetch_regions;
+      }
+    } catch (_e) {
+      // fallback default regions
+    }
+    const defSet = new Set(defRegs);
+    const allRegs = ["jp", "us", "eu", "wor", "cn", "tw", "hk", "kr", "es", "fr", "de"];
+    $("sw-regions-checks").innerHTML = allRegs.map((r) => `
+      <label class="toggle-inline">
+        <input type="checkbox" class="sw-region-chk" value="${r}" ${defSet.has(r) ? "checked" : ""} />
+        <span>${r.toUpperCase()}</span>
+      </label>
+    `).join("");
+
+    await searchScrapeModalCandidates(true);
+  }
+
+  async function searchScrapeModalCandidates(probeFp = false) {
+    if (!state.detailWork) return;
+    const w = state.detailWork;
+    const q = $("sw-query-input").value.trim();
+    const listEl = $("sw-candidates-list");
+    const cntEl = $("sw-cand-count");
+    listEl.innerHTML = `<div class="muted" style="padding:14px;">正在从 ScreenScraper 搜索候选游戏...</div>`;
+    cntEl.textContent = "";
+    try {
+      const url = `/api/v2/ss/search?platform=${encodeURIComponent(w.platform_id)}&q=${encodeURIComponent(q)}&work_key=${encodeURIComponent(w.work_key)}&probe=${probeFp ? "1" : "0"}`;
+      const data = await api(url);
+      const list = data.results || [];
+      cntEl.textContent = `共 ${list.length} 个候选`;
+      if (!list.length) {
+        listEl.innerHTML = `<div class="muted" style="padding:14px;">未搜到候选，可缩短上方英文关键词后重试，或直接填写右侧 SS ID。</div>`;
+        return;
+      }
+      listEl.innerHTML = "";
+      const curManual = $("sw-manual-ssid").value.trim();
+      let selectedId = curManual;
+      if (!selectedId && list[0]?.fingerprint_match) {
+        selectedId = list[0].ss_game_id;
+        $("sw-manual-ssid").value = selectedId;
+      }
+
+      list.forEach((it) => {
+        const card = document.createElement("div");
+        const isSel = selectedId && selectedId === it.ss_game_id;
+        card.className = `sw-cand-card ${isSel ? "active" : ""}`;
+        card.dataset.ssid = it.ss_game_id;
+        const thumbHtml = it.thumb_url
+          ? `<img class="sw-cand-thumb" src="${withTokenParam(it.thumb_url)}" alt="${escHtml(it.title)}" loading="lazy" />`
+          : `<div class="sw-cand-no-thumb">无封面</div>`;
+        const badges = [
+          it.fingerprint_match ? `<span class="tag ok">指纹精确匹配</span>` : "",
+          `<span class="tag">SS:${escHtml(it.ss_game_id)}</span>`,
+          it.media_count ? `<span class="tag">${it.media_count} 素材</span>` : "",
+        ].filter(Boolean).join(" ");
+        const subMeta = [it.title_jp, it.title_us, it.year, it.developer, it.rating ? `评分 ${it.rating}/20` : ""].filter(Boolean).join(" · ");
+        card.innerHTML = `
+          ${thumbHtml}
+          <div>
+            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+              <b>${escHtml(it.title)}</b>
+              ${badges}
+            </div>
+            <div class="muted" style="font-size:11px;margin-top:2px;">${escHtml(subMeta || "-")}</div>
+            ${it.synopsis ? `<div class="sw-cand-syn">${escHtml(it.synopsis)}</div>` : ""}
+          </div>
+        `;
+        card.onclick = () => {
+          $("sw-manual-ssid").value = it.ss_game_id;
+          listEl.querySelectorAll(".sw-cand-card").forEach((el) => el.classList.toggle("active", el.dataset.ssid === it.ss_game_id));
+        };
+        listEl.appendChild(card);
+      });
+    } catch (err) {
+      listEl.innerHTML = `<div class="muted" style="padding:14px;">搜索失败：${escHtml(err.message)}</div>`;
+    }
+  }
+
+  async function runSingleWorkScrapeFromModal() {
+    if (!state.detailWork) return;
+    const regions = Array.from(document.querySelectorAll(".sw-region-chk:checked")).map((el) => el.value);
+    const mediaTypes = Array.from(document.querySelectorAll(".sw-media-chk:checked")).map((el) => el.value);
+    if (!regions.length) return alert("请至少勾选 1 个抓取区域");
+
+    await executeTrackedSingleWorkScrape({
+      ssGameId: $("sw-manual-ssid").value.trim(),
+      regions,
+      mediaTypes,
+      overwrite: $("sw-overwrite").checked,
+      buildMiximage: $("sw-build-mix").checked,
+      inModal: true,
+    });
+  }
+
+  async function executeTrackedSingleWorkScrape({
+    ssGameId = "",
+    regions = null,
+    mediaTypes = null,
+    overwrite = false,
+    buildMiximage = true,
+    inModal = false,
+  } = {}) {
+    if (!state.detailWork) return;
+    const w = state.detailWork;
+    const modalBtn = $("btn-sw-start");
+    const detailBtn = $("btn-scrape-work");
+    const wrap = $("sw-progress-wrap");
+    const bar = $("sw-progress-bar");
+    const pctEl = $("sw-progress-pct");
+    const lblEl = $("sw-progress-label");
+    const logsEl = $("sw-progress-logs");
+    const msgEl = $("sw-status-msg");
+
+    if (inModal) {
+      modalBtn.disabled = true;
+      modalBtn.textContent = "刮削进行中...";
+      wrap.classList.remove("hidden");
+      bar.style.width = "2%";
+      pctEl.textContent = "2%";
+      lblEl.textContent = "正在提交刮削任务...";
+      logsEl.innerHTML = "";
+      msgEl.textContent = "正在通过 ScreenScraper 刮削并下载所选媒体...";
+    }
+    detailBtn.disabled = true;
+    detailBtn.textContent = "刮削中...";
+    $("detail-status-msg").textContent = "正在执行带进度的单游戏刮削...";
+
+    try {
+      const payload = {
+        async: true,
+        overwrite: Boolean(overwrite),
+        build_miximage: Boolean(buildMiximage),
+      };
+      if (ssGameId) payload.ss_game_id = String(ssGameId);
+      if (regions) payload.regions = regions;
+      if (mediaTypes) payload.media_types = mediaTypes;
+
+      const startRes = await api(`/api/v2/works/${encodeURIComponent(w.work_key)}/scrape`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+
+      const finalJob = await runTrackedJob(startRes.job.job_id, (st) => {
+        if (!inModal) return;
+        const total = Math.max(1, Number(st.total || 100));
+        const cur = Math.min(total, Number(st.current || 0));
+        const pct = Math.round((cur / total) * 100);
+        bar.style.width = `${pct}%`;
+        pctEl.textContent = `${pct}%`;
+        lblEl.textContent = st.label || "处理中...";
+        const logs = Array.isArray(st.logs) ? st.logs : [];
+        if (logs.length) {
+          logsEl.innerHTML = logs.map((line) => `<div>• ${escHtml(line)}</div>`).join("");
+          logsEl.scrollTop = logsEl.scrollHeight;
+        }
+      });
+
+      const res = finalJob.result || {};
+      state.cacheBust = Date.now();
+      await openDetail(res.work_key || w.work_key);
+      await loadHealth();
+      const okText = `刮削完成！SS #${res.ss_game_id}（新增/更新媒体 ${res.downloaded_files ?? 0} 项，耗时 ${res.elapsed_sec ?? "-"}s）`;
+      $("detail-status-msg").textContent = okText;
+      if (inModal) {
+        bar.style.width = "100%";
+        pctEl.textContent = "100%";
+        lblEl.textContent = okText;
+        msgEl.textContent = okText;
+      }
+    } catch (err) {
+      $("detail-status-msg").textContent = `刮削失败: ${err.message}`;
+      if (inModal) {
+        lblEl.textContent = `刮削失败: ${err.message}`;
+        msgEl.textContent = `刮削失败: ${err.message}`;
+      }
+    } finally {
+      detailBtn.disabled = false;
+      detailBtn.textContent = "⚡ 刮削此游戏 (SS)";
+      if (inModal) {
+        modalBtn.disabled = false;
+        modalBtn.textContent = "⚡ 重新刮削所选作品";
+      }
+    }
+  }
+
+  async function scrapeSingleWork(manualSsId = "") {
+    if (!state.detailWork) return;
+    if (manualSsId) {
+      await executeTrackedSingleWorkScrape({ ssGameId: manualSsId, inModal: false });
+    } else {
+      await openSingleWorkScrapeModal("");
+    }
+  }
+
+  async function searchSsCandidates() {
+    if (!state.detailWork) return;
+    const q = $("ss-search-input").value.trim();
+    if (!q) return;
+    const box = $("ss-search-results");
+    box.classList.remove("hidden");
+    box.innerHTML = `<div class="muted">正在搜索 ScreenScraper...</div>`;
+    try {
+      const data = await api(`/api/v2/ss/search?platform=${encodeURIComponent(state.detailWork.platform_id)}&q=${encodeURIComponent(q)}`);
+      const list = data.results || [];
+      if (!list.length) {
+        box.innerHTML = `<div class="muted">未搜到候选，可尝试缩短英文关键字（如去掉副标题）。</div>`;
+        return;
+      }
+      box.innerHTML = "";
+      list.forEach((it) => {
+        const row = document.createElement("div");
+        row.className = "ss-cand-row";
+        row.innerHTML = `
+          <div>
+            <div><b>${escHtml(it.title)}</b> <span class="tag">SS:${escHtml(it.ss_game_id)}</span></div>
+            <div class="muted">${escHtml([it.title_jp, it.title_us, it.year, it.developer].filter(Boolean).join(" · "))}</div>
+          </div>
+          <button class="btn btn-sm btn-accent" type="button">绑定并刮削</button>
+        `;
+        row.querySelector("button").onclick = () => scrapeSingleWork(it.ss_game_id);
+        box.appendChild(row);
+      });
+    } catch (err) {
+      box.innerHTML = `<div class="muted">搜索失败: ${escHtml(err.message)}</div>`;
+    }
+  }
+
+  async function runTrackedJob(jobId, onProgress = null) {
+    const banner = $("job-banner");
+    const txt = $("job-banner-text");
+    const pctEl = $("job-banner-pct");
+    const bar = $("job-banner-bar");
+    banner.classList.remove("hidden");
+    bar.style.width = "0%";
+    pctEl.textContent = "0%";
+
+    while (true) {
+      await new Promise((r) => setTimeout(r, 260));
+      const st = (await api(`/api/v2/jobs/${jobId}`)).job;
+      const total = Math.max(1, Number(st.total || 1));
+      const cur = Math.min(total, Number(st.current || 0));
+      const pct = Math.round((cur / total) * 100);
+      bar.style.width = `${pct}%`;
+      pctEl.textContent = `${cur} / ${total} (${pct}%)`;
+      const extra = st.works !== undefined ? ` · 已扫 ${st.works} 作品` : (st.matched !== undefined ? ` · 已匹配 ${st.matched}` : "");
+      txt.textContent = `${st.label || "处理中..."}${extra}`;
+      if (onProgress) onProgress(st);
+
+      if (st.state === "done") {
+        bar.style.width = "100%";
+        pctEl.textContent = "100%";
+        setTimeout(() => {
+          if (bar.style.width === "100%") banner.classList.add("hidden");
+        }, 4000);
+        return st;
+      }
+      if (st.state === "error") {
+        throw new Error(st.error || "任务失败");
+      }
+    }
+  }
+
+  async function triggerScan() {
+    const btn = $("btn-scan");
+    const origHtml = btn.innerHTML;
+    btn.disabled = true;
+    btn.textContent = "扫描中...";
+    try {
+      const payload = {
+        platform: state.page === "gamelist" && state.currentPlatform ? state.currentPlatform.id : "",
+        enable_scrape: $("chk-scrape").checked,
+      };
+      const start = await api("/api/v2/scan", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      await runTrackedJob(start.job.job_id);
+      await loadHealth();
+      await loadPlatforms();
+      if (state.page === "gamelist") await fetchPlatformWorks();
+    } catch (err) {
+      alert(`扫描失败: ${err.message}`);
+    } finally {
+      btn.disabled = false;
+      btn.innerHTML = origHtml;
+    }
+  }
+
+  async function scrapeCurrentPlatform() {
+    if (!state.currentPlatform) return;
+    const btn = $("btn-scrape-platform");
+    btn.disabled = true;
+    btn.textContent = "刮削中...";
+    try {
+      const start = await api(`/api/v2/platforms/${encodeURIComponent(state.currentPlatform.id)}/scrape`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: "{}",
+      });
+      await runTrackedJob(start.job.job_id);
+      await loadHealth();
+      await loadPlatforms();
+      await fetchPlatformWorks();
+    } catch (err) {
+      alert(`平台刮削失败: ${err.message}`);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "⚡ 刮削本平台";
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // 流式上传文件（用于 ROM 上传弹窗 & 文件管理弹窗）
+  // -------------------------------------------------------------------------
+  function uploadBinaryFile(url, file, onProgress) {
+    return new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open("POST", url, true);
+      const t = getToken();
+      if (t) xhr.setRequestHeader("Authorization", `Bearer ${t}`);
+      xhr.setRequestHeader("Content-Type", "application/octet-stream");
+      xhr.upload.onprogress = (ev) => {
+        if (ev.lengthComputable && onProgress) onProgress(ev.loaded, ev.total);
+      };
+      xhr.onload = () => {
+        try {
+          const data = JSON.parse(xhr.responseText || "{}");
+          if (xhr.status >= 200 && xhr.status < 300 && data.ok !== false) resolve(data);
+          else reject(new Error(data.error || `HTTP ${xhr.status}`));
+        } catch {
+          reject(new Error(`HTTP ${xhr.status}`));
+        }
+      };
+      xhr.onerror = () => reject(new Error("网络传输中断"));
+      xhr.send(file);
+    });
+  }
+
+  function openUploadModal() {
+    $("upload-modal").classList.remove("hidden");
+    $("upload-progress-wrap").classList.add("hidden");
+    const sel = $("upload-platform-select");
+    sel.innerHTML = "";
+    const list = state.allPlatforms.length ? state.allPlatforms : state.platforms;
+    list.forEach((p) => {
+      const opt = document.createElement("option");
+      opt.value = p.id;
+      opt.textContent = `${p.id} · ${p.name}`;
+      sel.appendChild(opt);
+    });
+    if (state.currentPlatform) {
+      sel.value = state.currentPlatform.id;
+    }
+  }
+
+  async function startRomUpload() {
+    const pid = $("upload-platform-select").value;
+    const files = Array.from($("upload-file-input").files || []);
+    if (!pid || !files.length) {
+      alert("请选择目标平台并至少选择一个 ROM 文件");
+      return;
+    }
+    const overwrite = $("upload-overwrite").checked ? "1" : "0";
+    const btn = $("btn-start-upload");
+    btn.disabled = true;
+    $("upload-progress-wrap").classList.remove("hidden");
+    const bar = $("upload-progress-bar");
+    const txt = $("upload-progress-text");
+
+    try {
+      for (let i = 0; i < files.length; i++) {
+        const file = files[i];
+        const isLast = i === files.length - 1;
+        const url = `/api/v2/roms/upload?platform=${encodeURIComponent(pid)}&filename=${encodeURIComponent(file.name)}&overwrite=${overwrite}&rescan=${isLast ? "1" : "0"}`;
+        await uploadBinaryFile(url, file, (loaded, total) => {
+          const pct = Math.round((loaded / Math.max(1, total)) * 100);
+          bar.style.width = `${pct}%`;
+          txt.textContent = `(${i + 1}/${files.length}) 正在上传 ${file.name} · ${pct}%`;
+        });
+      }
+      bar.style.width = "100%";
+      txt.textContent = `全部 ${files.length} 个 ROM 上传完成并已刷新 ${pid} 索引！`;
+      $("upload-file-input").value = "";
+      await loadHealth();
+      await loadPlatforms();
+      if (state.page === "gamelist" && state.currentPlatform?.id === pid) {
+        await fetchPlatformWorks();
+      }
+    } catch (err) {
+      txt.textContent = `上传失败: ${err.message}`;
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // 文件管理小工具 (ROMs & RetroGameLib)
+  // -------------------------------------------------------------------------
+  function openFsModal() {
+    $("fs-modal").classList.remove("hidden");
+    state.fs.path = state.currentPlatform && state.fs.root === "roms" ? state.currentPlatform.id : "";
+    loadFsDir();
+  }
+
+  async function loadFsDir() {
+    $("tab-fs-roms").classList.toggle("active", state.fs.root === "roms");
+    $("tab-fs-data").classList.toggle("active", state.fs.root === "data");
+    $("fs-status").textContent = "加载中...";
+    try {
+      const q = $("fs-search").value.trim();
+      const params = new URLSearchParams({ root: state.fs.root, path: state.fs.path });
+      if (q) params.set("q", q);
+      const data = await api(`/api/v2/fs/list?${params}`);
+      state.fs.items = data.items || [];
+      renderFsBreadcrumbs();
+      renderFsTable();
+      $("fs-status").textContent = `共 ${state.fs.items.length} 项`;
+    } catch (err) {
+      $("fs-status").textContent = `读取失败: ${err.message}`;
+      $("fs-tbody").innerHTML = "";
+    }
+  }
+
+  function renderFsBreadcrumbs() {
+    const box = $("fs-breadcrumbs");
+    box.innerHTML = "";
+    const rootBtn = document.createElement("button");
+    rootBtn.type = "button";
+    rootBtn.className = "crumb-btn";
+    rootBtn.textContent = state.fs.root === "roms" ? "ROMs 根目录" : "RetroGameLib 根目录";
+    rootBtn.onclick = () => { state.fs.path = ""; loadFsDir(); };
+    box.appendChild(rootBtn);
+
+    const segs = state.fs.path ? state.fs.path.split("/").filter(Boolean) : [];
+    let acc = "";
+    segs.forEach((seg) => {
+      const sep = document.createElement("span");
+      sep.className = "muted";
+      sep.textContent = "/";
+      box.appendChild(sep);
+      acc = acc ? `${acc}/${seg}` : seg;
+      const targetPath = acc;
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "crumb-btn";
+      b.textContent = seg;
+      b.onclick = () => { state.fs.path = targetPath; loadFsDir(); };
+      box.appendChild(b);
+    });
+  }
+
+  function renderFsTable() {
+    const tbody = $("fs-tbody");
+    tbody.innerHTML = "";
+    if (!state.fs.items.length) {
+      tbody.innerHTML = `<tr><td colspan="4" class="muted">当前目录为空</td></tr>`;
+      return;
+    }
+    state.fs.items.forEach((item) => {
+      const tr = document.createElement("tr");
+      const dlUrl = withTokenParam(`/api/v2/fs/download?root=${encodeURIComponent(state.fs.root)}&path=${encodeURIComponent(item.rel_path)}`);
+      const icon = item.is_dir ? "📁" : "📄";
+      tr.innerHTML = `
+        <td>
+          <button class="fs-name-btn ${item.is_dir ? "is-dir" : ""}" type="button">${icon} <span></span></button>
+          ${item.protected ? `<span class="tag warn" style="margin-left:6px;">受保护</span>` : ""}
+        </td>
+        <td class="muted">${item.is_dir ? "-" : fmtBytes(item.size)}</td>
+        <td class="muted">${fmtTime(item.mtime)}</td>
+        <td style="text-align:right;">
+          <div class="inline-row" style="justify-content:flex-end;">
+            ${!item.is_dir && !item.protected ? `<a class="btn btn-sm btn-ghost" href="${dlUrl}" download>下载</a>` : ""}
+            ${!item.protected ? `<button class="btn btn-sm btn-ghost btn-fs-rename" type="button">重命名</button>` : ""}
+            ${!item.protected ? `<button class="btn btn-sm btn-danger btn-fs-del" type="button">删除</button>` : ""}
+          </div>
+        </td>
+      `;
+      const nameBtn = tr.querySelector(".fs-name-btn");
+      nameBtn.querySelector("span").textContent = item.name;
+      if (item.is_dir) {
+        nameBtn.onclick = () => {
+          state.fs.path = item.rel_path;
+          $("fs-search").value = "";
+          loadFsDir();
+        };
+      }
+      const renBtn = tr.querySelector(".btn-fs-rename");
+      if (renBtn) renBtn.onclick = () => fsRename(item);
+      const delBtn = tr.querySelector(".btn-fs-del");
+      if (delBtn) delBtn.onclick = () => fsDelete(item);
+      tbody.appendChild(tr);
+    });
+  }
+
+  async function fsMkdir() {
+    const name = prompt("请输入新建文件夹名称：");
+    if (!name || !name.trim()) return;
+    try {
+      await api("/api/v2/fs/mkdir", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ root: state.fs.root, path: state.fs.path, name: name.trim() }),
+      });
+      await loadFsDir();
+    } catch (err) {
+      alert(`创建失败: ${err.message}`);
+    }
+  }
+
+  async function fsRename(item) {
+    const nextName = prompt("请输入新名称：", item.name);
+    if (!nextName || !nextName.trim() || nextName.trim() === item.name) return;
+    try {
+      const res = await api("/api/v2/fs/rename", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ root: state.fs.root, path: item.rel_path, new_name: nextName.trim(), rescan: true }),
+      });
+      await loadFsDir();
+      if (res.scan) {
+        await loadHealth();
+        await loadPlatforms();
+        if (state.page === "gamelist" && state.currentPlatform?.id === res.platform_id) {
+          await fetchPlatformWorks();
+        }
+      }
+    } catch (err) {
+      alert(`重命名失败: ${err.message}`);
+    }
+  }
+
+  async function fsDelete(item) {
+    const kind = item.is_dir ? "文件夹及其全部内容" : "文件";
+    if (!confirm(`确定要删除${kind}「${item.name}」吗？此操作不可撤销。`)) return;
+    try {
+      const res = await api("/api/v2/fs/delete", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ root: state.fs.root, path: item.rel_path, rescan: true }),
+      });
+      await loadFsDir();
+      if (res.scan) {
+        await loadHealth();
+        await loadPlatforms();
+        if (state.page === "gamelist" && state.currentPlatform?.id === res.platform_id) {
+          await fetchPlatformWorks();
+        }
+      }
+    } catch (err) {
+      alert(`删除失败: ${err.message}`);
+    }
+  }
+
+  async function fsUploadFiles(fileList) {
+    const files = Array.from(fileList || []);
+    if (!files.length) return;
+    const status = $("fs-status");
+    try {
+      for (let i = 0; i < files.length; i++) {
+        const f = files[i];
+        const isLast = i === files.length - 1;
+        const url = `/api/v2/fs/upload?root=${encodeURIComponent(state.fs.root)}&dir=${encodeURIComponent(state.fs.path)}&filename=${encodeURIComponent(f.name)}&overwrite=0&rescan=${isLast ? "1" : "0"}`;
+        await uploadBinaryFile(url, f, (loaded, total) => {
+          const pct = Math.round((loaded / Math.max(1, total)) * 100);
+          status.textContent = `(${i + 1}/${files.length}) 正在上传 ${f.name} · ${pct}%`;
+        });
+      }
+      await loadFsDir();
+      await loadHealth();
+      await loadPlatforms();
+      if (state.page === "gamelist") await fetchPlatformWorks();
+    } catch (err) {
+      alert(`上传失败: ${err.message}`);
+    } finally {
+      $("fs-upload-input").value = "";
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // 局域网弹窗
+  // -------------------------------------------------------------------------
+  async function openLanModal(authPrompt = false) {
+    $("lan-modal").classList.remove("hidden");
+    const body = $("lan-modal-body");
+    try {
+      const net = await fetch("/api/v2/network").then((r) => r.json());
+      state.lanInfo = net;
+      const urls = net.lan_urls || [];
+      const tokenVal = getToken();
+      let html = "";
+      if (authPrompt) {
+        html += `<div class="lan-tip-box">服务端已开启访问鉴权（401），请在下方填入读/管理 Token 后保存。</div>`;
+      }
+      html += `<div><b>当前监听</b>：<code>${net.bind_host}:${net.port}</code>（主机名：<code>${net.hostname || "-"}</code>）</div>`;
+      if (net.lan_enabled && urls.length) {
+        html += `<div><b>局域网访问地址</b>（同一 Wi-Fi 下手机、掌机或其它电脑可直接打开）：</div>`;
+        urls.forEach((u, idx) => {
+          html += `
+            <div class="lan-url-row">
+              <span class="lan-url-code">${u}${idx === 0 ? " （主地址）" : ""}</span>
+              <button class="btn btn-ghost btn-copy-url" data-url="${u}" type="button">复制</button>
+            </div>
+          `;
+        });
+      } else if (!net.lan_enabled) {
+        html += `<div class="lan-tip-box">当前以仅本机模式（<code>127.0.0.1</code>）启动。去掉 <code>-LocalOnly</code> 重启即可开放局域网访问。</div>`;
+      }
+      html += `
+        <div><b>客户端同步入口</b>：<code>${net.primary_lan_url || net.local_url}/api/v2/sync/manifest</code></div>
+        <div style="border-top:1px solid var(--border); padding-top:10px;">
+          <label style="display:flex; flex-direction:column; gap:6px;">
+            <span>访问 Token（仅服务端配置了 RETRO_READ_TOKEN / RETRO_ADMIN_TOKEN 时需要）</span>
+            <div class="inline-row">
+              <input id="lan-token-input" class="input" type="password" value="${tokenVal}" placeholder="未开启鉴权可留空" />
+              <button id="btn-save-token" class="btn btn-primary" type="button">保存并重连</button>
+            </div>
+          </label>
+        </div>
+      `;
+      body.innerHTML = html;
+      body.querySelectorAll(".btn-copy-url").forEach((btn) => {
+        btn.onclick = () => copyText(btn.dataset.url, btn);
+      });
+      $("btn-save-token").onclick = async () => {
+        const val = $("lan-token-input").value.trim();
+        if (val) localStorage.setItem("retro_api_token", val);
+        else localStorage.removeItem("retro_api_token");
+        $("lan-modal").classList.add("hidden");
+        await loadHealth();
+        await loadPlatforms();
+      };
+    } catch (err) {
+      body.innerHTML = `<div class="lan-tip-box">读取网络信息失败：${err.message}</div>`;
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // SS 凭据、配额与默认抓取区域弹窗
+  // -------------------------------------------------------------------------
+  async function openSsConfigModal() {
+    $("ss-config-modal").classList.remove("hidden");
+    $("ss-cfg-msg").textContent = "";
+    try {
+      const [credsRes, regRes] = await Promise.all([
+        api("/api/v2/ss/credentials"),
+        api("/api/v2/ss/regions"),
+      ]);
+      const c = credsRes.credentials || {};
+      $("ss-cfg-devid").value = c.devid || "";
+      $("ss-cfg-devpw").value = "";
+      $("ss-cfg-devpw").placeholder = c.has_devpassword ? `已设置 (${c.devpassword_masked})，留空保持不变` : "输入开发者密码";
+      $("ss-cfg-ssid").value = c.ssid || "";
+      $("ss-cfg-sspw").value = "";
+      $("ss-cfg-sspw").placeholder = c.has_sspassword ? `已设置 (${c.sspassword_masked})，留空保持不变` : "输入账号密码";
+      $("ss-cfg-soft").value = c.softname || "VITRINE";
+
+      const selected = new Set(regRes.fetch_regions || ["jp", "us", "wor"]);
+      const labels = regRes.region_labels || {};
+      const allRegs = ["jp", "us", "eu", "wor", "cn", "tw", "hk", "kr", "es", "fr", "de"];
+      $("ss-regions-checks").innerHTML = allRegs.map((r) => `
+        <label class="toggle-inline">
+          <input type="checkbox" class="ss-region-chk" value="${r}" ${selected.has(r) ? "checked" : ""} />
+          <span>${labels[r] || r.toUpperCase()}</span>
+        </label>
+      `).join("");
+
+      $("ss-quota-box").textContent = c.configured ? "凭据已配置，点击「测试凭据与配额」可实时查询每日剩余请求数。" : "凭据尚未完整配置，请填写后保存。";
+    } catch (err) {
+      $("ss-quota-box").textContent = `加载配置失败: ${err.message}`;
+    }
+  }
+
+  async function checkSsQuota() {
+    const box = $("ss-quota-box");
+    box.textContent = "正在查询 ScreenScraper 配额...";
+    try {
+      const q = await api("/api/v2/ss/quota");
+      if (q.ok) {
+        box.innerHTML = `<b>✅ 连接正常</b> · 账号：<code>${q.pseudo}</code>（Lv.${q.niveau || "-"}）· 今日已用 <b>${q.requests_today}</b> / ${q.maxrequestsperday} · 剩余 <b>${q.remaining_today ?? "-"}</b> · 并发线程 ${q.maxthreads}`;
+      } else {
+        box.textContent = `⚠️ 查询失败：${q.error || "未知错误"}`;
+      }
+    } catch (err) {
+      box.textContent = `⚠️ 查询异常：${err.message}`;
+    }
+  }
+
+  async function saveSsCredentialsForm() {
+    $("ss-cfg-msg").textContent = "正在保存到 _server/.env ...";
+    try {
+      const res = await api("/api/v2/ss/credentials", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          devid: $("ss-cfg-devid").value.trim(),
+          devpassword: $("ss-cfg-devpw").value.trim(),
+          ssid: $("ss-cfg-ssid").value.trim(),
+          sspassword: $("ss-cfg-sspw").value.trim(),
+          softname: $("ss-cfg-soft").value.trim() || "VITRINE",
+          verify: true,
+        }),
+      });
+      $("ss-cfg-devpw").value = "";
+      $("ss-cfg-sspw").value = "";
+      await loadHealth();
+      if (res.quota?.ok) {
+        $("ss-quota-box").innerHTML = `<b>✅ 凭据有效</b> · 账号：<code>${res.quota.pseudo}</code> · 今日剩余 <b>${res.quota.remaining_today ?? "-"}</b> / ${res.quota.maxrequestsperday}`;
+      } else if (res.quota?.error) {
+        $("ss-quota-box").textContent = `⚠️ 凭据已保存，但校验提示：${res.quota.error}`;
+      }
+      $("ss-cfg-msg").textContent = "已保存并即时生效（无需重启容器）";
+    } catch (err) {
+      $("ss-cfg-msg").textContent = `保存失败: ${err.message}`;
+    }
+  }
+
+  async function saveSsRegionsForm() {
+    const picked = Array.from(document.querySelectorAll(".ss-region-chk:checked")).map((el) => el.value);
+    if (!picked.length) return alert("请至少勾选一个区域");
+    try {
+      const res = await api("/api/v2/ss/regions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ fetch_regions: picked }),
+      });
+      $("ss-cfg-msg").textContent = `已保存默认抓取区域: ${(res.fetch_regions || []).join(", ")}`;
+    } catch (err) {
+      $("ss-cfg-msg").textContent = `保存区域失败: ${err.message}`;
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // GameFAQs Also Playing 封面外链级联构造与解析（参考 workbench ap_cover_resolver）
+  // -------------------------------------------------------------------------
+  const AP_LIBRETRO_REPOS = {
+    snes: "Nintendo_-_Super_Nintendo_Entertainment_System",
+    sfc: "Nintendo_-_Super_Nintendo_Entertainment_System",
+    nes: "Nintendo_-_Nintendo_Entertainment_System",
+    famicom: "Nintendo_-_Nintendo_Entertainment_System",
+    fc: "Nintendo_-_Nintendo_Entertainment_System",
+    fds: "Nintendo_-_Family_Computer_Disk_System",
+    gba: "Nintendo_-_Game_Boy_Advance",
+    gb: "Nintendo_-_Game_Boy",
+    gbc: "Nintendo_-_Game_Boy_Color",
+    nds: "Nintendo_-_Nintendo_DS",
+    ds: "Nintendo_-_Nintendo_DS",
+    "3ds": "Nintendo_-_Nintendo_3DS",
+    n3ds: "Nintendo_-_Nintendo_3DS",
+    n64: "Nintendo_-_Nintendo_64",
+    gc: "Nintendo_-_GameCube",
+    gamecube: "Nintendo_-_GameCube",
+    wii: "Nintendo_-_Wii",
+    wiiu: "Nintendo_-_Wii_U",
+    ps: "Sony_-_PlayStation",
+    ps1: "Sony_-_PlayStation",
+    psx: "Sony_-_PlayStation",
+    ps2: "Sony_-_PlayStation_2",
+    psp: "Sony_-_PlayStation_Portable",
+    vita: "Sony_-_PlayStation_Vita",
+    psvita: "Sony_-_PlayStation_Vita",
+    genesis: "Sega_-_Mega_Drive_-_Genesis",
+    megadrive: "Sega_-_Mega_Drive_-_Genesis",
+    md: "Sega_-_Mega_Drive_-_Genesis",
+    saturn: "Sega_-_Saturn",
+    ss: "Sega_-_Saturn",
+    dreamcast: "Sega_-_Dreamcast",
+    dc: "Sega_-_Dreamcast",
+    pcengine: "NEC_-_PC_Engine_-_TurboGrafx_16",
+    pce: "NEC_-_PC_Engine_-_TurboGrafx_16",
+    tg16: "NEC_-_PC_Engine_-_TurboGrafx_16",
+    "pc-engine cd": "NEC_-_PC_Engine_CD_-_TurboGrafx-CD",
+    pcecd: "NEC_-_PC_Engine_CD_-_TurboGrafx-CD",
+    arcade: "MAME",
+    mame: "MAME",
+    neogeo: "SNK_-_Neo_Geo",
+    sms: "Sega_-_Master_System_-_Mark_III",
+    mastersystem: "Sega_-_Master_System_-_Mark_III",
+    gg: "Sega_-_Game_Gear",
+    gamegear: "Sega_-_Game_Gear",
+    msx: "Microsoft_-_MSX",
+    wonderswan: "Bandai_-_WonderSwan",
+    ws: "Bandai_-_WonderSwan",
+    wsc: "Bandai_-_WonderSwan_Color",
+  };
+
+  const apAutoResolvedKeys = new Set();
+
+  function apResolveLibretroRepo(platform) {
+    const key = String(platform || "").trim().toLowerCase();
+    if (!key) return "";
+    if (AP_LIBRETRO_REPOS[key]) return AP_LIBRETRO_REPOS[key];
+    for (const [k, repo] of Object.entries(AP_LIBRETRO_REPOS)) {
+      if (key.includes(k)) return repo;
+    }
+    return "";
+  }
+
+  function apBuildTitleVariants(raw) {
+    if (!raw) return [];
+    let t = String(raw).replace(/\s*[\(\[].*?[\)\]]\s*/g, " ").replace(/:/g, " -").replace(/[\/\\?*"<>|]/g, " ");
+    t = t.replace(/\s+/g, " ").trim();
+    if (!t) return [];
+    const out = [t];
+    if (/^The\s+/i.test(t)) out.push(t.replace(/^The\s+/i, "").trim());
+    if (t.includes(" & ")) out.push(t.replace(/ & /g, " and "));
+    if (t.includes(" and ")) out.push(t.replace(/ and /g, " & "));
+    return [...new Set(out.filter(Boolean))];
+  }
+
+  function apBuildLibretroUrls(platform, title, regionLabel) {
+    const repo = apResolveLibretroRepo(platform);
+    if (!repo || !title) return [];
+    const urls = [];
+    for (const variant of apBuildTitleVariants(title)) {
+      const fn = `${variant} (${regionLabel}).png`;
+      urls.push(`https://cdn.jsdelivr.net/gh/libretro-thumbnails/${encodeURIComponent(repo)}@master/Named_Boxarts/${encodeURIComponent(fn)}`);
+    }
+    return urls;
+  }
+
+  function getApCoverCandidates(ap, fallbackPlatform) {
+    const raw = [];
+    const pushUrl = (u) => {
+      const s = String(u || "").trim();
+      if (!s || s.includes("gamefaqs.gamespot.com")) return;
+      if (!raw.includes(s)) raw.push(s);
+    };
+    const covers = ap?.covers || {};
+    pushUrl(ap?.local_cover_url);
+    pushUrl(covers.jp);
+    pushUrl(ap?.cover_url);
+    pushUrl(ap?.cover_url_fallback);
+    pushUrl(covers.us);
+    pushUrl(covers.eu);
+
+    const plat = ap?.platform || fallbackPlatform || "";
+    const titles = ap?.titles || {};
+    if (titles.jp) apBuildLibretroUrls(plat, titles.jp, "Japan").forEach(pushUrl);
+    if (titles.us) apBuildLibretroUrls(plat, titles.us, "USA").forEach(pushUrl);
+    if (titles.eu) apBuildLibretroUrls(plat, titles.eu, "Europe").forEach(pushUrl);
+    if (ap?.title) {
+      apBuildLibretroUrls(plat, ap.title, "Japan").forEach(pushUrl);
+      apBuildLibretroUrls(plat, ap.title, "USA").forEach(pushUrl);
+      apBuildLibretroUrls(plat, ap.title, "Europe").forEach(pushUrl);
+    }
+    return raw;
+  }
+
+  function renderApCardHtml(ap, fallbackPlatform) {
+    const cands = getApCoverCandidates(ap, fallbackPlatform);
+    const firstUrl = cands[0] || "";
+    const restUrls = cands.slice(1);
+    const title = ap?.title || "-";
+    const plat = ap?.platform || fallbackPlatform || "";
+    const href = ap?.url || (title && title !== "-" ? `https://gamefaqs.gamespot.com/search?game=${encodeURIComponent(title)}` : "#");
+    const regTag = ap?.covers?.jp ? "JP" : (plat ? String(plat).toUpperCase().slice(0, 8) : "");
+    const imgHtml = firstUrl
+      ? `<img class="ap-thumb" src="${escHtml(firstUrl)}" data-fallbacks='${escHtml(JSON.stringify(restUrls))}' alt="${escHtml(title)}" loading="lazy" referrerpolicy="no-referrer" /><div class="ap-thumb-fallback hidden">🎮</div>`
+      : `<div class="ap-thumb-fallback">🎮</div>`;
+    return `
+      <a class="ap-card" href="${escHtml(href)}" target="_blank" rel="noopener" title="${escHtml(title)}${plat ? ` (${plat})` : ""}">
+        <div class="ap-cover-box">
+          ${imgHtml}
+          ${regTag ? `<span class="ap-badge">${escHtml(regTag)}</span>` : ""}
+        </div>
+        <div class="ap-info">
+          <div class="ap-title">${escHtml(title)}</div>
+          <div class="ap-meta">${escHtml(plat || "GameFAQs ↗")}</div>
+        </div>
+      </a>
+    `;
+  }
+
+  function wireFallbackImgs(root) {
+    if (!root) return;
+    root.querySelectorAll("img[data-fallbacks]").forEach((img) => {
+      if (img.dataset.apWired) return;
+      img.dataset.apWired = "1";
+      img.addEventListener("error", () => {
+        let queue = [];
+        try {
+          queue = JSON.parse(img.dataset.fallbacks || "[]");
+        } catch (_e) {
+          queue = [];
+        }
+        if (queue.length > 0) {
+          const next = queue.shift();
+          img.dataset.fallbacks = JSON.stringify(queue);
+          img.src = next;
+        } else {
+          img.classList.add("hidden");
+          const fb = img.parentElement?.querySelector(".ap-thumb-fallback");
+          if (fb) fb.classList.remove("hidden");
+        }
+      });
+    });
+  }
+
+  async function resolveGamefaqsAlsoPlayingCovers(force = false) {
+    const gfKey = state.detailWork?.gamefaqs_key;
+    if (!gfKey || (!rawViewState.gfRaw?.game && !state.detailWork?.gamefaqs_data?.game)) return;
+    const btns = ["btn-raw-resolve-ap", "btn-showcase-resolve-ap"].map((id) => $(id)).filter(Boolean);
+    btns.forEach((b) => {
+      b.disabled = true;
+      b.textContent = "解析 CDN 外链中...";
+    });
+    try {
+      const res = await api("/api/v2/gamefaqs/resolve-playing-covers", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          gf_key: gfKey,
+          download_remote: false,
+          persist: true,
+          verify_cdn: true,
+          force: Boolean(force),
+        }),
+      });
+      if (Array.isArray(res.items)) {
+        if (rawViewState.gfRaw?.game) rawViewState.gfRaw.game.also_playing = res.items;
+        if (state.detailWork?.gamefaqs_data?.game) {
+          state.detailWork.gamefaqs_data.game.also_playing = res.items;
+        }
+      }
+      btns.forEach((b) => {
+        b.disabled = false;
+        b.textContent = `✅ 外链 ${res.linked_count ?? 0} / 本地 ${res.cached_count ?? 0}`;
+      });
+      if (!$("raw-modal").classList.contains("hidden")) {
+        updateRawModalView();
+      }
+      renderDetailGfShowcase();
+      renderEditorsAndSaves();
+    } catch (err) {
+      btns.forEach((b) => {
+        b.disabled = false;
+        b.textContent = "🇯🇵 校准封面外链";
+      });
+      $("raw-action-msg").textContent = `Also Playing 封面解析失败: ${err.message}`;
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // Raw JSON & 离线审计回填弹窗（支持 ScreenScraper / GameFAQs 双源切换与可视化）
+  // -------------------------------------------------------------------------
+  const rawViewState = {
+    source: "ss",
+    mode: "visual",
+    ssRaw: null,
+    gfRaw: null,
+    ssErr: "",
+    gfErr: "",
+    auditHtml: "",
+    gfAuditHtml: "",
+  };
+
+  function updateRawModalView() {
+    const isSs = rawViewState.source === "ss";
+    const isVisual = rawViewState.mode === "visual";
+    $("src-raw-ss").classList.toggle("active", isSs);
+    $("src-raw-gf").classList.toggle("active", !isSs);
+    $("tab-raw-visual").classList.toggle("active", isVisual);
+    $("tab-raw-code").classList.toggle("active", !isVisual);
+
+    $("raw-ss-actions").classList.toggle("hidden", !isSs || !state.detailWork?.ss_game_id);
+    $("raw-audit-summary").innerHTML = isSs ? (rawViewState.auditHtml || "暂无 SS 审计数据") : (rawViewState.gfAuditHtml || "暂无 GameFAQs 关联数据");
+
+    $("raw-visual-panel").classList.toggle("hidden", !isVisual);
+    $("raw-json-pre").classList.toggle("hidden", isVisual);
+
+    const activeData = isSs ? rawViewState.ssRaw : rawViewState.gfRaw;
+    const activeErr = isSs ? rawViewState.ssErr : rawViewState.gfErr;
+    $("raw-json-pre").textContent = activeData
+      ? JSON.stringify(activeData, null, 2)
+      : (activeErr || (isSs ? "当前作品暂无 ScreenScraper Raw JSON 缓存" : "当前作品尚未绑定 GameFAQs JSON"));
+
+    if (isVisual) {
+      if (isSs) renderRawVisual(rawViewState.ssRaw);
+      else renderGamefaqsRawVisual(rawViewState.gfRaw);
+    }
+  }
+
+  function switchRawSource(src) {
+    rawViewState.source = src === "gf" ? "gf" : "ss";
+    updateRawModalView();
+  }
+
+  function switchRawTab(mode) {
+    rawViewState.mode = mode === "code" ? "code" : "visual";
+    updateRawModalView();
+  }
+
+  function parseGfPctNum(val) {
+    if (val === null || val === undefined || val === "") return null;
+    const s = String(val).trim();
+    if (s.endsWith("%")) {
+      const n = parseFloat(s.slice(0, -1));
+      return Number.isFinite(n) ? n : null;
+    }
+    const n = Number(s);
+    if (!Number.isFinite(n)) return null;
+    return n <= 1 ? n * 100 : n;
+  }
+
+  function formatGfPct(val) {
+    const pct = parseGfPctNum(val);
+    if (pct === null) return "-";
+    return `${pct.toFixed(pct >= 10 || pct === 0 ? 1 : 2)}%`;
+  }
+
+  function renderGfBreakdownRows(obj, colorStyle = "") {
+    const entries = Object.entries(obj || {});
+    if (!entries.length) return `<div class="muted">暂无分布统计</div>`;
+    return entries.map(([label, val]) => {
+      const pctNum = parseGfPctNum(val);
+      const wPct = pctNum !== null ? Math.min(100, Math.max(0, pctNum)) : 0;
+      return `
+        <div class="bar-row">
+          <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${escHtml(label)}">${escHtml(label)}</span>
+          <div class="bar-track"><div class="bar-fill" style="width:${wPct.toFixed(2)}%;${colorStyle}"></div></div>
+          <span class="muted" style="text-align:right;">${escHtml(formatGfPct(val))}</span>
+        </div>
+      `;
+    }).join("");
+  }
+
+  function normGfCreditPlat(p) {
+    const s = String(p || "").trim().toLowerCase();
+    const map = {
+      fc: "nes", nes: "nes", famicom: "nes", fds: "nes",
+      sfc: "snes", snes: "snes",
+      arc: "arcade", arcade: "arcade",
+      gen: "genesis", md: "genesis", genesis: "genesis", megadrive: "genesis",
+      ps: "ps1", ps1: "ps1", psx: "ps1",
+      pce: "pce", tg16: "pce",
+      nds: "ds", ds: "ds",
+      sat: "saturn", saturn: "saturn",
+      dc: "dreamcast", dreamcast: "dreamcast",
+      gc: "gc", gamecube: "gc",
+    };
+    return map[s] || s;
+  }
+
+  function computeGfFirstReleaseSummary(g, sum, releases, otherPlats) {
+    const platRelDates = (releases || [])
+      .map((r) => ({ raw: String(r.release_date || ""), fmt: formatDisplayDate(r.release_date), reg: r.region || "" }))
+      .filter((x) => /^\d{4}/.test(x.fmt))
+      .sort((a, b) => a.raw.localeCompare(b.raw));
+    const platFirst = platRelDates[0] || null;
+    const sumFirstFmt = formatDisplayDate(sum.first_release);
+    const origObj = sum.original_first_release;
+    if (origObj?.date) {
+      const origFmt = formatDisplayDate(origObj.date);
+      let s = `最初首发: ${origFmt}${origObj.platform ? ` (${origObj.platform})` : ""}`;
+      if (platFirst) s += ` · ${g.platform || "本平台"}首发: ${platFirst.fmt} (${platFirst.reg || "-"})`;
+      return s;
+    }
+    if (sumFirstFmt && platFirst && sumFirstFmt < platFirst.fmt) {
+      const origHint = (otherPlats || []).some((p) => /arcade|arc/i.test(p)) ? "街机/原版" : "跨平台原版";
+      return `最初首发(${origHint}): ${sumFirstFmt} (${sum.first_release_region || "-"}) · ${g.platform || "本平台"}首发: ${platFirst.fmt} (${platFirst.reg || "-"})`;
+    }
+    if (platFirst) {
+      const hasArcade = (otherPlats || []).some((p) => /arcade|arc/i.test(p));
+      return `${g.platform || "本平台"}首发: ${platFirst.fmt} (${platFirst.reg || "-"})${hasArcade ? " · 街机/原版另见下方平台" : ""}`;
+    }
+    return `首发: ${sumFirstFmt || "-"} (${sum.first_release_region || "-"})`;
+  }
+
+  function buildGfVisualHtml(gfObj, { compact = false, hideTopStrip = false, filterCredits = false, apBtnId = "btn-raw-resolve-ap", maxReleases = 30, maxAp = 24 } = {}) {
+    const g = gfObj?.game;
+    if (!gfObj || !g) return "";
+    const hdr = gfObj.header || {};
+    const sum = g.summary || {};
+    const stats = g.community_stats || {};
+    const rScore = stats.rating?.score ?? null;
+    const rPct = rScore != null ? Math.min(100, Math.max(0, Math.round((Number(rScore) / 5) * 100))) : 0;
+    const rVotes = stats.rating?.total_votes ?? stats.rating?.votes ?? null;
+    const diffLvl = stats.difficulty?.level ?? stats.difficulty?.score ?? stats.difficulty?.consensus ?? null;
+    const diffPct = typeof diffLvl === "number" ? Math.min(100, Math.max(0, Math.round((diffLvl / 5) * 100))) : 0;
+    const diffVotes = stats.difficulty?.total_votes ?? stats.difficulty?.votes ?? null;
+    const lenHours = stats.length?.hours ?? stats.length?.score ?? stats.length?.consensus ?? null;
+    const lenVotes = stats.length?.total_votes ?? stats.length?.votes ?? null;
+
+    const releases = Array.isArray(g.release_data) ? g.release_data : [];
+    const otherPlats = Array.isArray(g.other_platforms) ? g.other_platforms : [];
+    const alsoPlaying = Array.isArray(g.also_playing) ? g.also_playing : (Array.isArray(stats.also_playing) ? stats.also_playing : []);
+    const triviaCnt = Object.values(g.trivia || {}).reduce((acc, arr) => acc + (Array.isArray(arr) ? arr.length : 0), 0);
+    const quoteCnt = Object.values(g.quotes || {}).reduce((acc, arr) => acc + (Array.isArray(arr) ? arr.length : 0), 0);
+    const creditCnt = Object.values(g.game_credits || {}).reduce((acc, roles) => acc + Object.values(roles || {}).reduce((a, b) => a + (Array.isArray(b) ? b.length : 0), 0), 0);
+
+    const ratingBreakdown = stats.rating?.breakdown || {};
+    const diffBreakdown = stats.difficulty?.breakdown || {};
+    const lenBreakdown = stats.length?.breakdown || {};
+    const ownBreakdown = stats.collection?.ownership?.breakdown || {};
+    const progBreakdown = stats.collection?.progress?.breakdown || {};
+
+    const aka = sum.also_known_as || {};
+    const akaChips = Object.entries(aka).flatMap(([reg, arr]) =>
+      (Array.isArray(arr) ? arr : [arr]).filter(Boolean).map((name) => `<span class="raw-chip"><b>${escHtml(reg)}</b>: ${escHtml(name)}</span>`)
+    ).join("");
+
+    const otherPlatChips = otherPlats.length
+      ? otherPlats.map((p) => `<span class="raw-chip">${escHtml(p)}</span>`).join("")
+      : `<span class="muted">仅当前平台 / 暂无其他平台记录</span>`;
+
+    const coversObj = g.covers || {};
+    const coverLinks = [
+      ["JP", coversObj.jp],
+      ["US", coversObj.us],
+      ["EU", coversObj.eu],
+      ["主封面", g.cover_url],
+    ].filter(([, u]) => u && !String(u).includes("gamefaqs.gamespot.com"))
+      .map(([lbl, u]) => `<a class="raw-chip" href="${escHtml(u)}" target="_blank" rel="noopener" style="color:var(--accent-2);text-decoration:none;">🖼️ ${lbl} ↗</a>`)
+      .join("") || `<span class="muted">暂无免 Cloudflare CDN 封面外链</span>`;
+
+    const relRows = releases.slice(0, maxReleases).map((rel) => `
+      <tr>
+        <td>${escHtml(rel.title || "-")}</td>
+        <td>${escHtml(rel.region || "-")}</td>
+        <td>${escHtml(formatDisplayDate(rel.release_date) || "-")}</td>
+        <td>${escHtml(rel.publisher || "-")}</td>
+        <td><code>${escHtml(rel.product_id || "-")}</code></td>
+        <td>${escHtml(rel.age_rating || "-")}</td>
+      </tr>
+    `).join("") || `<tr><td colspan="6" class="muted">当前平台暂无发行记录</td></tr>`;
+
+    const apCardsHtml = alsoPlaying.slice(0, maxAp).map((ap) => renderApCardHtml(ap, g.platform)).join("")
+      || `<span class="muted">无推荐记录</span>`;
+
+    const firstRelSummary = computeGfFirstReleaseSummary(g, sum, releases, otherPlats);
+
+    // 长度分布（左半宽度） + 右侧竖向排列 Ownership & Progress
+    const hasLen = Object.keys(lenBreakdown).length > 0;
+    const hasOwn = Object.keys(ownBreakdown).length > 0;
+    const hasProg = Object.keys(progBreakdown).length > 0;
+    const lenAndColHtml = (hasLen || hasOwn || hasProg) ? `
+      <div class="raw-two-col">
+        <div class="raw-card">
+          <h4>通关耗时分布 (Length)</h4>
+          ${renderGfBreakdownRows(lenBreakdown, "background:#34d399;")}
+        </div>
+        <div class="gf-col-stack">
+          ${hasOwn ? `<div class="raw-card"><h4>收藏拥有分布 (Ownership)</h4>${renderGfBreakdownRows(ownBreakdown, "background:#a78bfa;")}</div>` : ""}
+          ${hasProg ? `<div class="raw-card"><h4>游玩进度分布 (Progress)</h4>${renderGfBreakdownRows(progBreakdown, "background:#34d399;")}</div>` : ""}
+          ${(!hasOwn && !hasProg) ? `<div class="raw-card"><h4>收藏与游玩分布</h4><div class="muted">暂无收藏/进度数据</div></div>` : ""}
+        </div>
+      </div>
+    ` : "";
+
+    // 开发团队 (game_credits)：总览仅显示本平台与原版（如 Arcade / original_first_release）
+    const creditsObj = g.game_credits || {};
+    const curNorm = normGfCreditPlat(g.platform);
+    const origRawPlat = sum.original_first_release?.platform || "";
+    const hasArcadeHint = otherPlats.some((p) => /arcade|arc/i.test(p)) || Object.keys(creditsObj).some((k) => normGfCreditPlat(k) === "arcade");
+    const origNorm = origRawPlat ? normGfCreditPlat(origRawPlat) : (hasArcadeHint && curNorm !== "arcade" ? "arcade" : "");
+
+    const allCreditPlats = Object.keys(creditsObj);
+    const creditPlats = (filterCredits ? allCreditPlats.filter((cp) => {
+      const n = normGfCreditPlat(cp);
+      return n === curNorm || (origNorm && n === origNorm);
+    }) : allCreditPlats).sort((a, b) => {
+      const na = normGfCreditPlat(a);
+      const nb = normGfCreditPlat(b);
+      const ra = na === curNorm ? 0 : (na === origNorm ? 1 : 2);
+      const rb = nb === curNorm ? 0 : (nb === origNorm ? 1 : 2);
+      return ra - rb || a.localeCompare(b);
+    });
+    const shownCreditCnt = creditPlats.reduce((acc, cp) => {
+      const roles = creditsObj[cp] || {};
+      return acc + Object.values(roles).reduce((a, b) => a + (Array.isArray(b) ? b.length : 0), 0);
+    }, 0);
+
+    const creditsHtml = creditPlats.length ? creditPlats.map((cp) => {
+      const roles = creditsObj[cp] || {};
+      const roleEntries = Object.entries(roles).filter(([, names]) => Array.isArray(names) && names.length);
+      if (!roleEntries.length) return "";
+      const limitRoles = compact ? roleEntries.slice(0, 12) : roleEntries;
+      const rows = limitRoles.map(([role, names]) => `
+        <div class="gf-credit-row">
+          <span class="gf-credit-role">${escHtml(role)}</span>
+          <span>${escHtml(names.join("、"))}</span>
+        </div>
+      `).join("");
+      const n = normGfCreditPlat(cp);
+      const tagNote = n === curNorm ? " · 本平台" : (origNorm && n === origNorm ? " · 原版" : "");
+      const moreNote = roleEntries.length > limitRoles.length ? `<div class="muted" style="font-size:11px;margin-top:4px;">其余 ${roleEntries.length - limitRoles.length} 项职位可在「查看 Raw JSON」查看</div>` : "";
+      return `
+        <div class="gf-credit-plat">
+          <div><span class="tag">${escHtml(cp)}${tagNote}</span></div>
+          ${rows}
+          ${moreNote}
+        </div>
+      `;
+    }).join("") : `<div class="muted">${allCreditPlats.length ? "暂无本平台或原版开发团队记录（其他移植版可在 Raw JSON 查看）" : "暂无开发团队记录"}</div>`;
+
+    const topStripHtml = hideTopStrip ? "" : `
+      <div class="gf-top-strip">
+        <span><b>GameFAQs #${escHtml(hdr.gamefaqs_id || "-")}</b> · ${escHtml(g.platform || "-")}</span>
+        <span class="muted">|</span>
+        <span>${escHtml(firstRelSummary)}</span>
+        <span class="muted">|</span>
+        <span class="muted">${releases.length} 本平台版本 · ${alsoPlaying.length} 推荐 · 制作人 ${creditCnt} · 冷知识 ${triviaCnt} · 台词 ${quoteCnt} · 脚本 v${escHtml(hdr.script_version || "-")}</span>
+      </div>
+    `;
+
+    return `
+      ${topStripHtml}
+
+      <div class="gf-kpi-2col">
+        <div class="raw-kpi-card">
+          <div class="raw-kpi-label">社区评分${stats.metascore ? ` · Metascore ${stats.metascore}` : ""}</div>
+          <div class="raw-kpi-val">${rScore != null ? `${rScore} / 5.0` : "-"}</div>
+          <div class="bar-track" style="margin-top:6px;"><div class="bar-fill" style="width:${rPct}%;"></div></div>
+          <div class="raw-kpi-sub">${rVotes ? `${rVotes} 人评分` : "暂无票数"}${stats.rating?.summary ? ` · ${escHtml(stats.rating.summary)}` : ""}</div>
+        </div>
+        <div class="raw-kpi-card">
+          <div class="raw-kpi-label">难度 &amp; 平均时长</div>
+          <div class="raw-kpi-val">${escHtml(stats.difficulty?.consensus || diffLvl || "-")} · ${lenHours != null ? `${lenHours}h` : "-"}</div>
+          ${diffPct ? `<div class="bar-track" style="margin-top:6px;"><div class="bar-fill" style="width:${diffPct}%;background:#f59e0b;"></div></div>` : ""}
+          <div class="raw-kpi-sub">${diffVotes ? `难度 ${diffVotes} 票` : ""}${lenVotes ? ` · 时长 ${lenVotes} 票` : ""}${!diffVotes && !lenVotes ? "暂无票数" : ""}</div>
+        </div>
+      </div>
+
+      <div class="raw-two-col">
+        <div class="raw-card">
+          <h4>玩家评分星级分布</h4>
+          ${renderGfBreakdownRows(ratingBreakdown)}
+        </div>
+        <div class="raw-card">
+          <h4>社区难度分布</h4>
+          ${renderGfBreakdownRows(diffBreakdown, "background:#38bdf8;")}
+        </div>
+      </div>
+
+      ${lenAndColHtml}
+
+      <div class="raw-card">
+        <h4>开发商、其他平台与外链封面</h4>
+        <div class="raw-chips" style="margin-bottom:8px;">
+          <span class="raw-chip"><b>开发</b>: ${escHtml(sum.developer || "-")}</span>
+          <span class="raw-chip"><b>发行</b>: ${escHtml(sum.publisher || "-")}</span>
+          <span class="raw-chip"><b>类型</b>: ${escHtml([sum.genre?.main, sum.genre?.sub].filter(Boolean).join(" / ") || "-")}</span>
+          <span class="raw-chip"><b>系列</b>: ${escHtml(sum.franchise || "-")}</span>
+          <span class="raw-chip"><b>分级</b>: ${escHtml(sum.esrb_rating || sum.esrb || "-")}</span>
+        </div>
+        <div style="font-size:12px;color:var(--muted);margin-bottom:6px;"><b>其他登录平台：</b></div>
+        <div class="raw-chips" style="margin-bottom:8px;">${otherPlatChips}</div>
+        ${akaChips ? `<div class="raw-chips" style="margin-bottom:8px;">${akaChips}</div>` : ""}
+        <div class="raw-chips" style="margin-bottom:8px;">${coverLinks}</div>
+        ${(!compact && sum.description) ? `<div class="raw-syn-box">${escHtml(sum.description)}</div>` : ""}
+      </div>
+
+      <div class="raw-card">
+        <h4>开发团队 Credits（共 ${filterCredits ? shownCreditCnt : creditCnt} 项）</h4>
+        ${creditsHtml}
+      </div>
+
+      <div class="raw-card">
+        <h4>当前平台发行履历（${escHtml(g.platform || "-")} · 共 ${releases.length} 条）</h4>
+        <div class="fs-table-wrap" style="max-height:200px;">
+          <table class="fs-table">
+            <thead><tr><th>版本标题</th><th style="width:60px;">区域</th><th style="width:98px;">发售日</th><th style="width:110px;">发行商</th><th style="width:105px;">编号</th><th style="width:65px;">分级</th></tr></thead>
+            <tbody>${relRows}</tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="raw-card">
+        <div class="ap-header-row">
+          <h4 style="margin:0;">同好在玩 Also Playing（${alsoPlaying.length} 项）</h4>
+          ${alsoPlaying.length && state.detailWork?.gamefaqs_key ? `<button id="${escHtml(apBtnId)}" class="btn btn-sm btn-ghost" type="button">🇯🇵 校准封面外链</button>` : ""}
+        </div>
+        ${alsoPlaying.length ? `<div class="ap-grid"${compact ? ' style="grid-template-columns:repeat(auto-fill,minmax(108px,1fr));"' : ""}>${apCardsHtml}</div>` : apCardsHtml}
+      </div>
+    `;
+  }
+
+  function renderDetailGfShowcase() {
+    const w = state.detailWork;
+    const box = $("detail-gf-showcase");
+    const badge = $("detail-gf-badge");
+    if (!box || !w) return;
+    const gfObj = w.gamefaqs_data;
+    if (!gfObj?.game) {
+      if (badge) badge.textContent = "未关联";
+      const firstRel = (w.releases || [])[0] || {};
+      const q = (w.title_en || firstRel.clean_title_en || w.title_zh || "").trim();
+      const sHref = q ? `https://gamefaqs.gamespot.com/search?game=${encodeURIComponent(q)}` : "https://gamefaqs.gamespot.com/";
+      box.innerHTML = `
+        <div class="muted">当前作品尚未关联 GameFAQs JSON。可通过油猴脚本「直传工作台」或右下方管理导入后在此直接查看评分、百分比统计与发行履历。</div>
+        <div class="inline-row">
+          <a class="btn btn-sm btn-ghost" href="${sHref}" target="_blank" rel="noopener">🔍 前往 GameFAQs 搜索 ↗</a>
+          <button id="btn-showcase-open-gf" class="btn btn-sm btn-accent" type="button">管理 / 导入 GameFAQs</button>
+        </div>
+      `;
+      const ob = $("btn-showcase-open-gf");
+      if (ob) ob.onclick = openGfModal;
+      return;
+    }
+    const g = gfObj.game;
+    const sum = g.summary || {};
+    const platRelDates = (g.release_data || [])
+      .map((r) => ({ raw: String(r.release_date || ""), fmt: formatDisplayDate(r.release_date), reg: r.region || "" }))
+      .filter((x) => /^\d{4}/.test(x.fmt))
+      .sort((a, b) => a.raw.localeCompare(b.raw));
+    const platFirst = platRelDates[0] || null;
+    const datePart = platFirst
+      ? `${platFirst.fmt}${platFirst.reg ? ` (${platFirst.reg})` : ""}`
+      : (formatDisplayDate(sum.first_release) ? `${formatDisplayDate(sum.first_release)}${sum.first_release_region ? ` (${sum.first_release_region})` : ""}` : "");
+    if (badge) badge.textContent = `${g.platform || ""} · #${gfObj.header?.gamefaqs_id || "-"}${datePart ? ` · ${datePart}` : ""}`;
+    box.innerHTML = buildGfVisualHtml(gfObj, { compact: true, hideTopStrip: true, filterCredits: true, apBtnId: "btn-showcase-resolve-ap", maxReleases: 20, maxAp: 12 });
+    wireFallbackImgs(box);
+    const btn = $("btn-showcase-resolve-ap");
+    if (btn) btn.onclick = () => resolveGamefaqsAlsoPlayingCovers(true);
+  }
+
+  function renderGamefaqsRawVisual(gfObj) {
+    const panel = $("raw-visual-panel");
+    const g = gfObj?.game;
+    if (!gfObj || !g) {
+      panel.innerHTML = `<div class="raw-card"><span class="muted">当前作品暂无已绑定的 GameFAQs JSON 数据，可通过「直传/批量/管理导入」关联后查看。</span></div>`;
+      return;
+    }
+
+    const alsoPlaying = Array.isArray(g.also_playing) ? g.also_playing : (Array.isArray(g.community_stats?.also_playing) ? g.community_stats.also_playing : []);
+    const unresolvedAp = alsoPlaying.some((ap) => !ap?.ss_resolved && !ap?.local_cover_url && !ap?.cover_url);
+    panel.innerHTML = buildGfVisualHtml(gfObj, { compact: false, apBtnId: "btn-raw-resolve-ap", maxReleases: 30, maxAp: 24 });
+    wireFallbackImgs(panel);
+    const resBtn = $("btn-raw-resolve-ap");
+    if (resBtn) {
+      resBtn.onclick = () => resolveGamefaqsAlsoPlayingCovers(true);
+    }
+    const gfKey = state.detailWork?.gamefaqs_key;
+    if (gfKey && unresolvedAp && !apAutoResolvedKeys.has(gfKey)) {
+      apAutoResolvedKeys.add(gfKey);
+      resolveGamefaqsAlsoPlayingCovers(false);
+    }
+  }
+
+  function renderRawVisual(rawObj) {
+    const panel = $("raw-visual-panel");
+    const jeu = rawObj?.response?.jeu || rawObj?.jeu || (rawObj?.id ? rawObj : null);
+    if (!jeu) {
+      panel.innerHTML = `<div class="raw-card"><span class="muted">当前作品暂无可用的 Raw ScreenScraper 数据。</span></div>`;
+      return;
+    }
+
+    const noms = Array.isArray(jeu.noms) ? jeu.noms : [];
+    const dates = Array.isArray(jeu.dates) ? jeu.dates : [];
+    const syns = Array.isArray(jeu.synopsis) ? jeu.synopsis : [];
+    const genres = Array.isArray(jeu.genres) ? jeu.genres : [];
+    const roms = Array.isArray(jeu.roms) ? jeu.roms : [];
+    const medias = Array.isArray(jeu.medias) ? jeu.medias : [];
+
+    const inv = state.detailWork?.ss_metadata?.media_inventory || [];
+    const dlSet = new Set(inv.filter((it) => it.downloaded).map((it) => `${it.raw_type || it.type}::${String(it.region || "wor").toLowerCase()}`));
+    const dlByType = {};
+    inv.filter((it) => it.downloaded).forEach((it) => {
+      const k = it.raw_type || it.type || "other";
+      dlByType[k] = (dlByType[k] || 0) + 1;
+    });
+
+    const typeCounts = {};
+    const regCounts = {};
+    let downloadedTotal = 0;
+    medias.forEach((m) => {
+      const t = String(m.type || "unknown");
+      const r = String(m.region || "wor").toLowerCase();
+      typeCounts[t] = (typeCounts[t] || 0) + 1;
+      regCounts[r] = (regCounts[r] || 0) + 1;
+      if (dlSet.has(`${t}::${r}`)) downloadedTotal++;
+    });
+
+    const dlPct = medias.length ? Math.round((downloadedTotal / medias.length) * 100) : 0;
+    const noteRaw = Number(jeu.note?.text || 0);
+    const notePct = Math.min(100, Math.max(0, Math.round((noteRaw / 20) * 100)));
+    const dev = jeu.developpeur?.text || "-";
+    const pub = jeu.editeur?.text || "-";
+    const players = jeu.joueurs?.text || "-";
+
+    const maxTypeCnt = Math.max(1, ...Object.values(typeCounts));
+    const typeRowsHtml = Object.entries(typeCounts)
+      .sort((a, b) => b[1] - a[1])
+      .map(([t, cnt]) => {
+        const dlCnt = Math.min(cnt, dlByType[t] || 0);
+        const wAll = Math.round((cnt / maxTypeCnt) * 100);
+        const wDl = Math.round((dlCnt / maxTypeCnt) * 100);
+        return `
+          <div class="bar-row">
+            <span title="${escHtml(t)}" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escHtml(t)}</span>
+            <div class="bar-track" title="本地已下载 ${dlCnt} / Raw 共 ${cnt}">
+              <div class="bar-fill" style="width:${wAll}%;opacity:0.35;"></div>
+              <div class="bar-fill-dl" style="width:${wDl}%;"></div>
+            </div>
+            <span class="muted" style="text-align:right;">${dlCnt}/${cnt}</span>
+          </div>
+        `;
+      }).join("") || `<div class="muted">无媒体记录</div>`;
+
+    const maxRegCnt = Math.max(1, ...Object.values(regCounts));
+    const regRowsHtml = Object.entries(regCounts)
+      .sort((a, b) => b[1] - a[1])
+      .map(([r, cnt]) => {
+        const w = Math.round((cnt / maxRegCnt) * 100);
+        return `
+          <div class="bar-row">
+            <span>${escHtml(r.toUpperCase())}</span>
+            <div class="bar-track"><div class="bar-fill" style="width:${w}%;"></div></div>
+            <span class="muted" style="text-align:right;">${cnt} 项</span>
+          </div>
+        `;
+      }).join("") || `<div class="muted">无区域分布</div>`;
+
+    const nomsHtml = noms.map((n) => `<span class="raw-chip"><b>${escHtml(String(n.region || "").toUpperCase())}</b>: ${escHtml(n.text || "")}</span>`).join("") || `<span class="muted">无</span>`;
+    const datesHtml = dates.map((d) => `<span class="raw-chip"><b>${escHtml(String(d.region || "").toUpperCase())}</b>: ${escHtml(d.text || "")}</span>`).join("") || `<span class="muted">无</span>`;
+    const genresHtml = genres.map((g) => {
+      const gName = (g.noms || []).find((x) => x.langue === "en" || x.langue === "zh")?.text || g.noms?.[0]?.text || "";
+      return gName ? `<span class="tag">${escHtml(gName)}</span>` : "";
+    }).join("") || `<span class="muted">无</span>`;
+
+    const synHtml = syns.slice(0, 4).map((s) => `
+      <div class="raw-syn-box"><b>[${escHtml(String(s.langue || "").toUpperCase())}]</b> ${escHtml(s.text || "")}</div>
+    `).join("") || `<div class="muted">暂无多语言简介</div>`;
+
+    const localCrcs = new Set((state.detailWork?.releases || []).map((r) => String(r.crc32 || "").toLowerCase()).filter(Boolean));
+    const localSha1s = new Set((state.detailWork?.releases || []).map((r) => String(r.sha1 || "").toLowerCase()).filter(Boolean));
+    const romRowsHtml = roms.slice(0, 30).map((r) => {
+      const crc = String(r.romcrc || "").toLowerCase();
+      const sha1 = String(r.romsha1 || "").toLowerCase();
+      const hit = (crc && localCrcs.has(crc)) || (sha1 && localSha1s.has(sha1));
+      const sz = Number(r.romtaille || 0);
+      return `
+        <tr>
+          <td>${hit ? `<span class="tag ok">本地命中</span> ` : ""}${escHtml(r.romfilename || "-")}</td>
+          <td>${sz ? fmtBytes(sz) : "-"}</td>
+          <td><code>${escHtml((r.romcrc || "-").toUpperCase())}</code></td>
+          <td><code>${escHtml((r.romsha1 || "-").slice(0, 12).toUpperCase())}</code></td>
+        </tr>
+      `;
+    }).join("") || `<tr><td colspan="4" class="muted">Raw JSON 中无 ROM 指纹记录</td></tr>`;
+
+    panel.innerHTML = `
+      <div class="raw-kpi-grid">
+        <div class="raw-kpi-card">
+          <div class="raw-kpi-label">ScreenScraper ID &amp; 评分</div>
+          <div class="raw-kpi-val">#${escHtml(jeu.id || "-")} · ${noteRaw ? `${noteRaw}/20` : "暂无评分"}</div>
+          <div class="bar-track" style="margin-top:6px;"><div class="bar-fill" style="width:${notePct}%;"></div></div>
+        </div>
+        <div class="raw-kpi-card">
+          <div class="raw-kpi-label">媒体资产落盘率（绿=本地 / 橙=Raw）</div>
+          <div class="raw-kpi-val">${downloadedTotal} / ${medias.length} (${dlPct}%)</div>
+          <div class="bar-track" style="margin-top:6px;"><div class="bar-fill-dl" style="width:${dlPct}%;"></div></div>
+        </div>
+        <div class="raw-kpi-card">
+          <div class="raw-kpi-label">多语言条目</div>
+          <div class="raw-kpi-val">${noms.length} 名称 · ${syns.length} 简介</div>
+          <div class="raw-kpi-sub">开发: ${escHtml(dev)} · 发行: ${escHtml(pub)}</div>
+        </div>
+        <div class="raw-kpi-card">
+          <div class="raw-kpi-label">ROM 指纹 / 人数</div>
+          <div class="raw-kpi-val">${roms.length} 个指纹 · ${escHtml(players)} 人</div>
+          <div class="raw-kpi-sub">覆盖 ${Object.keys(regCounts).length} 个区域</div>
+        </div>
+      </div>
+
+      <div class="raw-two-col">
+        <div class="raw-card">
+          <h4>媒体类型分布（本地已下 / Raw 总量）</h4>
+          ${typeRowsHtml}
+        </div>
+        <div class="raw-card">
+          <h4>各区域素材覆盖数量</h4>
+          ${regRowsHtml}
+        </div>
+      </div>
+
+      <div class="raw-card">
+        <h4>多语言标题、发售日与类型</h4>
+        <div class="raw-chips" style="margin-bottom:8px;">${nomsHtml}</div>
+        <div class="raw-chips" style="margin-bottom:8px;">${datesHtml}</div>
+        <div class="raw-chips">${genresHtml}</div>
+        ${synHtml}
+      </div>
+
+      <div class="raw-card">
+        <h4>Raw ROM 指纹清单（共 ${roms.length} 条${roms.length > 30 ? "，仅显示前 30 条" : ""}）</h4>
+        <div class="fs-table-wrap" style="max-height:220px;">
+          <table class="fs-table">
+            <thead><tr><th>ROM 文件名</th><th style="width:90px;">大小</th><th style="width:100px;">CRC32</th><th style="width:130px;">SHA1 前缀</th></tr></thead>
+            <tbody>${romRowsHtml}</tbody>
+          </table>
+        </div>
+      </div>
+    `;
+  }
+
+  async function openRawAndAuditModal(preferredSource = "") {
+    if (!state.detailWork) return;
+    const wk = state.detailWork.work_key;
+    $("raw-modal").classList.remove("hidden");
+    $("raw-modal-title").textContent = `原始数据查看与可视化 · ${displayTitle(state.detailWork)}`;
+    $("raw-action-msg").textContent = "";
+
+    rawViewState.ssRaw = null;
+    rawViewState.gfRaw = state.detailWork.gamefaqs_data || null;
+    rawViewState.ssErr = "";
+    rawViewState.gfErr = "";
+    rawViewState.auditHtml = state.detailWork.ss_game_id ? "正在审计 ScreenScraper..." : "当前作品尚未绑定 ScreenScraper ID";
+    rawViewState.gfAuditHtml = state.detailWork.gamefaqs_key
+      ? `<div><b>GameFAQs 档案</b>：✅ <code>${escHtml(state.detailWork.gamefaqs_key)}.json</code>${state.detailWork.gamefaqs_data?.header?.game_url ? ` · <a href="${escHtml(state.detailWork.gamefaqs_data.header.game_url)}" target="_blank" rel="noopener" style="color:var(--accent-2);">打开原页面 ↗</a>` : ""}</div>`
+      : "当前作品尚未关联 GameFAQs JSON";
+
+    if (preferredSource) {
+      rawViewState.source = preferredSource;
+    } else if (!state.detailWork.ss_game_id && rawViewState.gfRaw) {
+      rawViewState.source = "gf";
+    } else {
+      rawViewState.source = "ss";
+    }
+    rawViewState.mode = "visual";
+    $("raw-visual-panel").innerHTML = `<div class="muted">正在加载并解析数据...</div>`;
+    updateRawModalView();
+
+    if (state.detailWork.ss_game_id) {
+      try {
+        const audit = await api(`/api/v2/works/${encodeURIComponent(wk)}/audit`, { method: "POST" });
+        rawViewState.auditHtml = `
+          <div><b>SS Raw 缓存</b>：${audit.has_raw ? `✅ ${escHtml(audit.raw_file)}` : "❌ 暂无 raw JSON"} · <b>metadata.json</b>：${audit.has_metadata ? "✅ 存在" : "❌ 缺失"}</div>
+          <div><b>缺口</b>：缺失文本字段 [${escHtml((audit.missing_fields || []).join(", ") || "无")}] · 未入库文件 ${audit.unmarked_files?.length || 0} 个 · 缺尺寸图片 ${audit.missing_dimensions?.length || 0} 张 · 0 字节残文件 ${audit.zero_byte_files?.length || 0} 个 · 目标区域待下媒体 ${audit.missing_media_count || 0} 个</div>
+        `;
+      } catch (err) {
+        rawViewState.auditHtml = `SS 审计失败: ${escHtml(err.message)}`;
+      }
+    }
+
+    try {
+      const rawRes = await api(`/api/v2/works/${encodeURIComponent(wk)}/raw`);
+      rawViewState.ssRaw = rawRes.raw || null;
+      if (rawRes.gamefaqs) rawViewState.gfRaw = rawRes.gamefaqs;
+      if (rawRes.gamefaqs_file) {
+        const gfUrl = rawRes.gamefaqs?.header?.game_url;
+        rawViewState.gfAuditHtml = `<div><b>GameFAQs 档案</b>：✅ <code>${escHtml(rawRes.gamefaqs_file)}</code>${gfUrl ? ` · <a href="${escHtml(gfUrl)}" target="_blank" rel="noopener" style="color:var(--accent-2);">打开原页面 ↗</a>` : ""}</div>`;
+      }
+      if (!preferredSource && !rawViewState.ssRaw && rawViewState.gfRaw) {
+        rawViewState.source = "gf";
+      }
+    } catch (err) {
+      rawViewState.ssErr = `未能加载 Raw JSON：${err.message}`;
+    }
+    updateRawModalView();
+  }
+
+  async function runWorkBackfill(downloadMissing) {
+    if (!state.detailWork) return;
+    const wk = state.detailWork.work_key;
+    const msg = $("raw-action-msg");
+    msg.textContent = downloadMissing ? "正在离线回填并补下载缺失媒体..." : "正在执行零配额离线回填...";
+    try {
+      const res = await api(`/api/v2/works/${encodeURIComponent(wk)}/backfill`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ download_missing: Boolean(downloadMissing) }),
+      });
+      state.cacheBust = Date.now();
+      await openDetail(wk);
+      await openRawAndAuditModal();
+      $("raw-action-msg").textContent = `完成！修复记录 ${res.fixed_file_records} 条，清理残文件 ${res.cleaned_zero_files} 个，补下媒体 ${res.downloaded_count} 个`;
+    } catch (err) {
+      msg.textContent = `回填失败: ${err.message}`;
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // GameFAQs 导入、绑定与封面缓存弹窗
+  // -------------------------------------------------------------------------
+  async function openGfModal() {
+    $("gf-modal").classList.remove("hidden");
+    await loadGfList();
+  }
+
+  async function loadGfList() {
+    const tbody = $("gf-tbody");
+    const status = $("gf-status");
+    const st = $("gf-filter-status").value;
+    const q = ($("gf-search").value || "").trim().toLowerCase();
+    status.textContent = "加载中...";
+    try {
+      const res = await api(`/api/v2/gamefaqs?status=${encodeURIComponent(st)}`);
+      state.gfItems = res.items || [];
+      const rows = state.gfItems.filter((it) => !q || it.title.toLowerCase().includes(q) || it.platform.toLowerCase().includes(q));
+      status.textContent = `共 ${rows.length} 条 GameFAQs 档案（库目录：RetroGameLib/gamefaqs/）`;
+      tbody.innerHTML = "";
+      if (!rows.length) {
+        tbody.innerHTML = `<tr><td colspan="5" class="muted" style="text-align:center;padding:24px;">暂无匹配的 GameFAQs 数据，可点击右上角「导入 GameFAQs JSON」</td></tr>`;
+        return;
+      }
+      rows.forEach((it) => {
+        const tr = document.createElement("tr");
+        const bindInfo = it.bound && it.mapping
+          ? `<span class="tag ok">已绑 ${it.mapping.ss_platform || ""} #${it.mapping.ss_id || ""}</span>`
+          : `<span class="tag warn">未绑定</span>`;
+        const canBindCur = state.page === "detail" && state.detailWork && state.detailWork.ss_game_id;
+        tr.innerHTML = `
+          <td><div><b>${it.title}</b></div><div class="muted">${it.filename}</div></td>
+          <td>${it.platform}</td>
+          <td>${it.rating ?? "-"}</td>
+          <td>${bindInfo}</td>
+          <td style="text-align:right; white-space:nowrap;">
+            ${canBindCur ? `<button class="btn btn-sm btn-accent btn-gf-bind-cur" type="button">绑到当前游戏</button>` : ""}
+            <button class="btn btn-sm btn-ghost btn-gf-del" type="button">删除</button>
+          </td>
+        `;
+        const bindBtn = tr.querySelector(".btn-gf-bind-cur");
+        if (bindBtn) {
+          bindBtn.onclick = async () => {
+            await api("/api/v2/gamefaqs/bind", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ work_key: state.detailWork.work_key, gf_key: it.key }),
+            });
+            $("gf-modal").classList.add("hidden");
+            await openDetail(state.detailWork.work_key);
+          };
+        }
+        tr.querySelector(".btn-gf-del").onclick = async () => {
+          if (!confirm(`确定删除 GameFAQs 条目「${it.title}」吗？`)) return;
+          await api("/api/v2/gamefaqs/delete", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ key: it.key }),
+          });
+          await loadGfList();
+        };
+        tbody.appendChild(tr);
+      });
+    } catch (err) {
+      status.textContent = `加载失败: ${err.message}`;
+    }
+  }
+
+  async function importGfFiles(fileList) {
+    const files = Array.from(fileList || []);
+    if (!files.length) return;
+    const status = $("gf-status");
+    let okCount = 0;
+    for (const f of files) {
+      try {
+        const text = await f.text();
+        const jsonObj = JSON.parse(text);
+        await api("/api/v2/gamefaqs/import", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(jsonObj),
+        });
+        okCount++;
+      } catch (err) {
+        alert(`导入 ${f.name} 失败: ${err.message}`);
+      }
+    }
+    $("gf-import-file").value = "";
+    status.textContent = `成功导入 ${okCount}/${files.length} 个 GameFAQs JSON`;
+    await loadGfList();
+    if (state.detailWork) await populateDetailGfSelect();
+  }
+
+  async function resolveAllAlsoPlayingCovers() {
+    const status = $("gf-status");
+    status.textContent = "正在整理 GameFAQs 与 Also Playing 外链封面索引（不下载图片到磁盘）...";
+    try {
+      const res = await api("/api/v2/gamefaqs/resolve-playing-covers", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ download_remote: false }),
+      });
+      status.textContent = `外链整理完成：共 ${res.total} 项（外链直接可用 ${res.linked_count ?? 0}，已有本地 ${res.cached_count}，未落盘下载）`;
+    } catch (err) {
+      status.textContent = `处理失败: ${err.message}`;
+    }
+  }
+
+  // 事件绑定
+  $("btn-scan").onclick = triggerScan;
+  $("btn-lan").onclick = () => openLanModal(false);
+  $("btn-close-lan").onclick = () => $("lan-modal").classList.add("hidden");
+  $("lan-modal-backdrop").onclick = () => $("lan-modal").classList.add("hidden");
+
+  $("btn-open-upload").onclick = openUploadModal;
+  $("btn-close-upload").onclick = () => $("upload-modal").classList.add("hidden");
+  $("upload-modal-backdrop").onclick = () => $("upload-modal").classList.add("hidden");
+  $("btn-start-upload").onclick = startRomUpload;
+
+  $("btn-open-fs").onclick = openFsModal;
+  $("btn-close-fs").onclick = () => $("fs-modal").classList.add("hidden");
+  $("fs-modal-backdrop").onclick = () => $("fs-modal").classList.add("hidden");
+  $("tab-fs-roms").onclick = () => { state.fs.root = "roms"; state.fs.path = ""; $("fs-search").value = ""; loadFsDir(); };
+  $("tab-fs-data").onclick = () => { state.fs.root = "data"; state.fs.path = ""; $("fs-search").value = ""; loadFsDir(); };
+  $("btn-fs-mkdir").onclick = fsMkdir;
+  $("btn-fs-refresh").onclick = loadFsDir;
+  $("fs-search").oninput = loadFsDir;
+  $("fs-upload-input").onchange = (ev) => fsUploadFiles(ev.target.files);
+
+  const savedPlatSort = localStorage.getItem("retro_platform_sort");
+  if (savedPlatSort && $("sort-platforms")) {
+    $("sort-platforms").value = savedPlatSort;
+  }
+  $("sort-platforms").onchange = () => {
+    localStorage.setItem("retro_platform_sort", $("sort-platforms").value);
+    renderPlatforms();
+  };
+  $("chk-show-empty").onchange = loadPlatforms;
+  $("brand-home").onclick = () => showPage("systems");
+  $("btn-back").onclick = () => {
+    if (state.page === "detail") showPage("gamelist");
+    else showPage("systems");
+  };
+  $("btn-toggle-video").onclick = togglePreviewVideo;
+  $("btn-scrape-platform").onclick = scrapeCurrentPlatform;
+  $("btn-scrape-work").onclick = () => openSingleWorkScrapeModal("");
+  $("btn-close-sw").onclick = () => $("scrape-work-modal").classList.add("hidden");
+  $("scrape-work-modal-backdrop").onclick = () => $("scrape-work-modal").classList.add("hidden");
+  $("btn-sw-search").onclick = () => searchScrapeModalCandidates(false);
+  $("btn-sw-probe").onclick = () => searchScrapeModalCandidates(true);
+  $("sw-query-input").onkeydown = (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      searchScrapeModalCandidates(false);
+    }
+  };
+  $("btn-sw-reg-all").onclick = () => {
+    const boxes = Array.from(document.querySelectorAll(".sw-region-chk"));
+    const allChecked = boxes.every((b) => b.checked);
+    boxes.forEach((b) => { b.checked = !allChecked; });
+  };
+  $("btn-sw-media-all").onclick = () => {
+    document.querySelectorAll(".sw-media-chk").forEach((b) => { b.checked = true; });
+  };
+  $("btn-sw-media-core").onclick = () => {
+    const core = new Set(["box2dfront", "box3d", "wheel", "support", "screenshot", "fanart", "video"]);
+    document.querySelectorAll(".sw-media-chk").forEach((b) => { b.checked = core.has(b.value); });
+  };
+  $("btn-sw-start").onclick = runSingleWorkScrapeFromModal;
+  $("btn-ss-search").onclick = searchSsCandidates;
+  $("btn-open-detail").onclick = () => state.selectedWork && openDetail(state.selectedWork.work_key);
+  $("search-input").oninput = fetchPlatformWorks;
+  $("filter-status").onchange = fetchPlatformWorks;
+  $("btn-bind-ssid").onclick = bindSsid;
+  $("btn-save-overrides").onclick = saveOverrides;
+  $("btn-gal-by-region").onclick = () => setGalleryGroupBy("region");
+  $("btn-gal-by-type").onclick = () => setGalleryGroupBy("type");
+  $("btn-gal-flat").onclick = () => setGalleryGroupBy("flat");
+  $("gallery-filter-type").onchange = renderMediaGallery;
+  $("gallery-filter-region").onchange = renderMediaGallery;
+  $("btn-open-asset-upload").onclick = () => {
+    $("asset-upload-msg").textContent = "";
+    $("asset-upload-modal").classList.remove("hidden");
+  };
+  $("btn-close-asset-upload").onclick = () => $("asset-upload-modal").classList.add("hidden");
+  $("asset-upload-modal-backdrop").onclick = () => $("asset-upload-modal").classList.add("hidden");
+  $("btn-upload-asset").onclick = uploadCustomAssetForDetail;
+
+  $("btn-open-ss-config").onclick = openSsConfigModal;
+  $("btn-close-ss-config").onclick = () => $("ss-config-modal").classList.add("hidden");
+  $("ss-config-modal-backdrop").onclick = () => $("ss-config-modal").classList.add("hidden");
+  $("btn-check-ss-quota").onclick = checkSsQuota;
+  $("btn-save-ss-creds").onclick = saveSsCredentialsForm;
+  $("btn-save-ss-regions").onclick = saveSsRegionsForm;
+
+  $("btn-view-raw").onclick = () => openRawAndAuditModal("");
+  $("btn-audit-backfill").onclick = () => openRawAndAuditModal("ss");
+  $("src-raw-ss").onclick = () => switchRawSource("ss");
+  $("src-raw-gf").onclick = () => switchRawSource("gf");
+  $("tab-raw-visual").onclick = () => switchRawTab("visual");
+  $("tab-raw-code").onclick = () => switchRawTab("code");
+  $("btn-copy-raw-json").onclick = () => copyText($("raw-json-pre").textContent || "", $("btn-copy-raw-json"));
+  $("btn-close-raw").onclick = () => $("raw-modal").classList.add("hidden");
+  $("raw-modal-backdrop").onclick = () => $("raw-modal").classList.add("hidden");
+  $("btn-do-backfill-offline").onclick = () => runWorkBackfill(false);
+  $("btn-do-backfill-download").onclick = () => runWorkBackfill(true);
+
+  $("btn-open-gf").onclick = openGfModal;
+  $("btn-close-gf").onclick = () => $("gf-modal").classList.add("hidden");
+  $("gf-modal-backdrop").onclick = () => $("gf-modal").classList.add("hidden");
+  $("btn-gf-refresh").onclick = loadGfList;
+  $("gf-filter-status").onchange = loadGfList;
+  $("gf-search").oninput = loadGfList;
+  $("gf-import-file").onchange = (ev) => importGfFiles(ev.target.files);
+  $("btn-gf-resolve-ap").onclick = resolveAllAlsoPlayingCovers;
+
+  // 键盘上下方向键快速浏览列表（默认不自动播视频，按空格或点按钮播放）
+  window.addEventListener("keydown", (e) => {
+    if (state.page !== "gamelist" || !state.works.length) return;
+    if (document.activeElement && ["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement.tagName)) return;
+    if (["fs-modal", "upload-modal", "lan-modal", "ss-config-modal", "raw-modal", "gf-modal", "scrape-work-modal", "asset-upload-modal"].some((id) => !$(id).classList.contains("hidden"))) return;
+    const idx = state.works.findIndex((w) => w.work_key === state.selectedWork?.work_key);
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      const next = state.works[Math.min(state.works.length - 1, idx + 1)];
+      if (next) selectWork(next);
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      const prev = state.works[Math.max(0, idx - 1)];
+      if (prev) selectWork(prev);
+    } else if (e.key === "Enter" && state.selectedWork) {
+      openDetail(state.selectedWork.work_key);
+    }
+  });
+
+  loadHealth();
+  loadPlatforms();
+})();

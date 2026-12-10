@@ -1,0 +1,25 @@
+services:
+  retrogamelib-server:
+    build:
+      context: .
+      dockerfile: server/Dockerfile
+    container_name: retrogamelib-server
+    user: "99:100"
+    restart: unless-stopped
+    ports:
+      - "8780:8780"
+    environment:
+      - VITRINE_HOST=0.0.0.0
+      - VITRINE_PORT=8780
+      - VITRINE_MODE=unraid-server
+      - ROMS_ROOT=/data/roms
+      - DATA_ROOT=/data/RetroGameLib
+    volumes:
+      # ROMs 单独存放（支持网页端上传/改名/删改，故设为 :rw）
+      - /mnt/user/UNRAID/roms:/data/roms:rw
+      # RetroGameLib 数据中心（持久化元数据、媒体、miximages、存档与库索引）
+      - /mnt/user/UNRAID/RetroGameLib:/data/RetroGameLib:rw
+      # 复用 Unraid 上已有的 bios 目录
+      - /mnt/user/UNRAID/bios:/data/RetroGameLib/bios:rw
+      # 源码目录直接挂载：日常改代码通过 SMB 同步后仅需 docker restart，免重新 build
+      - /mnt/user/UNRAID/RetroGameLib/_src/server:/app/server:ro

@@ -1,0 +1,1681 @@
+"""RetroGameLib 服务端 HTTP 入口与 API v2 路由。"""
+from __future__ import annotations
+
+import argparse
+import base64
+import hashlib
+import io
+import json
+import mimetypes
+import os
+import re
+import sys
+import tempfile
+import threading
+import time
+import urllib.parse
+import uuid
+import zipfile
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
+
+from server.audit_backfill import (
+    audit_work_metadata,
+    backfill_work_metadata,
+    find_raw_json_path,
+    load_raw_jeu,
+)
+from server.config import (
+    PLATFORM_CATALOG,
+    ServerPaths,
+    load_server_config,
+    load_ss_credentials,
+    normalize_region,
+    public_ss_credentials,
+    resolve_paths,
+    save_server_config,
+    save_ss_credentials,
+)
+from server.db import LibraryDB
+from server.file_manager import (
+    FileManagerError,
+    delete_entry,
+    list_directory,
+    make_directory,
+    rename_entry,
+    resolve_download_entry,
+    stream_upload_file,
+)
+from server.fsutil import atomic_write_json, read_json, redact_secrets, safe_child
+from server.gamefaqs_service import (
+    bind_gamefaqs_to_work,
+    delete_gamefaqs_entry,
+    get_also_playing_cover_path,
+    get_gamefaqs_cover_path,
+    import_gamefaqs_json,
+    list_gamefaqs_entries,
+    list_pending_works_for_gamefaqs,
+    normalize_gamefaqs_payload_releases,
+    resolve_also_playing_covers,
+    save_gamefaqs_cover,
+    unbind_gamefaqs_from_work,
+)
+from server.miximage import ensure_miximage, rebuild_existing_miximages
+from server.network import build_lan_info, port_in_use
+from server.saves import SaveConflictError, SaveService
+from server.scanner import (
+    load_bindings,
+    save_bindings,
+    scan_all_platforms,
+    scan_platform,
+    scrape_first_per_platform,
+    scrape_platform_unbound,
+    scrape_single_work,
+    _format_release_date,
+)
+from server.ss_client import ScreenScraperService, build_romnom_candidates
+
+STATIC_DIR = Path(__file__).resolve().parent / "static"
+MIXIMAGE_NAME_RE = re.compile(r"^miximage_([a-z0-9_-]+)\.webp$", re.IGNORECASE)
+
+
+class RetroThreadingHTTPServer(ThreadingHTTPServer):
+    daemon_threads = True
+    allow_reuse_address = True
+
+
+class ServerContext:
+    def __init__(self, roms_root: Path, data_root: Path, bind_host: str = "0.0.0.0", port: int = 8780):
+        self.paths = ServerPaths(roms_root=roms_root, data_root=data_root)
+        self.paths.ensure_data_dirs()
+        self.db = LibraryDB(self.paths.db_file)
+        self.saves = SaveService(self.paths, self.db)
+        self.ss = ScreenScraperService(self.paths)
+        self.jobs: Dict[str, Dict[str, Any]] = {}
+        self.jobs_lock = threading.Lock()
+        self.scan_lock = threading.Lock()
+        self.preview_urls: Dict[str, str] = {}
+        self.bind_host = bind_host
+        self.port = int(port)
+        self.admin_token = os.getenv("RETRO_ADMIN_TOKEN", "").strip()
+        self.read_token = os.getenv("RETRO_READ_TOKEN", "").strip()
+
+    def register_preview_url(self, raw_url: str) -> str:
+        if not raw_url:
+            return ""
+        tok = hashlib.sha1(raw_url.encode("utf-8")).hexdigest()[:16]
+        with self.jobs_lock:
+            if len(self.preview_urls) > 500:
+                keys = list(self.preview_urls.keys())[:250]
+                for k in keys:
+                    self.preview_urls.pop(k, None)
+            self.preview_urls[tok] = raw_url
+        return tok
+
+    def start_single_work_scrape_job(
+        self,
+        work_key: str,
+        *,
+        manual_ss_id: str = "",
+        regions: Optional[List[str]] = None,
+        media_types: Optional[List[str]] = None,
+        overwrite: bool = False,
+        build_miximage: bool = True,
+    ) -> Dict[str, Any]:
+        job_id = uuid.uuid4().hex[:12]
+        t0 = time.time()
+        job = {
+            "job_id": job_id,
+            "kind": "scrape_work",
+            "work_key": work_key,
+            "state": "running",
+            "current": 2,
+            "total": 100,
+            "label": "正在准备单游戏刮削任务...",
+            "logs": [],
+            "result": None,
+            "error": "",
+            "started_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+            "updated_at": t0,
+        }
+        with self.jobs_lock:
+            self.jobs[job_id] = job
+
+        def _append_log(msg: str) -> None:
+            with self.jobs_lock:
+                j = self.jobs.get(job_id)
+                if j is not None:
+                    logs = j.setdefault("logs", [])
+                    logs.append(msg)
+                    if len(logs) > 60:
+                        del logs[:len(logs) - 60]
+                    j["updated_at"] = time.time()
+
+        def _worker() -> None:
+            try:
+                with self.scan_lock:
+                    res = scrape_single_work(
+                        self.paths,
+                        self.db,
+                        work_key,
+                        manual_ss_id=manual_ss_id,
+                        target_regions=regions,
+                        media_types=media_types,
+                        overwrite=overwrite,
+                        build_miximage=build_miximage,
+                        ss_service=self.ss,
+                        progress_cb=lambda p: self._update_job(
+                            job_id,
+                            current=int(p.get("current") or 0),
+                            total=max(1, int(p.get("total") or 100)),
+                            label=str(p.get("label") or ""),
+                        ),
+                        logger=_append_log,
+                    )
+                if not res.get("ok"):
+                    self._update_job(
+                        job_id,
+                        state="error",
+                        error=res.get("error") or res.get("status") or "Scrape failed",
+                        result=res,
+                    )
+                else:
+                    res["elapsed_sec"] = round(time.time() - t0, 2)
+                    self._update_job(
+                        job_id,
+                        state="done",
+                        current=100,
+                        total=100,
+                        label=f"刮削完成：SS #{res.get('ss_game_id')}（新增/更新 {res.get('downloaded_files', 0)} 项）",
+                        result=res,
+                    )
+            except Exception as exc:
+                self._update_job(job_id, state="error", error=redact_secrets(str(exc)))
+
+        threading.Thread(target=_worker, daemon=True).start()
+        return job
+
+    def lan_info(self) -> Dict[str, Any]:
+        return build_lan_info(
+            self.bind_host,
+            self.port,
+            read_auth_enabled=bool(self.read_token or self.admin_token),
+            admin_auth_enabled=bool(self.admin_token),
+        )
+
+    def start_scan_job(self, *, platform_id: Optional[str] = None, enable_scrape: bool = False) -> Dict[str, Any]:
+        job_id = uuid.uuid4().hex[:12]
+        t0 = time.time()
+        job = {
+            "job_id": job_id,
+            "kind": "scan",
+            "platform_id": platform_id or "all",
+            "enable_scrape": enable_scrape,
+            "state": "running",
+            "current": 0,
+            "total": 1 if platform_id else len(PLATFORM_CATALOG),
+            "label": f"准备扫描 {platform_id or '全部平台'}...",
+            "works": 0,
+            "releases": 0,
+            "result": None,
+            "error": "",
+            "started_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+            "updated_at": t0,
+        }
+        with self.jobs_lock:
+            self.jobs[job_id] = job
+
+        def _worker() -> None:
+            try:
+                with self.scan_lock:
+                    if platform_id:
+                        res = scan_platform(
+                            self.paths,
+                            self.db,
+                            platform_id,
+                            enable_scrape=enable_scrape,
+                            ss_service=self.ss,
+                        )
+                        summary = {"platforms_scanned": 1, **res, "details": [res]}
+                    else:
+                        summary = scan_all_platforms(
+                            self.paths,
+                            self.db,
+                            enable_scrape=enable_scrape,
+                            progress_cb=lambda p: self._update_job(
+                                job_id,
+                                current=p["current"],
+                                total=p["total"],
+                                label=p.get("label") or f"扫描 {p.get('platform_id', '')}",
+                                works=p.get("works", 0),
+                                releases=p.get("releases", 0),
+                            ),
+                        )
+                summary["elapsed_sec"] = round(time.time() - t0, 2)
+                self._update_job(
+                    job_id,
+                    state="done",
+                    current=job["total"],
+                    label=f"扫描完成（{summary.get('works', 0)} 款作品，耗时 {summary['elapsed_sec']}s）",
+                    works=summary.get("works", 0),
+                    releases=summary.get("releases", 0),
+                    result=summary,
+                )
+            except Exception as exc:
+                self._update_job(job_id, state="error", error=str(exc))
+
+        threading.Thread(target=_worker, daemon=True).start()
+        return job
+
+    def start_platform_scrape_job(self, platform_id: str) -> Dict[str, Any]:
+        works = self.db.list_works(platform_id)
+        unbound_cnt = sum(1 for w in works if w.get("bind_status") != "bound" or not w.get("ss_game_id"))
+        job_id = uuid.uuid4().hex[:12]
+        t0 = time.time()
+        job = {
+            "job_id": job_id,
+            "kind": "scrape_platform",
+            "platform_id": platform_id,
+            "state": "running",
+            "current": 0,
+            "total": unbound_cnt,
+            "matched": 0,
+            "label": f"准备刮削 {platform_id} 未绑定作品（{unbound_cnt} 款）...",
+            "result": None,
+            "error": "",
+            "started_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+            "updated_at": t0,
+        }
+        with self.jobs_lock:
+            self.jobs[job_id] = job
+
+        def _worker() -> None:
+            try:
+                with self.scan_lock:
+                    summary = scrape_platform_unbound(
+                        self.paths,
+                        self.db,
+                        platform_id,
+                        ss_service=self.ss,
+                        progress_cb=lambda p: self._update_job(
+                            job_id,
+                            current=p["current"],
+                            total=p["total"],
+                            matched=p.get("matched", 0),
+                            label=p.get("label") or "",
+                        ),
+                    )
+                if not summary.get("ok"):
+                    self._update_job(job_id, state="error", error=summary.get("error") or "Scrape failed", result=summary)
+                else:
+                    summary["elapsed_sec"] = round(time.time() - t0, 2)
+                    self._update_job(
+                        job_id,
+                        state="done",
+                        current=summary.get("total", unbound_cnt),
+                        matched=summary.get("matched", 0),
+                        label=f"{platform_id} 刮削完成：成功 {summary.get('matched', 0)}/{summary.get('total', 0)}",
+                        result=summary,
+                    )
+            except Exception as exc:
+                self._update_job(job_id, state="error", error=str(exc))
+
+        threading.Thread(target=_worker, daemon=True).start()
+        return job
+
+    def start_first_per_platform_scrape_job(self) -> Dict[str, Any]:
+        counts = self.db.platform_counts()
+        active_cnt = sum(1 for c in counts.values() if int(c.get("work_count") or 0) > 0)
+        job_id = uuid.uuid4().hex[:12]
+        job = {
+            "job_id": job_id,
+            "kind": "scrape_first_per_platform",
+            "state": "running",
+            "current": 0,
+            "total": active_cnt,
+            "result": None,
+            "error": "",
+            "started_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+            "updated_at": time.time(),
+        }
+        with self.jobs_lock:
+            self.jobs[job_id] = job
+
+        def _worker() -> None:
+            try:
+                with self.scan_lock:
+                    summary = scrape_first_per_platform(
+                        self.paths,
+                        self.db,
+                        ss_service=self.ss,
+                        progress_cb=lambda p: self._update_job(job_id, current=p["current"], total=p["total"]),
+                    )
+                if not summary.get("ok"):
+                    self._update_job(job_id, state="error", error=summary.get("error") or "Scrape failed", result=summary)
+                else:
+                    self._update_job(job_id, state="done", current=job["total"], result=summary)
+            except Exception as exc:
+                self._update_job(job_id, state="error", error=str(exc))
+
+        threading.Thread(target=_worker, daemon=True).start()
+        return job
+
+    def _update_job(self, job_id: str, **fields: Any) -> None:
+        with self.jobs_lock:
+            if job_id in self.jobs:
+                self.jobs[job_id].update(fields)
+                self.jobs[job_id]["updated_at"] = time.time()
+
+
+def _guess_mime(path: Path) -> str:
+    ext = path.suffix.lower()
+    extra = {
+        ".webp": "image/webp",
+        ".mp4": "video/mp4",
+        ".pdf": "application/pdf",
+        ".json": "application/json; charset=utf-8",
+        ".js": "application/javascript; charset=utf-8",
+        ".css": "text/css; charset=utf-8",
+        ".html": "text/html; charset=utf-8",
+        ".svg": "image/svg+xml",
+    }
+    if ext in extra:
+        return extra[ext]
+    mime, _ = mimetypes.guess_type(str(path))
+    return mime or "application/octet-stream"
+
+
+def make_handler(ctx: ServerContext):
+    class RetroLibraryHandler(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def log_message(self, format: str, *args: Any) -> None:
+            # 保持控制台简洁
+            pass
+
+        def _send_cors_headers(self) -> None:
+            origin = self.headers.get("Origin") or "*"
+            self.send_header("Access-Control-Allow-Origin", origin)
+            self.send_header("Vary", "Origin")
+            self.send_header("Access-Control-Allow-Methods", "GET, POST, PATCH, DELETE, HEAD, OPTIONS")
+            self.send_header("Access-Control-Allow-Headers", "Content-Type, Authorization, Range")
+            self.send_header(
+                "Access-Control-Expose-Headers",
+                "Content-Range, Accept-Ranges, Content-Length, Content-Disposition",
+            )
+
+        def _check_auth(self, require_admin: bool = False) -> bool:
+            token_needed = ctx.admin_token if require_admin else (ctx.read_token or ctx.admin_token)
+            if not token_needed:
+                return True
+            auth_hdr = self.headers.get("Authorization", "")
+            bearer = auth_hdr[7:].strip() if auth_hdr.lower().startswith("bearer ") else ""
+            if not bearer:
+                qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+                bearer = (qs.get("token", [""])[0] or "").strip()
+            if bearer and (
+                (ctx.admin_token and bearer == ctx.admin_token)
+                or (not require_admin and ctx.read_token and bearer == ctx.read_token)
+            ):
+                return True
+            self._send_error_json("Unauthorized", 401)
+            return False
+
+        def do_OPTIONS(self) -> None:
+            self.send_response(204)
+            self._send_cors_headers()
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        def _read_json_body(self) -> Optional[Dict[str, Any]]:
+            length = int(self.headers.get("Content-Length") or "0")
+            if length <= 0:
+                return {}
+            raw = self.rfile.read(length)
+            try:
+                data = json.loads(raw.decode("utf-8"))
+                return data if isinstance(data, dict) else {}
+            except Exception:
+                self._send_error_json("Invalid JSON body", 400)
+                return None
+
+        def _send_json(self, payload: Any, status: int = 200) -> None:
+            body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+            self.send_response(status)
+            self._send_cors_headers()
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(body)
+
+        def _send_error_json(self, message: str, status: int = 400, extra: Optional[Dict[str, Any]] = None) -> None:
+            payload: Dict[str, Any] = {"ok": False, "error": message}
+            if extra:
+                payload.update(extra)
+            self._send_json(payload, status=status)
+
+        def _send_file_range(self, filepath: Path, *, download_name: str = "", cache_control: str = "no-cache") -> None:
+            if not filepath.exists() or not filepath.is_file():
+                self._send_error_json("File not found", 404)
+                return
+            total_size = filepath.stat().st_size
+            mime = _guess_mime(filepath)
+            range_hdr = self.headers.get("Range")
+            start = 0
+            end = max(0, total_size - 1)
+            status = 200
+
+            if range_hdr and range_hdr.startswith("bytes=") and total_size > 0:
+                spec = range_hdr[6:].split(",")[0].strip()
+                if "-" in spec:
+                    s_part, e_part = spec.split("-", 1)
+                    try:
+                        if s_part:
+                            start = int(s_part)
+                            end = int(e_part) if e_part else total_size - 1
+                        else:
+                            suffix_len = int(e_part)
+                            start = max(0, total_size - suffix_len)
+                            end = total_size - 1
+                        if start < 0 or start > end or end >= total_size:
+                            self.send_response(416)
+                            self.send_header("Content-Range", f"bytes */{total_size}")
+                            self.send_header("Content-Length", "0")
+                            self.end_headers()
+                            return
+                        status = 206
+                    except ValueError:
+                        start, end, status = 0, total_size - 1, 200
+
+            length = (end - start + 1) if total_size > 0 else 0
+            self.send_response(status)
+            self._send_cors_headers()
+            self.send_header("Content-Type", mime)
+            self.send_header("Accept-Ranges", "bytes")
+            self.send_header("Content-Length", str(length))
+            self.send_header("Cache-Control", cache_control)
+            if status == 206:
+                self.send_header("Content-Range", f"bytes {start}-{end}/{total_size}")
+            if download_name:
+                encoded = urllib.parse.quote(download_name)
+                self.send_header("Content-Disposition", f"attachment; filename*=UTF-8''{encoded}")
+            self.end_headers()
+
+            if length == 0 or self.command == "HEAD":
+                return
+            with open(filepath, "rb") as fh:
+                fh.seek(start)
+                remaining = length
+                while remaining > 0:
+                    chunk = fh.read(min(1024 * 256, remaining))
+                    if not chunk:
+                        break
+                    self.wfile.write(chunk)
+                    remaining -= len(chunk)
+
+        def do_HEAD(self) -> None:
+            self.do_GET()
+
+        def do_GET(self) -> None:
+            parsed = urllib.parse.urlparse(self.path)
+            path = urllib.parse.unquote(parsed.path)
+            qs = urllib.parse.parse_qs(parsed.query)
+
+            if path == "/api/v2/health":
+                creds = load_ss_credentials(ctx.paths)
+                return self._send_json({
+                    "ok": True,
+                    "mode": os.getenv("VITRINE_MODE", "local-server"),
+                    "roms_root": str(ctx.paths.roms_root),
+                    "roms_root_exists": ctx.paths.roms_root.exists(),
+                    "data_root": str(ctx.paths.data_root),
+                    "ss_configured": bool(creds.get("devid") and creds.get("devpassword") and creds.get("ssid")),
+                    "lan": ctx.lan_info(),
+                    "stats": ctx.db.stats(),
+                })
+
+            if path == "/api/v2/network":
+                return self._send_json({"ok": True, **ctx.lan_info()})
+
+            if path == "/api/v2/platforms":
+                if not self._check_auth(False):
+                    return
+                include_empty = qs.get("include_empty", ["0"])[0] in ("1", "true")
+                counts = ctx.db.platform_counts()
+                items = []
+                for pid, meta in PLATFORM_CATALOG.items():
+                    c = counts.get(pid, {})
+                    work_cnt = int(c.get("work_count") or 0)
+                    if not include_empty and work_cnt == 0:
+                        continue
+                    items.append({
+                        "id": pid,
+                        **meta,
+                        "work_count": work_cnt,
+                        "release_count": int(c.get("release_count") or 0),
+                        "save_count": int(c.get("save_count") or 0),
+                        "total_bytes": int(c.get("total_bytes") or 0),
+                    })
+                return self._send_json({"ok": True, "platforms": items})
+
+            if path.startswith("/api/v2/platforms/") and path.endswith("/works"):
+                if not self._check_auth(False):
+                    return
+                pid = path[len("/api/v2/platforms/"):-len("/works")].strip("/")
+                if pid not in PLATFORM_CATALOG:
+                    return self._send_error_json("Unknown platform", 404)
+                works = ctx.db.list_works(
+                    pid,
+                    q=qs.get("q", [""])[0],
+                    letter=qs.get("letter", [""])[0],
+                    region=qs.get("region", [""])[0],
+                    bind_status=qs.get("bind_status", [""])[0],
+                )
+                return self._send_json({
+                    "ok": True,
+                    "platform": {"id": pid, **PLATFORM_CATALOG[pid]},
+                    "total": len(works),
+                    "works": works,
+                })
+
+            if path.startswith("/api/v2/works/") and path.endswith("/raw"):
+                if not self._check_auth(False):
+                    return
+                work_key = path[len("/api/v2/works/"):-len("/raw")].strip("/")
+                work = ctx.db.get_work(work_key)
+                if not work:
+                    return self._send_error_json("Work not found", 404)
+                ss_id = str(work.get("ss_game_id") or "").strip()
+                raw_path, jeu = load_raw_jeu(ctx.paths, work["platform_id"], ss_id) if ss_id else (None, None)
+                raw_obj = read_json(raw_path, None) if raw_path else None
+                ss_payload = redact_secrets(raw_obj if raw_obj is not None else ({"response": {"jeu": jeu}} if jeu else None))
+
+                gf_key = str(work.get("gamefaqs_key") or "").strip()
+                gf_file = (ctx.paths.gamefaqs_dir / f"{gf_key}.json") if gf_key else None
+                gf_raw_obj = read_json(gf_file, None) if (gf_file and gf_file.exists()) else None
+                gf_obj = normalize_gamefaqs_payload_releases(gf_raw_obj) if isinstance(gf_raw_obj, dict) else gf_raw_obj
+
+                if ss_payload is None and gf_obj is None:
+                    return self._send_error_json("No ScreenScraper or GameFAQs raw JSON found", 404)
+                return self._send_json({
+                    "ok": True,
+                    "work_key": work_key,
+                    "ss_available": ss_payload is not None,
+                    "raw_file": str(raw_path.relative_to(ctx.paths.data_root)).replace("\\", "/") if raw_path else None,
+                    "raw": ss_payload,
+                    "gamefaqs_available": gf_obj is not None,
+                    "gamefaqs_key": gf_key or None,
+                    "gamefaqs_file": str(gf_file.relative_to(ctx.paths.data_root)).replace("\\", "/") if (gf_file and gf_obj is not None) else None,
+                    "gamefaqs": gf_obj,
+                })
+
+            if path.startswith("/api/v2/works/"):
+                if not self._check_auth(False):
+                    return
+                work_key = path[len("/api/v2/works/"):].strip("/")
+                work = ctx.db.get_work(work_key)
+                if not work:
+                    return self._send_error_json("Work not found", 404)
+                # 附上原始 SS metadata 与关联 GameFAQs 详情供展示页查验
+                if work.get("ss_game_id"):
+                    meta_file = ctx.paths.media_dir / work["platform_id"] / work["ss_game_id"] / "metadata.json"
+                    work["ss_metadata"] = read_json(meta_file, None)
+                    work["raw_available"] = bool(find_raw_json_path(ctx.paths, work["platform_id"], work["ss_game_id"]))
+                if work.get("gamefaqs_key"):
+                    gf_file = ctx.paths.gamefaqs_dir / f"{work['gamefaqs_key']}.json"
+                    gf_raw_obj = read_json(gf_file, None)
+                    work["gamefaqs_data"] = normalize_gamefaqs_payload_releases(gf_raw_obj) if isinstance(gf_raw_obj, dict) else gf_raw_obj
+                if not work.get("release_date"):
+                    rel_dates = (work.get("ss_metadata") or {}).get("release_dates") or {}
+                    ov_dt = ((work.get("ss_metadata") or {}).get("overrides") or {}).get("release_date")
+                    rd = _format_release_date(ov_dt)
+                    if not rd:
+                        for reg in ("jp", "us", "eu", "wor"):
+                            cand = _format_release_date(rel_dates.get(reg))
+                            if len(cand) == 10:
+                                rd = cand
+                                break
+                    if not rd:
+                        for reg in ("jp", "us", "eu", "wor", *rel_dates.keys()):
+                            cand = _format_release_date(rel_dates.get(reg))
+                            if cand:
+                                rd = cand
+                                break
+                    if not rd:
+                        rd = _format_release_date(((work.get("gamefaqs_data") or {}).get("game") or {}).get("summary", {}).get("first_release"))
+                    if not rd and work.get("year"):
+                        rd = str(work["year"])
+                    work["release_date"] = rd
+                enriched_saves = []
+                for sr in work.get("saves") or []:
+                    res_s = ctx.saves.resolve_save(
+                        work["platform_id"],
+                        rom_rel_path=sr.get("rom_rel_path") or "",
+                        rom_crc32=sr.get("rom_crc32") or "",
+                    )
+                    if res_s:
+                        enriched_saves.append({
+                            **sr,
+                            "size_bytes": (res_s.get("meta") or {}).get("size_bytes", 0),
+                            "has_archive": res_s.get("has_archive", False),
+                            "history": res_s.get("history") or [],
+                        })
+                    else:
+                        enriched_saves.append(sr)
+                work["saves"] = enriched_saves
+                return self._send_json({"ok": True, "work": work})
+
+            if path == "/api/v2/ss/credentials":
+                if not self._check_auth(False):
+                    return
+                return self._send_json({"ok": True, "credentials": public_ss_credentials(ctx.paths)})
+
+            if path == "/api/v2/ss/quota":
+                if not self._check_auth(False):
+                    return
+                return self._send_json(ctx.ss.get_user_quota())
+
+            if path == "/api/v2/ss/regions":
+                if not self._check_auth(False):
+                    return
+                return self._send_json({"ok": True, **load_server_config(ctx.paths)})
+
+            if path == "/api/v2/gamefaqs":
+                if not self._check_auth(False):
+                    return
+                plat_f = (qs.get("platform", [""])[0] or "").strip()
+                status_f = (qs.get("status", [""])[0] or "").strip()
+                items = list_gamefaqs_entries(ctx.paths, platform_filter=plat_f, status_filter=status_f)
+                return self._send_json({"ok": True, "total": len(items), "items": items})
+
+            if path == "/api/gamefaqs/pending":
+                if not self._check_auth(False):
+                    return
+                plat_f = (qs.get("platform", [""])[0] or "").strip()
+                inc_out = qs.get("include_outdated", ["1"])[0] in ("1", "true")
+                limit_n = int(qs.get("limit", ["300"])[0] or "300")
+                res = list_pending_works_for_gamefaqs(
+                    ctx.paths,
+                    ctx.db,
+                    platform_filter=plat_f,
+                    include_outdated=inc_out,
+                    limit=limit_n,
+                )
+                return self._send_json(res)
+
+            if path == "/api/v2/gamefaqs/cover":
+                if not self._check_auth(False):
+                    return
+                fname = (qs.get("filename", [""])[0] or "").strip()
+                cov = get_gamefaqs_cover_path(ctx.paths, fname)
+                if not cov:
+                    return self._send_error_json("Cover not found", 404)
+                return self._send_file_range(cov, cache_control="public, max-age=3600")
+
+            if path.startswith("/api/v2/jobs/"):
+                job_id = path[len("/api/v2/jobs/"):].strip("/")
+                with ctx.jobs_lock:
+                    job = ctx.jobs.get(job_id)
+                if not job:
+                    return self._send_error_json("Job not found", 404)
+                return self._send_json({"ok": True, "job": job})
+
+            if path == "/api/v2/ss/preview":
+                if not self._check_auth(False):
+                    return
+                tok = (qs.get("id", [""])[0] or "").strip()
+                with ctx.jobs_lock:
+                    raw_url = ctx.preview_urls.get(tok, "")
+                if not raw_url:
+                    return self._send_error_json("Preview expired or not found", 404)
+                try:
+                    resp = ctx.ss._get_with_retry(raw_url, retries=2)
+                    if not resp.ok or not resp.content:
+                        return self._send_error_json("Preview unavailable", 404)
+                    ctype = resp.headers.get("Content-Type") or "image/png"
+                    self.send_response(200)
+                    self._send_cors_headers()
+                    self.send_header("Content-Type", ctype)
+                    self.send_header("Content-Length", str(len(resp.content)))
+                    self.send_header("Cache-Control", "public, max-age=1800")
+                    self.end_headers()
+                    if self.command != "HEAD":
+                        self.wfile.write(resp.content)
+                    return
+                except Exception as exc:
+                    return self._send_error_json(redact_secrets(str(exc)), 502)
+
+            if path == "/api/v2/ss/search":
+                if not self._check_auth(False):
+                    return
+                pid = (qs.get("platform", [""])[0] or "").strip()
+                query_q = (qs.get("q", [""])[0] or "").strip()
+                work_key = (qs.get("work_key", [""])[0] or "").strip()
+                probe_fp = qs.get("probe", ["0"])[0] in ("1", "true")
+                if pid not in PLATFORM_CATALOG:
+                    return self._send_error_json("Unknown platform", 400)
+                if not ctx.ss.is_configured():
+                    return self._send_error_json("ScreenScraper credentials not configured in _server/.env", 400)
+
+                work_obj = ctx.db.get_work(work_key) if work_key else None
+                if not query_q and work_obj:
+                    first_rel = (work_obj.get("releases") or [{}])[0]
+                    query_q = str(work_obj.get("title_en") or first_rel.get("title_en") or work_obj.get("title_zh") or "").strip()
+                if not query_q and not work_obj:
+                    return self._send_error_json("Missing search query q", 400)
+
+                def _format_candidate(j: Dict[str, Any], *, fingerprint_match: bool = False) -> Dict[str, Any]:
+                    noms = {
+                        normalize_region(n.get("region")): str(n.get("text") or "").strip()
+                        for n in (j.get("noms") or [])
+                        if isinstance(n, dict) and n.get("text")
+                    }
+                    dates = {
+                        normalize_region(d.get("region")): str(d.get("text") or "").strip()
+                        for d in (j.get("dates") or [])
+                        if isinstance(d, dict) and d.get("text")
+                    }
+                    syns = {
+                        normalize_region(s.get("langue")): str(s.get("text") or "").strip()
+                        for s in (j.get("synopsis") or [])
+                        if isinstance(s, dict) and s.get("text")
+                    }
+                    dev = j.get("developpeur", {}).get("text") if isinstance(j.get("developpeur"), dict) else ""
+                    pub = j.get("editeur", {}).get("text") if isinstance(j.get("editeur"), dict) else ""
+                    note = j.get("note", {}).get("text") if isinstance(j.get("note"), dict) else ""
+                    genres: List[str] = []
+                    for g in (j.get("genres") or []):
+                        if isinstance(g, dict):
+                            gn = next((str(x.get("text") or "") for x in (g.get("noms") or []) if isinstance(x, dict) and x.get("langue") in ("zh", "en") and x.get("text")), "")
+                            if gn:
+                                genres.append(gn)
+
+                    medias = [m for m in (j.get("medias") or []) if isinstance(m, dict) and m.get("url")]
+                    thumb_raw = ""
+                    for want_type in ("box-2D", "box-3D", "ss", "sstitle", "wheel"):
+                        by_reg = {normalize_region(m.get("region")): str(m["url"]) for m in medias if m.get("type") == want_type}
+                        for reg_pick in ("jp", "us", "eu", "wor", "cn", "ss"):
+                            if reg_pick in by_reg:
+                                thumb_raw = by_reg[reg_pick]
+                                break
+                        if not thumb_raw and by_reg:
+                            thumb_raw = next(iter(by_reg.values()))
+                        if thumb_raw:
+                            break
+                    thumb_tok = ctx.register_preview_url(thumb_raw) if thumb_raw else ""
+
+                    return {
+                        "ss_game_id": str(j.get("id") or ""),
+                        "title": noms.get("zh") or noms.get("cn") or noms.get("us") or noms.get("jp") or noms.get("ss") or next(iter(noms.values()), ""),
+                        "title_zh": noms.get("zh") or noms.get("cn") or "",
+                        "title_jp": noms.get("jp", ""),
+                        "title_us": noms.get("us", ""),
+                        "year": next((d[:4] for d in dates.values() if len(d) >= 4), ""),
+                        "developer": str(dev or ""),
+                        "publisher": str(pub or ""),
+                        "rating": str(note or ""),
+                        "genres": genres[:4],
+                        "synopsis": (syns.get("zh") or syns.get("cn") or syns.get("en") or syns.get("jp") or next(iter(syns.values()), ""))[:220],
+                        "regions": sorted({normalize_region(m.get("region")) for m in medias if m.get("region")}),
+                        "media_count": len(medias),
+                        "thumb_url": f"/api/v2/ss/preview?id={thumb_tok}" if thumb_tok else "",
+                        "fingerprint_match": fingerprint_match,
+                    }
+
+                try:
+                    items: List[Dict[str, Any]] = []
+                    seen_ids: set[str] = set()
+                    if probe_fp and work_obj:
+                        first_rel = (work_obj.get("releases") or [{}])[0]
+                        crc = str(first_rel.get("crc32") or "")
+                        sha1 = str(first_rel.get("sha1") or "")
+                        fsize = int(first_rel.get("inner_size") or first_rel.get("file_size") or 0)
+                        fname = str(first_rel.get("inner_name") or first_rel.get("file_name") or "")
+                        if crc or sha1 or (fname and pid in {"arcade", "cps1", "cps2", "cps3", "neogeo", "naomi", "model2", "mame", "fbneo"}):
+                            fp_jeu = ctx.ss.lookup_by_fingerprint(pid, crc32=crc, sha1=sha1, size=fsize, romnom=fname)
+                            if fp_jeu and fp_jeu.get("id"):
+                                sid = str(fp_jeu["id"])
+                                seen_ids.add(sid)
+                                items.append(_format_candidate(fp_jeu, fingerprint_match=True))
+                        if not items:
+                            for rn in build_romnom_candidates(
+                                pid,
+                                file_name=str(first_rel.get("file_name") or ""),
+                                inner_name=str(first_rel.get("inner_name") or ""),
+                                clean_title_en=str(work_obj.get("title_en") or query_q or ""),
+                            ):
+                                rn_jeu = ctx.ss.lookup_by_romnom(pid, rn)
+                                if rn_jeu and rn_jeu.get("id"):
+                                    sid = str(rn_jeu["id"])
+                                    if sid not in seen_ids:
+                                        seen_ids.add(sid)
+                                        items.append(_format_candidate(rn_jeu, fingerprint_match=True))
+                                    break
+
+                    if query_q:
+                        raw_jeux = ctx.ss.search_by_name(pid, query_q)
+                        if not raw_jeux:
+                            for rn in build_romnom_candidates(pid, clean_title_en=query_q):
+                                rn_jeu = ctx.ss.lookup_by_romnom(pid, rn)
+                                if rn_jeu and rn_jeu.get("id"):
+                                    raw_jeux = [rn_jeu]
+                                    break
+                        if not raw_jeux and work_obj and work_obj.get("title_jp") and work_obj["title_jp"].strip() != query_q:
+                            raw_jeux = ctx.ss.search_by_name(pid, work_obj["title_jp"].strip())
+                        for j in raw_jeux[:16]:
+                            sid = str(j.get("id") or "")
+                            if sid and sid not in seen_ids:
+                                seen_ids.add(sid)
+                                items.append(_format_candidate(j, fingerprint_match=False))
+                    return self._send_json({"ok": True, "query": query_q, "results": items[:15]})
+                except Exception as exc:
+                    return self._send_error_json(redact_secrets(str(exc)), 500)
+
+            if path == "/api/v2/sync/manifest":
+                if not self._check_auth(False):
+                    return
+                since = qs.get("since", [""])[0]
+                return self._send_json({"ok": True, **ctx.db.list_manifest_since(since)})
+
+            if path == "/api/v2/bios":
+                if not self._check_auth(False):
+                    return
+                items = []
+                if ctx.paths.bios_dir.exists():
+                    for p in sorted(ctx.paths.bios_dir.rglob("*")):
+                        if p.is_file() and p.name != ".gitkeep":
+                            items.append({
+                                "rel_path": p.relative_to(ctx.paths.bios_dir).as_posix(),
+                                "size": p.stat().st_size,
+                            })
+                return self._send_json({"ok": True, "files": items})
+
+            if path.startswith("/api/v2/roms/") and path.endswith("/files"):
+                if not self._check_auth(False):
+                    return
+                rel_id = path[len("/api/v2/roms/"):-len("/files")].strip("/")
+                rel = ctx.db.get_release(rel_id)
+                if not rel:
+                    return self._send_error_json("Release not found", 404)
+                files = [rel["rel_path"], *(rel.get("companion_files") or [])]
+                return self._send_json({"ok": True, "release_id": rel_id, "files": files})
+
+            if path.startswith("/api/v2/roms/") and path.endswith("/download"):
+                if not self._check_auth(False):
+                    return
+                rel_id = path[len("/api/v2/roms/"):-len("/download")].strip("/")
+                rel = ctx.db.get_release(rel_id)
+                if not rel:
+                    return self._send_error_json("Release not found", 404)
+                main_file = safe_child(ctx.paths.roms_root, rel["rel_path"])
+                if not main_file or not main_file.exists():
+                    return self._send_error_json("ROM file missing on disk", 404)
+
+                companions = rel.get("companion_files") or []
+                force_archive = qs.get("archive", ["0"])[0] in ("1", "true")
+                if companions or force_archive:
+                    all_rels = [rel["rel_path"], *companions]
+                    fd, tmp_zip = tempfile.mkstemp(prefix="rom_pack_", suffix=".zip")
+                    os.close(fd)
+                    try:
+                        with zipfile.ZipFile(tmp_zip, "w", compression=zipfile.ZIP_STORED) as zf:
+                            for rpath in all_rels:
+                                fp = safe_child(ctx.paths.roms_root, rpath)
+                                if fp and fp.exists() and fp.is_file():
+                                    zf.write(fp, arcname=fp.name)
+                        zip_name = f"{Path(rel['file_name']).stem}.zip"
+                        self._send_file_range(Path(tmp_zip), download_name=zip_name)
+                    finally:
+                        try:
+                            os.unlink(tmp_zip)
+                        except OSError:
+                            pass
+                    return
+                return self._send_file_range(main_file, download_name=main_file.name)
+
+            if path == "/api/v2/fs/list":
+                if not self._check_auth(False):
+                    return
+                root_name = qs.get("root", ["roms"])[0]
+                rel_p = qs.get("path", [""])[0]
+                query_s = qs.get("q", [""])[0]
+                try:
+                    return self._send_json({"ok": True, **list_directory(ctx.paths, root_name, rel_p, query_s)})
+                except FileManagerError as exc:
+                    return self._send_error_json(str(exc), exc.status)
+
+            if path == "/api/v2/fs/download":
+                if not self._check_auth(False):
+                    return
+                root_name = qs.get("root", ["roms"])[0]
+                rel_p = qs.get("path", [""])[0]
+                try:
+                    fp = resolve_download_entry(ctx.paths, root_name, rel_p)
+                    return self._send_file_range(fp, download_name=fp.name)
+                except FileManagerError as exc:
+                    return self._send_error_json(str(exc), exc.status)
+
+            if path == "/api/v2/saves/resolve":
+                if not self._check_auth(False):
+                    return
+                pid = qs.get("platform", [""])[0]
+                rom_rel_path = qs.get("rom_rel_path", [""])[0]
+                rom_crc32 = qs.get("rom_crc32", [""])[0]
+                if not pid:
+                    return self._send_error_json("Missing platform", 400)
+                resolved = ctx.saves.resolve_save(pid, rom_rel_path=rom_rel_path, rom_crc32=rom_crc32)
+                return self._send_json({"ok": True, "save": resolved})
+
+            if path.startswith("/api/v2/saves/") and path.endswith("/download"):
+                if not self._check_auth(False):
+                    return
+                save_key = path[len("/api/v2/saves/"):-len("/download")].strip("/")
+                hist = qs.get("history", [""])[0]
+                fpath = ctx.saves.get_archive_path(save_key, history_name=hist)
+                if not fpath:
+                    return self._send_error_json("Save archive not found", 404)
+                dl_name = Path((qs.get("name", [""])[0] or f"{save_key}.zip").strip()).name
+                if not dl_name.lower().endswith(".zip"):
+                    dl_name = f"{dl_name}.zip"
+                return self._send_file_range(fpath, download_name=dl_name)
+
+            # 媒体静态路由：支持 miximage_<region>.webp 懒生成与 Range
+            if path.startswith("/media/"):
+                rel_media = path[len("/media/"):].lstrip("/")
+                parts = rel_media.split("/")
+                if len(parts) == 3:
+                    plat, gid, fname = parts
+                    m = MIXIMAGE_NAME_RE.match(fname)
+                    if m and plat in PLATFORM_CATALOG:
+                        target = safe_child(ctx.paths.media_dir, rel_media)
+                        if target is None:
+                            return self._send_error_json("Invalid path", 400)
+                        if not target.exists():
+                            generated = ensure_miximage(ctx.paths, plat, gid, m.group(1))
+                            if generated and generated.exists():
+                                return self._send_file_range(generated, cache_control="public, max-age=3600")
+                target = safe_child(ctx.paths.media_dir, rel_media)
+                if not target or not target.exists():
+                    return self._send_error_json("Media not found", 404)
+                return self._send_file_range(target, cache_control="public, max-age=3600")
+
+            # GameFAQs 封面路由（兼容根目录与 covers/ 子目录）
+            if path.startswith("/gamefaqs-cover/"):
+                fname = path[len("/gamefaqs-cover/"):].lstrip("/")
+                target = get_gamefaqs_cover_path(ctx.paths, fname)
+                if not target:
+                    return self._send_error_json("Cover not found", 404)
+                return self._send_file_range(target, cache_control="public, max-age=3600")
+
+            # Also Playing 封面缓存路由
+            if path.startswith("/also-playing-covers/"):
+                fname = path[len("/also-playing-covers/"):].lstrip("/")
+                target = get_also_playing_cover_path(ctx.paths, fname)
+                if not target:
+                    return self._send_error_json("Cover not found", 404)
+                return self._send_file_range(target, cache_control="public, max-age=3600")
+
+            # 前端静态页面
+            rel_static = "index.html" if path in ("/", "") else path.lstrip("/")
+            static_file = safe_child(STATIC_DIR, rel_static)
+            if static_file and static_file.exists() and static_file.is_file():
+                return self._send_file_range(static_file)
+
+            return self._send_error_json("Not found", 404)
+
+        def do_POST(self) -> None:
+            parsed = urllib.parse.urlparse(self.path)
+            path = urllib.parse.unquote(parsed.path)
+            qs = urllib.parse.parse_qs(parsed.query)
+
+            if path in ("/api/v2/fs/upload", "/api/v2/roms/upload"):
+                if not self._check_auth(True):
+                    return
+                content_len = int(self.headers.get("Content-Length") or "-1")
+                if path == "/api/v2/roms/upload":
+                    root_name = "roms"
+                    dir_rel = (qs.get("platform", [""])[0] or "").strip()
+                    if dir_rel not in PLATFORM_CATALOG:
+                        return self._send_error_json("Unknown platform", 400)
+                else:
+                    root_name = (qs.get("root", ["roms"])[0] or "roms").strip().lower()
+                    dir_rel = qs.get("dir", [""])[0]
+                filename = qs.get("filename", [""])[0] or urllib.parse.unquote(self.headers.get("X-File-Name", ""))
+                overwrite = qs.get("overwrite", ["0"])[0] in ("1", "true")
+                do_rescan = qs.get("rescan", ["1"])[0] in ("1", "true")
+                try:
+                    res = stream_upload_file(
+                        ctx.paths,
+                        root_name,
+                        dir_rel,
+                        filename,
+                        self.rfile,
+                        content_len,
+                        overwrite=overwrite,
+                    )
+                except FileManagerError as exc:
+                    return self._send_error_json(str(exc), exc.status)
+
+                scan_res = None
+                if do_rescan and res.get("platform_id"):
+                    with ctx.scan_lock:
+                        scan_res = scan_platform(ctx.paths, ctx.db, res["platform_id"], enable_scrape=False, ss_service=ctx.ss)
+                return self._send_json({"ok": True, "file": res, "scan": scan_res}, status=201)
+
+            if path == "/api/v2/fs/mkdir":
+                if not self._check_auth(True):
+                    return
+                body = self._read_json_body()
+                if body is None:
+                    return
+                try:
+                    res = make_directory(ctx.paths, str(body.get("root") or "roms"), str(body.get("path") or ""), str(body.get("name") or ""))
+                    return self._send_json({"ok": True, **res})
+                except FileManagerError as exc:
+                    return self._send_error_json(str(exc), exc.status)
+
+            if path == "/api/v2/fs/rename":
+                if not self._check_auth(True):
+                    return
+                body = self._read_json_body()
+                if body is None:
+                    return
+                try:
+                    res = rename_entry(ctx.paths, str(body.get("root") or "roms"), str(body.get("path") or ""), str(body.get("new_name") or ""))
+                except FileManagerError as exc:
+                    return self._send_error_json(str(exc), exc.status)
+                scan_res = None
+                if body.get("rescan", True) and res.get("platform_id"):
+                    with ctx.scan_lock:
+                        scan_res = scan_platform(ctx.paths, ctx.db, res["platform_id"], enable_scrape=False, ss_service=ctx.ss)
+                return self._send_json({"ok": True, **res, "scan": scan_res})
+
+            if path == "/api/v2/fs/delete":
+                if not self._check_auth(True):
+                    return
+                body = self._read_json_body()
+                if body is None:
+                    return
+                try:
+                    res = delete_entry(ctx.paths, str(body.get("root") or "roms"), str(body.get("path") or ""))
+                except FileManagerError as exc:
+                    return self._send_error_json(str(exc), exc.status)
+                scan_res = None
+                if body.get("rescan", True) and res.get("platform_id"):
+                    with ctx.scan_lock:
+                        scan_res = scan_platform(ctx.paths, ctx.db, res["platform_id"], enable_scrape=False, ss_service=ctx.ss)
+                return self._send_json({"ok": True, **res, "scan": scan_res})
+
+            if path == "/api/v2/scan":
+                if not self._check_auth(True):
+                    return
+                body = self._read_json_body()
+                if body is None:
+                    return
+                pid = str(body.get("platform") or "").strip() or None
+                if pid and pid not in PLATFORM_CATALOG:
+                    return self._send_error_json("Unknown platform", 400)
+                enable_scrape = bool(body.get("enable_scrape", False))
+                job = ctx.start_scan_job(platform_id=pid, enable_scrape=enable_scrape)
+                return self._send_json({"ok": True, "job": job}, status=202)
+
+            if path.startswith("/api/v2/platforms/") and path.endswith("/scrape"):
+                if not self._check_auth(True):
+                    return
+                if self._read_json_body() is None:
+                    return
+                pid = path[len("/api/v2/platforms/"):-len("/scrape")].strip("/")
+                if pid not in PLATFORM_CATALOG:
+                    return self._send_error_json("Unknown platform", 404)
+                if not ctx.ss.is_configured():
+                    return self._send_error_json("ScreenScraper credentials not configured in _server/.env", 400)
+                job = ctx.start_platform_scrape_job(pid)
+                return self._send_json({"ok": True, "job": job}, status=202)
+
+            if path == "/api/v2/scrape/first-per-platform":
+                if not self._check_auth(True):
+                    return
+                if self._read_json_body() is None:
+                    return
+                if not ctx.ss.is_configured():
+                    return self._send_error_json("ScreenScraper credentials not configured in _server/.env", 400)
+                job = ctx.start_first_per_platform_scrape_job()
+                return self._send_json({"ok": True, "job": job}, status=202)
+
+            if path.startswith("/api/v2/works/") and path.endswith("/scrape"):
+                if not self._check_auth(True):
+                    return
+                body = self._read_json_body()
+                if body is None:
+                    return
+                work_key = path[len("/api/v2/works/"):-len("/scrape")].strip("/")
+                if not ctx.ss.is_configured():
+                    return self._send_error_json("ScreenScraper credentials not configured in _server/.env", 400)
+                if not ctx.db.get_work(work_key):
+                    return self._send_error_json("Work not found", 404)
+
+                manual_ss_id = str(body.get("ss_game_id") or "").strip()
+                regions_param = body.get("regions") if isinstance(body.get("regions"), list) else None
+                media_types_param = body.get("media_types") if isinstance(body.get("media_types"), list) else None
+                overwrite_param = bool(body.get("overwrite", False))
+                build_mix_param = bool(body.get("build_miximage", True))
+
+                if body.get("async"):
+                    job = ctx.start_single_work_scrape_job(
+                        work_key,
+                        manual_ss_id=manual_ss_id,
+                        regions=regions_param,
+                        media_types=media_types_param,
+                        overwrite=overwrite_param,
+                        build_miximage=build_mix_param,
+                    )
+                    return self._send_json({"ok": True, "job": job}, status=202)
+
+                with ctx.scan_lock:
+                    res = scrape_single_work(
+                        ctx.paths,
+                        ctx.db,
+                        work_key,
+                        manual_ss_id=manual_ss_id,
+                        target_regions=regions_param,
+                        media_types=media_types_param,
+                        overwrite=overwrite_param,
+                        build_miximage=build_mix_param,
+                        ss_service=ctx.ss,
+                    )
+                status_code = 200 if res.get("ok") else (404 if res.get("status") == "not_found_in_db" else 400)
+                return self._send_json(res, status=status_code)
+
+            if path.startswith("/api/v2/works/") and path.endswith("/bind"):
+                if not self._check_auth(True):
+                    return
+                work_key = path[len("/api/v2/works/"):-len("/bind")].strip("/")
+                body = self._read_json_body()
+                if body is None:
+                    return
+                work = ctx.db.get_work(work_key)
+                if not work:
+                    return self._send_error_json("Work not found", 404)
+
+                action = str(body.get("action") or "bind").strip()
+                bindings = load_bindings(ctx.paths)
+                pid = work["platform_id"]
+
+                if action == "split":
+                    rel_id = str(body.get("release_id") or "").strip()
+                    rel = next((r for r in work["releases"] if r["id"] == rel_id), None)
+                    if not rel:
+                        return self._send_error_json("Release not found in work", 404)
+                    split_key = f"split::{pid}::{rel['id']}"
+                    bindings["by_rel_path"][rel["rel_path"]] = {
+                        "platform_id": pid,
+                        "split_work_key": split_key,
+                        "updated_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+                    }
+                    save_bindings(ctx.paths, bindings)
+                    res = scan_platform(ctx.paths, ctx.db, pid, enable_scrape=False, ss_service=ctx.ss)
+                    return self._send_json({"ok": True, "split_work_key": split_key, "scan": res})
+
+                ss_id = str(body.get("ss_game_id") or "").strip()
+                if not ss_id:
+                    return self._send_error_json("Missing ss_game_id", 400)
+                rel_id = str(body.get("release_id") or "").strip()
+                target_rels = [r for r in work["releases"] if not rel_id or r["id"] == rel_id]
+                for r in target_rels:
+                    rec = {
+                        "platform_id": pid,
+                        "ss_game_id": ss_id,
+                        "bind_status": "bound",
+                        "updated_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+                    }
+                    bindings["by_rel_path"][r["rel_path"]] = rec
+                    if r.get("sha1"):
+                        bindings["by_sha1"][r["sha1"].lower()] = rec
+                    if r.get("crc32"):
+                        bindings["by_crc32"][r["crc32"].lower()] = rec
+                save_bindings(ctx.paths, bindings)
+                res = scan_platform(ctx.paths, ctx.db, pid, enable_scrape=False, ss_service=ctx.ss)
+                return self._send_json({"ok": True, "bound_work_key": f"ss::{pid}::{ss_id}", "scan": res})
+
+            if path == "/api/v2/miximages/prebuild":
+                if not self._check_auth(True):
+                    return
+                body = self._read_json_body()
+                if body is None:
+                    return
+                pid = str(body.get("platform") or "").strip()
+                if pid not in PLATFORM_CATALOG:
+                    return self._send_error_json("Unknown platform", 400)
+                works = ctx.db.list_works(pid)
+                built = 0
+                for w in works:
+                    if w.get("ss_game_id"):
+                        p = ensure_miximage(ctx.paths, pid, w["ss_game_id"], w.get("default_region") or "wor", force=bool(body.get("force")))
+                        if p:
+                            built += 1
+                return self._send_json({"ok": True, "platform_id": pid, "built": built})
+
+            if path == "/api/v2/miximages/rebuild":
+                if not self._check_auth(True):
+                    return
+                body = self._read_json_body() or {}
+                pid = str(body.get("platform") or "").strip() or None
+                if pid and pid not in PLATFORM_CATALOG:
+                    return self._send_error_json("Unknown platform", 400)
+                stats = rebuild_existing_miximages(ctx.paths, platform_id=pid)
+                return self._send_json({"ok": True, "platform_id": pid, **stats})
+
+            if path == "/api/v2/saves/upload":
+                if not self._check_auth(True):
+                    return
+                body = self._read_json_body()
+                if body is None:
+                    return
+                pid = str(body.get("platform_id") or "").strip()
+                rom_rel_path = str(body.get("rom_rel_path") or "").strip()
+                data_b64 = str(body.get("archive_base64") or "").strip()
+                if not (pid and rom_rel_path and data_b64):
+                    return self._send_error_json("Missing platform_id, rom_rel_path, or archive_base64", 400)
+                try:
+                    raw_bytes = base64.b64decode(data_b64, validate=True)
+                except Exception:
+                    return self._send_error_json("Invalid base64 archive", 400)
+                try:
+                    meta = ctx.saves.upload_save(
+                        platform_id=pid,
+                        work_key=str(body.get("work_key") or ""),
+                        release_key=str(body.get("release_key") or hashlib.sha1(rom_rel_path.encode()).hexdigest()[:12]),
+                        rom_rel_path=rom_rel_path,
+                        rom_crc32=str(body.get("rom_crc32") or ""),
+                        device_id=str(body.get("device_id") or "unknown"),
+                        base_version=int(body.get("base_version") or 0),
+                        payload_bytes=raw_bytes,
+                        play_seconds=int(body.get("play_seconds") or 0),
+                        force=bool(body.get("force", False)),
+                    )
+                except SaveConflictError as exc:
+                    return self._send_error_json(
+                        str(exc),
+                        409,
+                        extra={"current_version": exc.current_version, "server_meta": exc.meta},
+                    )
+                return self._send_json({"ok": True, "save": meta})
+
+            if path == "/api/v2/ss/credentials":
+                if not self._check_auth(True):
+                    return
+                body = self._read_json_body()
+                if body is None:
+                    return
+                creds = save_ss_credentials(ctx.paths, body)
+                quota = ctx.ss.get_user_quota() if body.get("verify") else None
+                return self._send_json({"ok": True, "credentials": creds, "quota": quota})
+
+            if path == "/api/v2/ss/regions":
+                if not self._check_auth(True):
+                    return
+                body = self._read_json_body()
+                if body is None:
+                    return
+                cfg = save_server_config(ctx.paths, {"fetch_regions": body.get("fetch_regions") or []})
+                return self._send_json({"ok": True, **cfg})
+
+            if path.startswith("/api/v2/works/") and path.endswith("/fetch-region"):
+                if not self._check_auth(True):
+                    return
+                work_key = path[len("/api/v2/works/"):-len("/fetch-region")].strip("/")
+                work = ctx.db.get_work(work_key)
+                if not work:
+                    return self._send_error_json("Work not found", 404)
+                ss_id = str(work.get("ss_game_id") or "").strip()
+                if not ss_id:
+                    return self._send_error_json("Work has no ScreenScraper ID", 400)
+                if not ctx.ss.is_configured():
+                    return self._send_error_json("ScreenScraper credentials not configured", 400)
+                body = self._read_json_body()
+                if body is None:
+                    return
+                region = str(body.get("region") or qs.get("region", ["wor"])[0] or "wor").strip()
+                res = ctx.ss.fetch_single_region(work["platform_id"], ss_id, region)
+                backfill_work_metadata(ctx.paths, ctx.db, work["platform_id"], ss_id, work_key=work_key, download_missing=False)
+                return self._send_json({"ok": True, **res})
+
+            if path.startswith("/api/v2/works/") and path.endswith("/saves/import"):
+                if not self._check_auth(True):
+                    return
+                work_key = path[len("/api/v2/works/"):-len("/saves/import")].strip("/")
+                work = ctx.db.get_work(work_key)
+                if not work:
+                    return self._send_error_json("Work not found", 404)
+                content_len = int(self.headers.get("Content-Length") or "-1")
+                if content_len <= 0 or content_len > 64 * 1024 * 1024:
+                    return self._send_error_json("Invalid Content-Length (1B ~ 64MB)", 400)
+                raw_bytes = self.rfile.read(content_len)
+                rel_id = (qs.get("release_id", [""])[0] or "").strip()
+                fname = Path((qs.get("filename", [""])[0] or urllib.parse.unquote(self.headers.get("X-File-Name", "")) or "save.sav").strip()).name
+                device_id = (qs.get("device_id", ["web-ui"])[0] or "web-ui").strip()
+
+                rels = work.get("releases") or []
+                target_rel = next((r for r in rels if r.get("id") == rel_id), None) or (rels[0] if rels else None)
+                rom_rel_path = (target_rel or {}).get("rel_path") or work_key
+                rom_crc32 = (target_rel or {}).get("crc32") or ""
+                release_key = (target_rel or {}).get("id") or hashlib.sha1(rom_rel_path.encode("utf-8")).hexdigest()[:12]
+
+                wrapped_zip = False
+                payload_bytes = raw_bytes
+                if not zipfile.is_zipfile(io.BytesIO(raw_bytes)):
+                    buf = io.BytesIO()
+                    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+                        zf.writestr(fname or "save.sav", raw_bytes)
+                    payload_bytes = buf.getvalue()
+                    wrapped_zip = True
+
+                meta = ctx.saves.upload_save(
+                    platform_id=work["platform_id"],
+                    work_key=work_key,
+                    release_key=release_key,
+                    rom_rel_path=rom_rel_path,
+                    rom_crc32=rom_crc32,
+                    device_id=device_id,
+                    base_version=0,
+                    payload_bytes=payload_bytes,
+                    force=True,
+                )
+                return self._send_json({"ok": True, "save": meta, "wrapped_zip": wrapped_zip}, status=201)
+
+            if path.startswith("/api/v2/works/") and path.endswith("/assets/upload"):
+                if not self._check_auth(True):
+                    return
+                work_key = path[len("/api/v2/works/"):-len("/assets/upload")].strip("/")
+                work = ctx.db.get_work(work_key)
+                if not work:
+                    return self._send_error_json("Work not found", 404)
+                ss_id = str(work.get("ss_game_id") or "").strip()
+                if not ss_id:
+                    return self._send_error_json("请先将该作品绑定或刮削 ScreenScraper ID 后再上传媒体", 400)
+
+                ctype = (self.headers.get("Content-Type") or "").lower()
+                if "application/json" in ctype:
+                    body = self._read_json_body()
+                    if body is None:
+                        return
+                    mtype = str(body.get("media_type") or body.get("type") or "").strip()
+                    reg = str(body.get("region") or "wor").strip()
+                    fname = str(body.get("filename") or "asset.png").strip()
+                    b64 = str(body.get("content_base64") or "").strip()
+                    if b64.startswith("data:") and "," in b64:
+                        b64 = b64.split(",", 1)[1]
+                    try:
+                        raw_bytes = base64.b64decode(b64, validate=True)
+                    except Exception:
+                        return self._send_error_json("Invalid base64 payload", 400)
+                else:
+                    content_len = int(self.headers.get("Content-Length") or "-1")
+                    if content_len <= 0 or content_len > 64 * 1024 * 1024:
+                        return self._send_error_json("Invalid Content-Length (1B ~ 64MB)", 400)
+                    raw_bytes = self.rfile.read(content_len)
+                    mtype = (qs.get("media_type", [""])[0] or qs.get("type", [""])[0] or "").strip()
+                    reg = (qs.get("region", ["wor"])[0] or "wor").strip()
+                    fname = (qs.get("filename", [""])[0] or urllib.parse.unquote(self.headers.get("X-File-Name", "")) or "asset.png").strip()
+
+                try:
+                    res = ctx.ss.upload_custom_asset(
+                        work["platform_id"],
+                        ss_id,
+                        media_type=mtype,
+                        region=reg,
+                        filename=fname,
+                        content=raw_bytes,
+                    )
+                    backfill_work_metadata(ctx.paths, ctx.db, work["platform_id"], ss_id, work_key=work_key, download_missing=False)
+                    return self._send_json({"ok": True, **res}, status=201)
+                except ValueError as exc:
+                    return self._send_error_json(str(exc), 400)
+
+            if path.startswith("/api/v2/works/") and path.endswith("/audit"):
+                if not self._check_auth(False):
+                    return
+                work_key = path[len("/api/v2/works/"):-len("/audit")].strip("/")
+                work = ctx.db.get_work(work_key)
+                if not work:
+                    return self._send_error_json("Work not found", 404)
+                ss_id = str(work.get("ss_game_id") or "").strip()
+                if not ss_id:
+                    return self._send_error_json("Work has no ScreenScraper ID", 400)
+                report = audit_work_metadata(ctx.paths, work["platform_id"], ss_id)
+                return self._send_json({"ok": True, **report})
+
+            if path.startswith("/api/v2/works/") and path.endswith("/backfill"):
+                if not self._check_auth(True):
+                    return
+                work_key = path[len("/api/v2/works/"):-len("/backfill")].strip("/")
+                work = ctx.db.get_work(work_key)
+                if not work:
+                    return self._send_error_json("Work not found", 404)
+                ss_id = str(work.get("ss_game_id") or "").strip()
+                if not ss_id:
+                    return self._send_error_json("Work has no ScreenScraper ID", 400)
+                body = self._read_json_body()
+                if body is None:
+                    return
+                res = backfill_work_metadata(
+                    ctx.paths,
+                    ctx.db,
+                    work["platform_id"],
+                    ss_id,
+                    work_key=work_key,
+                    ss_service=ctx.ss,
+                    download_missing=bool(body.get("download_missing")),
+                )
+                return self._send_json({"ok": True, **res})
+
+            if path in ("/api/v2/gamefaqs/import", "/api/gamefaqs/import"):
+                if not self._check_auth(True):
+                    return
+                body = self._read_json_body()
+                if body is None:
+                    return
+                payload = body.get("data") if isinstance(body.get("data"), dict) and "game" not in body else body
+                try:
+                    res = import_gamefaqs_json(ctx.paths, payload, db=ctx.db)
+                    return self._send_json(res, status=201)
+                except ValueError as exc:
+                    return self._send_error_json(str(exc), 400)
+
+            if path in ("/api/v2/gamefaqs/delete", "/api/gamefaqs/delete"):
+                if not self._check_auth(True):
+                    return
+                body = self._read_json_body()
+                if body is None:
+                    return
+                target = str(body.get("key") or body.get("filename") or "").strip()
+                if not target:
+                    return self._send_error_json("Missing key or filename", 400)
+                try:
+                    return self._send_json(delete_gamefaqs_entry(ctx.paths, target))
+                except FileNotFoundError as exc:
+                    return self._send_error_json(str(exc), 404)
+
+            if path in ("/api/v2/gamefaqs/bind", "/api/gamefaqs/bind"):
+                if not self._check_auth(True):
+                    return
+                body = self._read_json_body()
+                if body is None:
+                    return
+                action = str(body.get("action") or "bind").strip().lower()
+                work_key = str(body.get("work_key") or "").strip()
+                plat_arg = str(body.get("ss_platform") or body.get("platform") or "").strip()
+                id_arg = str(body.get("ss_id") or body.get("game_id") or "").strip()
+                if not work_key and plat_arg and id_arg:
+                    work_key = f"ss::{plat_arg}::{id_arg}"
+                if not work_key:
+                    return self._send_error_json("Missing work_key or (platform + game_id)", 400)
+                try:
+                    if action == "unbind":
+                        return self._send_json(unbind_gamefaqs_from_work(ctx.paths, ctx.db, work_key=work_key))
+                    gf_key = str(body.get("gf_key") or body.get("gamefaqs_key") or body.get("filename") or "").strip()
+                    if not gf_key:
+                        return self._send_error_json("Missing gf_key", 400)
+                    return self._send_json(bind_gamefaqs_to_work(ctx.paths, ctx.db, work_key=work_key, gf_key=gf_key))
+                except FileNotFoundError as exc:
+                    return self._send_error_json(str(exc), 404)
+                except ValueError as exc:
+                    return self._send_error_json(str(exc), 400)
+
+            if path in ("/api/v2/gamefaqs/upload-cover", "/api/gamefaqs/upload-cover"):
+                if not self._check_auth(True):
+                    return
+                ctype = (self.headers.get("Content-Type") or "").lower()
+                if "application/json" in ctype:
+                    body = self._read_json_body()
+                    if body is None:
+                        return
+                    gf_key = str(body.get("gf_key") or body.get("key") or "").strip()
+                    fname = str(body.get("filename") or f"{gf_key or 'cover'}.jpg").strip()
+                    b64 = str(body.get("content_base64") or "").strip()
+                    if b64.startswith("data:") and "," in b64:
+                        b64 = b64.split(",", 1)[1]
+                    try:
+                        raw_bytes = base64.b64decode(b64, validate=True)
+                    except Exception:
+                        return self._send_error_json("Invalid base64 payload", 400)
+                else:
+                    content_len = int(self.headers.get("Content-Length") or "-1")
+                    if content_len <= 0 or content_len > 32 * 1024 * 1024:
+                        return self._send_error_json("Invalid Content-Length", 400)
+                    raw_bytes = self.rfile.read(content_len)
+                    gf_key = (qs.get("gf_key", [""])[0] or "").strip()
+                    fname = (qs.get("filename", [""])[0] or f"{gf_key or 'cover'}.jpg").strip()
+                try:
+                    return self._send_json(save_gamefaqs_cover(ctx.paths, filename=fname, gf_key=gf_key, content=raw_bytes), status=201)
+                except ValueError as exc:
+                    return self._send_error_json(str(exc), 400)
+
+            if path in ("/api/v2/gamefaqs/resolve-playing-covers", "/api/gamefaqs/save-covers"):
+                if not self._check_auth(True):
+                    return
+                body = self._read_json_body()
+                if body is None:
+                    return
+                res = resolve_also_playing_covers(
+                    ctx.paths,
+                    gf_key=body.get("gf_key") or body.get("gamefaqs_key"),
+                    items=body.get("items") if isinstance(body.get("items"), list) else None,
+                    download_remote=bool(body.get("download_remote", False)),
+                    persist=bool(body.get("persist", True)),
+                    verify_cdn=bool(body.get("verify_cdn", True)),
+                    force=bool(body.get("force", False)),
+                    db=ctx.db,
+                    ss_service=ctx.ss,
+                )
+                return self._send_json(res)
+
+            return self._send_error_json("Not found", 404)
+
+        def do_PATCH(self) -> None:
+            parsed = urllib.parse.urlparse(self.path)
+            path = urllib.parse.unquote(parsed.path)
+            if path.startswith("/api/v2/works/") and path.endswith("/metadata"):
+                if not self._check_auth(True):
+                    return
+                work_key = path[len("/api/v2/works/"):-len("/metadata")].strip("/")
+                work = ctx.db.get_work(work_key)
+                if not work:
+                    return self._send_error_json("Work not found", 404)
+                body = self._read_json_body()
+                if body is None:
+                    return
+                ss_id = work.get("ss_game_id")
+                if not ss_id:
+                    return self._send_error_json("Work has no ss_game_id directory yet; bind ss_id first", 400)
+
+                gdir = ctx.paths.media_dir / work["platform_id"] / ss_id
+                gdir.mkdir(parents=True, exist_ok=True)
+                meta_path = gdir / "metadata.json"
+                meta = read_json(meta_path, {"id": ss_id, "platform_id": work["platform_id"]}) or {}
+                overrides = meta.get("overrides") if isinstance(meta.get("overrides"), dict) else {}
+                allowed_fields = ("title_zh", "title_en", "title_jp", "sort_title", "year", "release_date", "developer", "publisher", "genres", "players", "synopsis")
+                for k in allowed_fields:
+                    if k in body:
+                        overrides[k] = body[k]
+                if "release_date" in body and "year" not in body:
+                    fmt_rd = _format_release_date(body["release_date"])
+                    if fmt_rd:
+                        overrides["release_date"] = fmt_rd
+                        if len(fmt_rd) >= 4 and fmt_rd[:4].isdigit():
+                            overrides["year"] = int(fmt_rd[:4])
+                    else:
+                        overrides.pop("release_date", None)
+                meta["overrides"] = overrides
+                atomic_write_json(meta_path, meta)
+
+                res = scan_platform(ctx.paths, ctx.db, work["platform_id"], enable_scrape=False, ss_service=ctx.ss)
+                return self._send_json({"ok": True, "work": ctx.db.get_work(work_key), "scan": res})
+
+            return self._send_error_json("Not found", 404)
+
+    return RetroLibraryHandler
+
+
+def create_server(
+    host: str = "127.0.0.1",
+    port: int = 8780,
+    *,
+    roms_root: Optional[Path] = None,
+    data_root: Optional[Path] = None,
+) -> Tuple[ThreadingHTTPServer, ServerContext]:
+    default_roms, default_data = resolve_paths()
+    ctx = ServerContext(
+        roms_root=Path(roms_root) if roms_root else default_roms,
+        data_root=Path(data_root) if data_root else default_data,
+        bind_host=host,
+        port=int(port),
+    )
+    httpd = RetroThreadingHTTPServer((host, int(port)), make_handler(ctx))
+    ctx.port = httpd.server_address[1]
+    return httpd, ctx
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="RetroGameLib 服务端")
+    parser.add_argument("port_pos", nargs="?", type=int, help="监听端口（可选，默认 8780）")
+    parser.add_argument("--host", default=os.getenv("VITRINE_HOST", "0.0.0.0"), help="监听地址，默认 0.0.0.0（允许局域网）")
+    parser.add_argument("-p", "--port", type=int, default=None, help="监听端口")
+    args = parser.parse_args()
+
+    host = str(args.host or "0.0.0.0").strip()
+    port = args.port or args.port_pos or int(os.getenv("VITRINE_PORT", "8780"))
+
+    if port_in_use(port):
+        print("=" * 64)
+        print(f"[!] 端口 {port} 已被占用，请先关闭旧实例或更换端口：python -m server.app {port + 1}")
+        print("=" * 64)
+        sys.exit(1)
+
+    httpd, ctx = create_server(host, port)
+    lan = ctx.lan_info()
+    print("=" * 64)
+    print("  RetroGameLib 服务端已启动 (Pure Game Library Layer)")
+    print(f"  ROM 根目录 (只读): {ctx.paths.roms_root}")
+    print(f"  数据中心 (读写):   {ctx.paths.data_root}")
+    print(f"  监听绑定:          {host}:{port}")
+    print(f"  本机访问:          {lan['local_url']}")
+    if lan["lan_enabled"] and lan["lan_urls"]:
+        for idx, url in enumerate(lan["lan_urls"]):
+            label = "局域网访问" if idx == 0 else "备用地址  "
+            print(f"  {label}:        {url}")
+        print("  提示: 若局域网设备打不开，请运行 .\\server\\allow_lan_firewall.ps1 放行端口")
+    elif not lan["lan_enabled"]:
+        print("  局域网访问:        已禁用（仅本机模式）")
+    print("=" * 64)
+    try:
+        httpd.serve_forever()
+    except KeyboardInterrupt:
+        print("\n[!] 服务端已停止")
+        httpd.server_close()
+
+
+if __name__ == "__main__":
+    main()

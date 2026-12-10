@@ -81,3 +81,19 @@ cache/frontend_state.json
 cache/libraries.json
 cache/library_index.json
 cache/secrets.json
+
+# 服务端本地数据中心（保留目录骨架、README 与 .env.example，忽略运行时资产/凭据/存档）
+data/RetroGameLib/raw/*
+!data/RetroGameLib/raw/.gitkeep
+data/RetroGameLib/gamefaqs/*
+!data/RetroGameLib/gamefaqs/.gitkeep
+data/RetroGameLib/gamefaqs_crosswalk.json
+data/RetroGameLib/media/*
+!data/RetroGameLib/media/.gitkeep
+data/RetroGameLib/saves/*
+!data/RetroGameLib/saves/.gitkeep
+data/RetroGameLib/bios/*
+!data/RetroGameLib/bios/.gitkeep
+data/RetroGameLib/_server/*
+!data/RetroGameLib/_server/.gitkeep
+!data/RetroGameLib/_server/.env.example
