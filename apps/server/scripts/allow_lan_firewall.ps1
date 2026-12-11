@@ -1,4 +1,4 @@
-param(
+﻿param(
     [int]$Port = 8780,
     [ValidateSet("Private", "Any")]
     [string]$Profile = "Private"

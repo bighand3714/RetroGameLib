@@ -21,6 +21,7 @@ release/
 # Python / local secrets
 __pycache__/
 *.pyc
+*.egg-info/
 .env
 
 # Runtime data & temp
@@ -55,9 +56,6 @@ tools/screenscraper_lab/static/models/N64 Cartridge - Majora's Mask/
 
 # 生成物：FC 背标逐游戏样张可重新生成，只保留总览与 assignments
 docs/specs/fc-cart-back/examples/generated/*.png
-
-# Blender 构建预览图
-tools/screenscraper_lab/temp_models/*.png
 
 # Android Gradle 缓存、本机 SDK 路径与构建包
 .gradle/

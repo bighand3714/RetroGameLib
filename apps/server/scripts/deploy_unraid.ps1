@@ -1,4 +1,4 @@
-param(
+﻿param(
     [string]$UnraidHost = $(if ($env:UNRAID_HOST) { $env:UNRAID_HOST } else { "" }),
     [string]$SshUser = $(if ($env:UNRAID_SSH_USER) { $env:UNRAID_SSH_USER } else { "root" }),
     [string]$SmbRoot = $(if ($env:UNRAID_SMB_ROOT) { $env:UNRAID_SMB_ROOT } else { "" }),
