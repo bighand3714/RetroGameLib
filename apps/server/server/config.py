@@ -10,13 +10,16 @@ from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
 
 def _detect_repo_root(start: Path) -> Path:
-    """向上查找仓库根（pyproject.toml / .git 标记），让代码位置与数据位置解耦。
+    """向上查找仓库根：优先 .git，避免子项目的 pyproject.toml 被误判为仓库根。
 
     兼容两种运行方式：仓库内 apps/server/server/config.py，以及容器内 /app/server/config.py。
     找不到标记时退化为传入目录本身。
     """
     for candidate in (start, *start.parents):
-        if (candidate / "pyproject.toml").is_file() or (candidate / ".git").exists():
+        if (candidate / ".git").exists():
+            return candidate
+    for candidate in (start, *start.parents):
+        if (candidate / "pyproject.toml").is_file():
             return candidate
     return start
 
