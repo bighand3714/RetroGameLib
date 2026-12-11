@@ -1,8 +1,8 @@
 services:
   retrogamelib-server:
     build:
-      context: .
-      dockerfile: server/Dockerfile
+      context: ./apps/server
+      dockerfile: Dockerfile
     container_name: retrogamelib-server
     user: "99:100"
     restart: unless-stopped
@@ -22,4 +22,4 @@ services:
       # 复用 Unraid 上已有的 bios 目录
       - /mnt/user/UNRAID/bios:/data/RetroGameLib/bios:rw
       # 源码目录直接挂载：日常改代码通过 SMB 同步后仅需 docker restart，免重新 build
-      - /mnt/user/UNRAID/RetroGameLib/_src/server:/app/server:ro
+      - /mnt/user/UNRAID/RetroGameLib/_src/apps/server/server:/app/server:ro

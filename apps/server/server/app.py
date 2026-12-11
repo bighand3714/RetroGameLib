@@ -2212,7 +2212,7 @@ def main() -> None:
         for idx, url in enumerate(lan["lan_urls"]):
             label = "局域网访问" if idx == 0 else "备用地址  "
             print(f"  {label}:        {url}")
-        print("  提示: 若局域网设备打不开，请运行 .\\server\\allow_lan_firewall.ps1 放行端口")
+        print("  提示: 若局域网设备打不开，请运行 .\\apps\\server\\scripts\\allow_lan_firewall.ps1 放行端口")
     elif not lan["lan_enabled"]:
         print("  局域网访问:        已禁用（仅本机模式）")
     print("=" * 64)

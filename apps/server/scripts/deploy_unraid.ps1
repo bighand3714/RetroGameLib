@@ -1,4 +1,4 @@
-﻿param(
+param(
     [string]$UnraidHost = $(if ($env:UNRAID_HOST) { $env:UNRAID_HOST } else { "" }),
     [string]$SshUser = $(if ($env:UNRAID_SSH_USER) { $env:UNRAID_SSH_USER } else { "root" }),
     [string]$SmbRoot = $(if ($env:UNRAID_SMB_ROOT) { $env:UNRAID_SMB_ROOT } else { "" }),
@@ -17,11 +17,11 @@ if (-not $SmbRoot) {
 if (-not $UnraidHost -and $SmbRoot -match '^\\\\([^\\]+)\\') {
     $UnraidHost = $Matches[1]
 }
-$RepoRoot = Resolve-Path (Join-Path $PSScriptRoot "..")
-$ServerSrc = Join-Path $RepoRoot "server"
+$RepoRoot = Resolve-Path (Join-Path $PSScriptRoot "..\..\..")
+$ServerSrc = Join-Path $RepoRoot "apps\server"
 
 Write-Host "[1/3] 正在通过 SMB 初始化目录结构: $SmbRoot" -ForegroundColor Cyan
-foreach ($sub in @("raw", "gamefaqs", "media", "saves", "_server", "_src\server")) {
+foreach ($sub in @("raw", "gamefaqs", "media", "saves", "_server", "_src\apps\server")) {
     New-Item -ItemType Directory -Force -Path (Join-Path $SmbRoot $sub) | Out-Null
 }
 
@@ -31,18 +31,18 @@ if (Test-Path $EnvExampleSrc) {
     Copy-Item -Path $EnvExampleSrc -Destination $EnvExampleDst -Force
 }
 
-$SampleMediaSrc = Join-Path $RepoRoot "cache\media\famicom\1278"
+$SampleMediaSrc = Join-Path $RepoRoot "assets\demo\famicom\1278"
 $SampleMediaDst = Join-Path $SmbRoot "media\famicom\1278"
 if ((Test-Path $SampleMediaSrc) -and -not (Test-Path $SampleMediaDst)) {
     Write-Host "[*] 预置示例媒体 famicom/1278（恶魔城传说）..." -ForegroundColor DarkCyan
     Copy-Item -Path $SampleMediaSrc -Destination $SampleMediaDst -Recurse -Force
 }
 
-Write-Host "[2/3] 正在同步 server/ 源码与 Compose 配置到 $SmbRoot\_src" -ForegroundColor Cyan
-$DstServer = Join-Path $SmbRoot "_src\server"
+Write-Host "[2/3] 正在同步 apps/server 源码与 Compose 配置到 $SmbRoot\_src" -ForegroundColor Cyan
+$DstServer = Join-Path $SmbRoot "_src\apps\server"
 robocopy $ServerSrc $DstServer /MIR /XD "__pycache__" "tests" ".pytest_cache" /NFL /NDL /NJH /NJS | Out-Null
 if ($LASTEXITCODE -ge 8) {
-    throw "robocopy 同步 server/ 失败，退出码: $LASTEXITCODE"
+    throw "robocopy 同步 apps/server 失败，退出码: $LASTEXITCODE"
 }
 Copy-Item -Path (Join-Path $ServerSrc "docker-compose.unraid.yml") -Destination (Join-Path $SmbRoot "_src\docker-compose.unraid.yml") -Force
 Write-Host "[✓] SMB 文件已就绪。" -ForegroundColor Green
@@ -64,7 +64,7 @@ elif docker compose version >/dev/null 2>&1; then \
 elif command -v docker-compose >/dev/null 2>&1; then \
   docker-compose -f docker-compose.unraid.yml up -d --build; \
 else \
-  docker build -t retrogamelib-server:latest -f server/Dockerfile . && \
+  docker build -t retrogamelib-server:latest -f apps/server/Dockerfile apps/server && \
   docker rm -f retrogamelib-server 2>/dev/null || true && \
   docker run -d --name retrogamelib-server --restart unless-stopped --user 99:100 -p 8780:8780 \
     -e VITRINE_HOST=0.0.0.0 -e VITRINE_PORT=8780 -e VITRINE_MODE=unraid-server \
@@ -72,7 +72,7 @@ else \
     -v /mnt/user/UNRAID/roms:/data/roms:rw \
     -v ${RemoteDataDir}:/data/RetroGameLib:rw \
     -v /mnt/user/UNRAID/bios:/data/RetroGameLib/bios:rw \
-    -v ${RemoteDataDir}/_src/server:/app/server:ro \
+    -v ${RemoteDataDir}/_src/apps/server/server:/app/server:ro \
     retrogamelib-server:latest; \
 fi
 "@

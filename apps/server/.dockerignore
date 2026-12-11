@@ -1,0 +1,7 @@
+# 构建上下文 = apps/server；只把 Python 包送进镜像
+server/tests/
+**/__pycache__/
+**/*.pyc
+scripts/
+docker-compose.unraid.yml
+.dockerignore

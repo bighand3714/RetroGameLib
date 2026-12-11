@@ -1,4 +1,4 @@
-﻿param(
+param(
     [int]$Port = 8780,
     [ValidateSet("Private", "Any")]
     [string]$Profile = "Private"
@@ -18,7 +18,7 @@ if ($Existing) {
 if (-not $IsAdmin) {
     Write-Host "[!] 添加 Windows 防火墙入站规则需要管理员权限。" -ForegroundColor Yellow
     Write-Host "    请以【管理员身份】打开 PowerShell 后执行：" -ForegroundColor Cyan
-    Write-Host "    .\server\allow_lan_firewall.ps1 -Port $Port" -ForegroundColor White
+    Write-Host "    .\apps\server\scripts\allow_lan_firewall.ps1 -Port $Port" -ForegroundColor White
     exit 1
 }
 

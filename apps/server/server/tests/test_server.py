@@ -18,7 +18,7 @@ from unittest import mock
 from PIL import Image
 
 from server.app import create_server
-from server.config import PLATFORM_CATALOG, PROJECT_ROOT, ServerPaths
+from server.config import PLATFORM_CATALOG, ROMS_EXAMPLE_DIR, ServerPaths
 from server.db import LibraryDB
 from server.fsutil import atomic_write_json, read_json
 from server.network import build_lan_info, detect_lan_ipv4_addresses
@@ -45,7 +45,7 @@ def _make_png(path: Path, size: tuple[int, int], color: tuple[int, int, int, int
 
 class RetroServerTests(unittest.TestCase):
     def test_scan_roms_example_readonly(self) -> None:
-        roms_example = PROJECT_ROOT / "roms_example"
+        roms_example = ROMS_EXAMPLE_DIR
         self.assertTrue(roms_example.exists())
         before_files = sorted(p.relative_to(roms_example).as_posix() for p in roms_example.rglob("*"))
 

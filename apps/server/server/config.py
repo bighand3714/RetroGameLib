@@ -1,4 +1,4 @@
-"""服务端运行配置与 59 平台唯一真值表（与 roms_example/ 完全对齐）。"""
+"""服务端运行配置与 59 平台唯一真值表（与 fixtures/roms_example/ 完全对齐）。"""
 from __future__ import annotations
 
 import json
@@ -9,7 +9,20 @@ from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
 
-PROJECT_ROOT = Path(__file__).resolve().parent.parent
+def _detect_repo_root(start: Path) -> Path:
+    """向上查找仓库根（pyproject.toml / .git 标记），让代码位置与数据位置解耦。
+
+    兼容两种运行方式：仓库内 apps/server/server/config.py，以及容器内 /app/server/config.py。
+    找不到标记时退化为传入目录本身。
+    """
+    for candidate in (start, *start.parents):
+        if (candidate / "pyproject.toml").is_file() or (candidate / ".git").exists():
+            return candidate
+    return start
+
+
+PROJECT_ROOT = _detect_repo_root(Path(__file__).resolve().parent)
+ROMS_EXAMPLE_DIR = PROJECT_ROOT / "fixtures" / "roms_example"
 
 
 def _load_dotenv_file(env_path: Path, *, override: bool = False) -> None:
@@ -32,7 +45,7 @@ def _load_dotenv_file(env_path: Path, *, override: bool = False) -> None:
 def resolve_paths() -> Tuple[Path, Path]:
     """解析 ROMS_ROOT（只读）与 DATA_ROOT（读写数据中心）。
 
-    优先级：环境变量 > DATA_ROOT/_server/.env > 本地项目默认路径（roms_example + data/RetroGameLib）。
+    优先级：环境变量 > DATA_ROOT/_server/.env > 本地项目默认路径（fixtures/roms_example + data/RetroGameLib）。
     """
     default_data = PROJECT_ROOT / "data" / "RetroGameLib"
     env_data = os.getenv("DATA_ROOT", "").strip()
@@ -58,13 +71,13 @@ def resolve_paths() -> Tuple[Path, Path]:
         else:
             roms_root = p
     else:
-        roms_root = (PROJECT_ROOT / "roms_example").resolve()
+        roms_root = ROMS_EXAMPLE_DIR.resolve()
 
     return roms_root, data_root
 
 
 # ---------------------------------------------------------------------------
-# 区域策略（与 scraper/regions.py 保持一致）
+# 区域策略（与 packages/scraper/scraper/regions.py 保持一致）
 # ---------------------------------------------------------------------------
 
 DEFAULT_FETCH_REGIONS: Tuple[str, ...] = ("wor", "jp", "us")
@@ -123,7 +136,7 @@ def media_region_candidates(rom_region: Optional[str]) -> List[str]:
 
 
 # ---------------------------------------------------------------------------
-# 59 平台唯一真值表（完全对齐 roms_example/ 与 PLATFORM_CATALOG）
+# 59 平台唯一真值表（完全对齐 fixtures/roms_example/ 与 PLATFORM_CATALOG）
 # ---------------------------------------------------------------------------
 
 PLATFORM_CATALOG: Dict[str, Dict[str, Any]] = {
