@@ -399,13 +399,59 @@ def save_bindings(paths: ServerPaths, data: Dict[str, Any]) -> None:
     atomic_write_json(paths.bindings_file, data)
 
 
-def _extract_raw_rom_fingerprints(raw_json: Dict[str, Any]) -> Tuple[Set[str], Set[str], Set[str]]:
+_SEQUEL_NUM_WORDS = {
+    "0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10",
+    "zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
+    "i", "ii", "iii", "iv", "v", "vi", "vii", "viii", "ix", "x",
+}
+
+
+def _rom_title_consistent_with_noms(candidate_title: str, noms: List[str]) -> bool:
+    """校验 raw.roms 中的 romfilename 标题是否与游戏正式标题 noms 一致，防止 SS 脏条目跨作串台。"""
+    if not noms:
+        return True
+    cand_norm = normalize_title(candidate_title)
+    if not cand_norm:
+        return False
+    cand_tokens = [t for t in re.findall(r"[a-z0-9]+", candidate_title.lower()) if t not in ("disc", "disk", "dvd", "cd")]
+    if not cand_tokens:
+        return False
+    cand_set = set(cand_tokens)
+    cand_nums = {t for t in cand_tokens if t in _SEQUEL_NUM_WORDS or t.isdigit()}
+
+    for nom in noms:
+        nom_norm = normalize_title(nom)
+        if not nom_norm:
+            continue
+        if cand_norm == nom_norm:
+            return True
+        nom_tokens = [t for t in re.findall(r"[a-z0-9]+", nom.lower()) if t not in ("disc", "disk", "dvd", "cd")]
+        if not nom_tokens:
+            continue
+        nom_nums = {t for t in nom_tokens if t in _SEQUEL_NUM_WORDS or t.isdigit()}
+        if cand_nums != nom_nums:
+            continue
+        nom_set = set(nom_tokens)
+        jaccard = len(cand_set & nom_set) / max(1, len(cand_set | nom_set))
+        if jaccard >= 0.75:
+            return True
+    return False
+
+
+def _extract_raw_rom_fingerprints(raw_json: Dict[str, Any]) -> Tuple[Set[str], Set[str], Set[str], List[str]]:
     crcs: Set[str] = set()
     sha1s: Set[str] = set()
     rom_titles: Set[str] = set()
+    noms_list: List[str] = []
     jeu = (raw_json.get("response") or {}).get("jeu") if isinstance(raw_json, dict) else None
     if not isinstance(jeu, dict):
-        return crcs, sha1s, rom_titles
+        return crcs, sha1s, rom_titles, noms_list
+    if isinstance(jeu.get("nom"), str) and jeu["nom"].strip():
+        noms_list.append(jeu["nom"].strip())
+    for n in jeu.get("noms") or []:
+        if isinstance(n, dict) and str(n.get("text") or "").strip():
+            noms_list.append(str(n["text"]).strip())
+
     for rom in jeu.get("roms") or []:
         if not isinstance(rom, dict):
             continue
@@ -419,13 +465,14 @@ def _extract_raw_rom_fingerprints(raw_json: Dict[str, Any]) -> Tuple[Set[str], S
         if rf:
             stem = Path(rf).stem
             norm_stem = normalize_title(stem)
-            if norm_stem:
+            if norm_stem and _rom_title_consistent_with_noms(stem, noms_list):
                 rom_titles.add(norm_stem)
             parsed_rf = parse_rom_filename(rf)
-            norm_clean = normalize_title(parsed_rf.get("clean_title_en") or "")
-            if norm_clean:
+            clean_en = parsed_rf.get("clean_title_en") or ""
+            norm_clean = normalize_title(clean_en)
+            if norm_clean and _rom_title_consistent_with_noms(clean_en, noms_list):
                 rom_titles.add(norm_clean)
-    return crcs, sha1s, rom_titles
+    return crcs, sha1s, rom_titles, noms_list
 
 
 def _build_local_lookup_indexes(paths: ServerPaths, platform_id: str) -> Dict[str, Any]:
@@ -433,6 +480,7 @@ def _build_local_lookup_indexes(paths: ServerPaths, platform_id: str) -> Dict[st
     crc_to_ssid: Dict[str, str] = {}
     sha1_to_ssid: Dict[str, str] = {}
     title_to_ssid: Dict[str, str] = {}
+    rom_title_to_ssids: Dict[str, Set[str]] = {}
     media_metas: Dict[str, Dict[str, Any]] = {}
 
     if paths.raw_dir.exists():
@@ -446,13 +494,17 @@ def _build_local_lookup_indexes(paths: ServerPaths, platform_id: str) -> Dict[st
             else:
                 continue
             raw_data = read_json(raw_file, {}) or {}
-            crcs, sha1s, rom_titles = _extract_raw_rom_fingerprints(raw_data)
+            crcs, sha1s, rom_titles, noms_list = _extract_raw_rom_fingerprints(raw_data)
             for c in crcs:
                 crc_to_ssid.setdefault(c, ss_id)
             for s in sha1s:
                 sha1_to_ssid.setdefault(s, ss_id)
+            for nom in noms_list:
+                norm_n = normalize_title(nom)
+                if norm_n:
+                    title_to_ssid.setdefault(norm_n, ss_id)
             for rt in rom_titles:
-                title_to_ssid.setdefault(rt, ss_id)
+                rom_title_to_ssids.setdefault(rt, set()).add(ss_id)
 
     plat_media_dir = paths.media_dir / platform_id
     if plat_media_dir.exists():
@@ -503,6 +555,11 @@ def _build_local_lookup_indexes(paths: ServerPaths, platform_id: str) -> Dict[st
                     norm = normalize_title(t)
                     if norm:
                         title_to_ssid.setdefault(norm, ss_id)
+
+    # 仅把无歧义、未与正式标题冲突的 romfilename 清洗名补充进 title_to_ssid
+    for rt, ssids in rom_title_to_ssids.items():
+        if len(ssids) == 1 and rt not in title_to_ssid:
+            title_to_ssid[rt] = next(iter(ssids))
 
     return {
         "crc_to_ssid": crc_to_ssid,

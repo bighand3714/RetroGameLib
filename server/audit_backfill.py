@@ -4,8 +4,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from server.config import ServerPaths, load_server_config, normalize_region
-from server.fsutil import atomic_write_json, read_json, utc_now_iso
+from server.config import PLATFORM_CATALOG, ServerPaths, load_server_config, normalize_region
+from server.fsutil import atomic_write_json, read_json, redact_secrets, utc_now_iso
 from server.ss_client import ScreenScraperService, _image_dimensions, parse_ss_jeu_to_metadata
 
 
@@ -369,3 +369,242 @@ def _sync_work_db_from_metadata(
             updated += 1
         conn.commit()
     return updated
+
+
+def _resolve_platform_from_jeu(jeu: Dict[str, Any], hint: str = "") -> str:
+    h = str(hint or "").strip().lower()
+    if h in PLATFORM_CATALOG:
+        return h
+    sys_obj = jeu.get("systeme") if isinstance(jeu.get("systeme"), dict) else {}
+    sys_id_raw = sys_obj.get("id")
+    if sys_id_raw is not None:
+        try:
+            sid = int(sys_id_raw)
+            for pid, info in PLATFORM_CATALOG.items():
+                if info.get("ss_id") == sid:
+                    return pid
+        except (TypeError, ValueError):
+            pass
+    return h
+
+
+def _format_ss_rating_10(raw_rating: Any) -> str:
+    s = str(raw_rating or "").strip()
+    if not s:
+        return ""
+    try:
+        v = float(s)
+    except (TypeError, ValueError):
+        return ""
+    if v <= 0:
+        return ""
+    return f"{(v / 2.0 if v > 10 else v):.1f} / 10"
+
+
+def list_ss_archives(
+    paths: ServerPaths,
+    db: Any,
+    *,
+    platform_filter: str = "",
+    status_filter: str = "",
+) -> List[Dict[str, Any]]:
+    """列出本地 RetroGameLib/raw 与 media 目录下收录的 ScreenScraper 档案及其作品绑定状态。"""
+    bound_map: Dict[Tuple[str, str], Dict[str, str]] = {}
+    if db is not None:
+        with db._lock, db._connect() as conn:
+            for r in conn.execute(
+                "SELECT work_key, platform_id, ss_game_id, title_zh, title_en FROM works WHERE ss_game_id != ''"
+            ).fetchall():
+                key = (str(r["platform_id"]), str(r["ss_game_id"]))
+                bound_map[key] = {
+                    "work_key": str(r["work_key"]),
+                    "title": str(r["title_zh"] or r["title_en"] or r["ss_game_id"]),
+                }
+
+    records: Dict[Tuple[str, str], Dict[str, Any]] = {}
+
+    def _parse_raw_entry(fp: Path) -> None:
+        data = read_json(fp, None)
+        if not isinstance(data, dict):
+            return
+        jeu = (data.get("response") or {}).get("jeu")
+        if not isinstance(jeu, dict):
+            jeu = data.get("jeu")
+        if not isinstance(jeu, dict) and data.get("id"):
+            jeu = data
+        if not isinstance(jeu, dict):
+            return
+
+        stem = fp.stem
+        hint_plat = ""
+        hint_id = ""
+        if "_" in stem:
+            p_part, id_part = stem.split("_", 1)
+            if p_part.lower() in PLATFORM_CATALOG:
+                hint_plat = p_part.lower()
+                hint_id = id_part
+        elif fp.parent != paths.raw_dir and fp.parent.name.lower() in PLATFORM_CATALOG:
+            hint_plat = fp.parent.name.lower()
+            hint_id = stem
+        elif stem.isdigit():
+            hint_id = stem
+
+        ss_id = str(jeu.get("id") or hint_id).strip()
+        pid = _resolve_platform_from_jeu(jeu, hint_plat)
+        if not ss_id or not pid:
+            return
+
+        parsed_meta = parse_ss_jeu_to_metadata(jeu, pid)
+        titles = parsed_meta.get("titles") or {}
+        title_zh = str(titles.get("zh") or titles.get("cn") or titles.get("tw") or "").strip()
+        title_en = str(titles.get("en") or titles.get("us") or titles.get("wor") or jeu.get("nom") or "").strip()
+        title_jp = str(titles.get("jp") or "").strip()
+        rel_path = str(fp.relative_to(paths.raw_dir)).replace("\\", "/")
+        records[(pid, ss_id)] = {
+            "key": rel_path,
+            "filename": fp.name,
+            "platform": pid,
+            "ss_id": ss_id,
+            "title": title_zh or title_en or title_jp or f"SS #{ss_id}",
+            "subtitle": title_en or title_jp or "",
+            "has_raw": True,
+            "has_meta": False,
+            "media_downloaded": 0,
+            "media_total": len(parsed_meta.get("media_inventory") or []),
+            "rating_10": _format_ss_rating_10(parsed_meta.get("rating")),
+            "developer": str(parsed_meta.get("developer") or ""),
+        }
+
+    if paths.raw_dir.exists():
+        for fp in sorted(paths.raw_dir.rglob("*.json")):
+            if fp.is_file():
+                _parse_raw_entry(fp)
+
+    if paths.media_dir.exists():
+        for pdir in sorted(paths.media_dir.iterdir()):
+            if not pdir.is_dir():
+                continue
+            pid = pdir.name
+            for gdir in sorted(pdir.iterdir()):
+                if not gdir.is_dir():
+                    continue
+                meta_path = gdir / "metadata.json"
+                if not meta_path.exists():
+                    continue
+                meta = read_json(meta_path, None)
+                if not isinstance(meta, dict):
+                    continue
+                ss_id = str(meta.get("ss_game_id") or gdir.name).strip()
+                if not ss_id:
+                    continue
+                inv = meta.get("media_inventory") or []
+                dl_cnt = sum(1 for it in inv if isinstance(it, dict) and it.get("downloaded"))
+                rec = records.get((pid, ss_id))
+                if rec is None:
+                    titles = meta.get("titles") or {}
+                    t_zh = str(meta.get("title_zh") or titles.get("zh") or titles.get("cn") or "").strip()
+                    t_en = str(meta.get("title_en") or titles.get("en") or titles.get("us") or titles.get("ss") or "").strip()
+                    t_jp = str(meta.get("title_jp") or titles.get("jp") or "").strip()
+                    rec = {
+                        "key": f"{pid}/{ss_id}",
+                        "filename": f"media/{pid}/{ss_id}/metadata.json",
+                        "platform": pid,
+                        "ss_id": ss_id,
+                        "title": t_zh or t_en or t_jp or f"SS #{ss_id}",
+                        "subtitle": t_en or t_jp or "",
+                        "has_raw": False,
+                        "has_meta": True,
+                        "media_downloaded": dl_cnt,
+                        "media_total": len(inv),
+                        "rating_10": _format_ss_rating_10(meta.get("rating")),
+                        "developer": str(meta.get("developer") or ""),
+                    }
+                    records[(pid, ss_id)] = rec
+                else:
+                    rec["has_meta"] = True
+                    rec["media_downloaded"] = dl_cnt
+                    if not rec["rating_10"]:
+                        rec["rating_10"] = _format_ss_rating_10(meta.get("rating"))
+
+    plat_f = str(platform_filter or "").strip().lower()
+    out: List[Dict[str, Any]] = []
+    for (pid, ss_id), rec in sorted(records.items(), key=lambda kv: (kv[0][0], kv[1]["title"].lower(), kv[0][1])):
+        if plat_f and pid.lower() != plat_f:
+            continue
+        b = bound_map.get((pid, ss_id))
+        is_bound = b is not None
+        if status_filter == "bound" and not is_bound:
+            continue
+        if status_filter == "unbound" and is_bound:
+            continue
+        out.append({
+            **rec,
+            "bound": is_bound,
+            "bound_work_key": b["work_key"] if b else "",
+            "bound_title": b["title"] if b else "",
+        })
+    return out
+
+
+def import_ss_archive_json(
+    paths: ServerPaths,
+    payload: Dict[str, Any],
+    *,
+    platform_id: str = "",
+    filename_hint: str = "",
+    db: Any = None,
+) -> Dict[str, Any]:
+    """导入 ScreenScraper Raw JSON 到 RetroGameLib/raw/，同时生成或回填 metadata.json。"""
+    if not isinstance(payload, dict):
+        raise ValueError("ScreenScraper JSON 必须是对象")
+    jeu = (payload.get("response") or {}).get("jeu")
+    if not isinstance(jeu, dict):
+        jeu = payload.get("jeu")
+    if not isinstance(jeu, dict) and payload.get("id"):
+        jeu = payload
+    if not isinstance(jeu, dict) or not str(jeu.get("id") or "").strip():
+        raise ValueError("缺少有效 jeu.id 字段，无法识别为 ScreenScraper Raw JSON")
+
+    hint = str(platform_id or "").strip().lower()
+    if not hint and filename_hint and "_" in Path(filename_hint).stem:
+        cand = Path(filename_hint).stem.split("_", 1)[0].lower()
+        if cand in PLATFORM_CATALOG:
+            hint = cand
+    pid = _resolve_platform_from_jeu(jeu, hint)
+    if not pid or pid not in PLATFORM_CATALOG:
+        raise ValueError("无法识别所属平台，请使用 <platform>_<ssid>.json 命名或在导入参数中指定平台")
+
+    ss_id = str(jeu["id"]).strip()
+    paths.raw_dir.mkdir(parents=True, exist_ok=True)
+    dst = paths.raw_dir / f"{pid}_{ss_id}.json"
+    atomic_write_json(dst, redact_secrets({"response": {"jeu": jeu}}))
+    res = backfill_work_metadata(paths, db, pid, ss_id, download_missing=False)
+    return {
+        "ok": True,
+        "key": dst.name,
+        "filename": dst.name,
+        "platform": pid,
+        "ss_id": ss_id,
+        "backfill": res,
+    }
+
+
+def delete_ss_archive(paths: ServerPaths, *, key: str = "", platform: str = "", ss_id: str = "") -> Dict[str, Any]:
+    """删除 RetroGameLib/raw/ 下指定的 ScreenScraper Raw JSON 档案。"""
+    target: Optional[Path] = None
+    raw_root = paths.raw_dir.resolve()
+    if key:
+        cand = (paths.raw_dir / key).resolve()
+        try:
+            cand.relative_to(raw_root)
+            if cand.exists() and cand.is_file() and cand.suffix.lower() == ".json":
+                target = cand
+        except ValueError:
+            target = None
+    if target is None and platform and ss_id:
+        target = find_raw_json_path(paths, platform, ss_id)
+    if target is None or not target.exists():
+        raise FileNotFoundError("未找到对应的 ScreenScraper Raw JSON 档案（仅支持删除 raw/*.json）")
+    name = target.name
+    target.unlink()
+    return {"ok": True, "deleted": name}

@@ -1078,6 +1078,53 @@ class RetroServerTests(unittest.TestCase):
             self.assertEqual(persisted["game"]["also_playing"][1]["cover_url"], items[1]["cover_url"])
             self.assertTrue(persisted["game"]["also_playing"][1]["ss_resolved"])
 
+            # 验证 SS 候选打分跳过 hack 错配，且在 Libretro 缺失时缓存 SS box-2D 到本地
+            fake_jeux = [
+                {
+                    "id": "99991",
+                    "nom": "Secret of Mana (Hack Edition)",
+                    "noms": [{"region": "us", "text": "Secret of Mana (Hack Edition)"}],
+                    "medias": [{"type": "box-2D", "region": "jp", "url": "https://ss.example/hack.png", "format": "png"}],
+                },
+                {
+                    "id": "99992",
+                    "nom": "Secret of Mana",
+                    "noms": [{"region": "jp", "text": "Seiken Densetsu 2"}, {"region": "us", "text": "Secret of Mana"}],
+                    "medias": [{"type": "box-2D", "region": "jp", "url": "https://ss.example/real_jp.png", "format": "png"}],
+                },
+            ]
+
+            class FakeSsSvc:
+                def is_configured(self):
+                    return True
+
+                def search_by_name(self, pid, q):
+                    return fake_jeux
+
+            buf = io.BytesIO()
+            Image.new("RGBA", (80, 120), (200, 60, 40, 255)).save(buf, format="PNG")
+            png_bytes = buf.getvalue()
+
+            class FakeResp:
+                status_code = 200
+                content = png_bytes
+                headers = {"Content-Type": "image/png"}
+
+            with patch.object(gf_svc, "_ap_check_url_exists", return_value=False), \
+                 patch.object(gf_svc.requests, "get", return_value=FakeResp()):
+                ss_res = gf_svc.resolve_also_playing_covers(
+                    paths,
+                    items=[{"title": "Secret of Mana", "platform": "SNES"}],
+                    persist=False,
+                    verify_cdn=True,
+                    force=True,
+                    ss_service=FakeSsSvc(),
+                )
+            ss_item = ss_res["items"][0]
+            self.assertEqual(ss_item["source"], "local_ss_cache")
+            self.assertTrue(str(ss_item["cover_url"]).startswith("/also-playing-covers/SNES_99992_jp.png"))
+            self.assertEqual(ss_item["titles"]["jp"], "Seiken Densetsu 2")
+
     def test_release_date_yyyymmdd_and_gf_platform_release_filter(self) -> None:
         from server.scanner import _format_release_date, merge_work_metadata
         from server.gamefaqs_service import normalize_gamefaqs_payload_releases
@@ -1126,8 +1173,12 @@ class RetroServerTests(unittest.TestCase):
                 },
             }
             cleaned = normalize_gamefaqs_payload_releases(gf_sample)["game"]
-            self.assertEqual(len(cleaned["release_data"]), 2)
-            self.assertEqual({r["product_id"] for r in cleaned["release_data"]}, {"CAP-19", "NES-NF-USA"})
+            self.assertEqual(len(cleaned["release_data"]), 9)
+            fc_rows = [r for r in cleaned["release_data"] if r.get("canon_platform") == "famicom"]
+            self.assertEqual({r["product_id"] for r in fc_rows}, {"CAP-19", "NES-NF-USA"})
+            by_pid = {str(r.get("product_id") or r.get("distribution") or r.get("title")): r for r in cleaned["release_data"]}
+            self.assertEqual(by_pid["Virtual Console Wii"]["canon_platform"], "wii")
+            self.assertEqual(by_pid["1942 (Williams)"]["canon_platform"], "arcade")
             self.assertIn("Wii (Virtual Console)", cleaned["other_platforms"])
             self.assertIn("MSX", cleaned["other_platforms"])
             self.assertIn("Arcade", cleaned["other_platforms"])
@@ -1303,6 +1354,50 @@ class RetroServerTests(unittest.TestCase):
             self.assertNotIn("crc", captured_params[0])
             self.assertNotIn("sha1", captured_params[0])
 
+            # 2.5) raw.roms 中掺杂的异作脏 romfilename 不得污染 title_to_ssid
+            (paths.raw_dir / "sfc_2298.json").write_text(
+                json.dumps(
+                    {
+                        "response": {
+                            "jeu": {
+                                "id": "2298",
+                                "noms": [{"region": "ss", "text": "Fire Emblem - Seisen No Keifu"}],
+                                "roms": [
+                                    {"romfilename": "Fire Emblem - Seisen No Keifu (Japan).sfc"},
+                                    {"romfilename": "Fire Emblem - Mystery of the Emblem (Japan) [T-En].zip"},
+                                ],
+                            }
+                        }
+                    }
+                ),
+                encoding="utf-8",
+            )
+            (paths.raw_dir / "gc_4747.json").write_text(
+                json.dumps(
+                    {
+                        "response": {
+                            "jeu": {
+                                "id": "4747",
+                                "noms": [{"region": "ss", "text": "Resident Evil"}],
+                                "roms": [
+                                    {"romfilename": "Resident Evil (USA) (Disc 1).iso"},
+                                    {"romfilename": "Resident Evil 0 (USA) (Disc 1).iso"},
+                                    {"romfilename": "Resident Evil - The Umbrella Chronicles (USA).iso"},
+                                ],
+                            }
+                        }
+                    }
+                ),
+                encoding="utf-8",
+            )
+            sfc_idx = _build_local_lookup_indexes(paths, "sfc")
+            self.assertEqual(sfc_idx["title_to_ssid"].get("fireemblemseisennokeifu"), "2298")
+            self.assertNotIn("fireemblemmysteryofemblem", sfc_idx["title_to_ssid"])
+            gc_idx = _build_local_lookup_indexes(paths, "gc")
+            self.assertEqual(gc_idx["title_to_ssid"].get("residentevil"), "4747")
+            self.assertNotIn("residentevil0", gc_idx["title_to_ssid"])
+            self.assertNotIn("residentevilumbrellachronicles", gc_idx["title_to_ssid"])
+
             # 3) 自动忽略 ZZZ(notgame):#NONGAME 占位条目
             ng_resp = mock.Mock(ok=True, status_code=200)
             ng_resp.json.return_value = {
@@ -1316,6 +1411,589 @@ class RetroServerTests(unittest.TestCase):
             with mock.patch.object(svc, "_get_with_retry", return_value=ng_resp):
                 self.assertIsNone(svc.lookup_by_fingerprint("famicom", crc32="046803db", size=131088, romnom="zh.nes"))
                 self.assertIsNone(svc.lookup_by_romnom("famicom", "zh.nes"))
+
+    def test_miximage_layout_studio_apis_and_rebuild(self) -> None:
+        from server.miximage import DEFAULT_MIXIMAGE_LAYOUT, compute_anchored_pos
+
+        # 1) 锚点计算正确性校验
+        self.assertEqual(compute_anchored_pos(960, 720, 680, 490, "top-center", 0, 128), (140, 128))
+        self.assertEqual(compute_anchored_pos(960, 720, 200, 300, "bottom-left", 36, 32), (36, 388))
+        self.assertEqual(compute_anchored_pos(960, 720, 180, 160, "bottom-right", 84, 24), (696, 536))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            roms_root = tmp_path / "ROMs"
+            data_root = tmp_path / "RetroGameLib"
+            roms_root.mkdir(parents=True)
+            paths = ServerPaths(roms_root=roms_root, data_root=data_root)
+            paths.ensure_data_dirs()
+
+            # 预置一个媒体样本目录
+            gdir = paths.media_dir / "famicom" / "999"
+            _make_png(gdir / "screenshot_wor.png", (640, 480), (40, 110, 210, 255))
+            _make_png(gdir / "box2dfront_jp.png", (300, 220), (210, 60, 60, 255))
+            _make_png(gdir / "support_jp.png", (200, 140), (230, 190, 40, 255))
+            _make_png(gdir / "wheel_wor.png", (420, 120), (255, 255, 255, 255))
+            atomic_write_json(gdir / "metadata.json", {
+                "ss_game_id": "999",
+                "platform": "famicom",
+                "titles": {"zh": "调校样本测试", "en": "Studio Sample"},
+                "media_inventory": [
+                    {"type": "screenshot", "region": "wor", "filename": "screenshot_wor.png"},
+                    {"type": "box2dfront", "region": "jp", "filename": "box2dfront_jp.png"},
+                    {"type": "support", "region": "jp", "filename": "support_jp.png"},
+                    {"type": "wheel", "region": "wor", "filename": "wheel_wor.png"},
+                ],
+            })
+            # 先生成一版默认 miximage
+            (gdir / "miximage_jp.webp").write_bytes(b"OLD_PLACEHOLDER")
+
+            httpd, ctx = create_server("127.0.0.1", 0, roms_root=roms_root, data_root=data_root)
+            t = threading.Thread(target=httpd.serve_forever, daemon=True)
+            t.start()
+            base_url = f"http://127.0.0.1:{httpd.server_address[1]}"
+            try:
+                layout_res = json.loads(urllib.request.urlopen(f"{base_url}/api/v2/miximages/layout").read())
+                self.assertTrue(layout_res["ok"])
+                self.assertEqual(layout_res["layout"]["layers"]["box"]["anchor"], "bottom-left")
+
+                samples_res = json.loads(urllib.request.urlopen(f"{base_url}/api/v2/miximages/samples").read())
+                self.assertEqual(samples_res["total"], 1)
+                self.assertEqual(samples_res["items"][0]["ss_game_id"], "999")
+
+                assets_res = json.loads(urllib.request.urlopen(f"{base_url}/api/v2/miximages/sample-assets?platform_id=famicom&ss_game_id=999&region=jp").read())
+                self.assertTrue(assets_res["sources"]["box"].endswith("box2dfront_jp.png"))
+
+                # 调整参数并请求 PIL 实时预览
+                custom_layout = json.loads(json.dumps(DEFAULT_MIXIMAGE_LAYOUT))
+                custom_layout["layers"]["wheel"]["anchor"] = "top-center"
+                custom_layout["layers"]["wheel"]["x"] = 0
+                custom_layout["layers"]["box"]["x"] = 72
+                prev_req = urllib.request.Request(
+                    f"{base_url}/api/v2/miximages/preview",
+                    data=json.dumps({
+                        "platform_id": "famicom",
+                        "ss_game_id": "999",
+                        "region": "jp",
+                        "layout": custom_layout,
+                    }).encode("utf-8"),
+                    method="POST",
+                    headers={"Content-Type": "application/json"},
+                )
+                prev_res = json.loads(urllib.request.urlopen(prev_req).read())
+                self.assertTrue(prev_res["ok"])
+                self.assertTrue(prev_res["data_url"].startswith("data:image/webp;base64,"))
+                self.assertEqual((prev_res["width"], prev_res["height"]), (960, 720))
+
+                # 同时也支持 custom_images_b64 占位测试图预览
+                buf = io.BytesIO()
+                Image.new("RGBA", (320, 240), (30, 200, 120, 255)).save(buf, format="PNG")
+                b64_png = "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode("ascii")
+                custom_prev_req = urllib.request.Request(
+                    f"{base_url}/api/v2/miximages/preview",
+                    data=json.dumps({
+                        "layout": custom_layout,
+                        "custom_images_b64": {"box": b64_png},
+                    }).encode("utf-8"),
+                    method="POST",
+                    headers={"Content-Type": "application/json"},
+                )
+                custom_prev_res = json.loads(urllib.request.urlopen(custom_prev_req).read())
+                self.assertTrue(custom_prev_res["ok"])
+
+                # 保存并触发重建现存 miximage_*.webp
+                save_req = urllib.request.Request(
+                    f"{base_url}/api/v2/miximages/layout",
+                    data=json.dumps({"layout": custom_layout, "rebuild": True}).encode("utf-8"),
+                    method="POST",
+                    headers={"Content-Type": "application/json"},
+                )
+                save_res = json.loads(urllib.request.urlopen(save_req).read())
+                self.assertTrue(save_res["ok"])
+                self.assertEqual(save_res["rebuild_stats"]["rebuilt"], 1)
+                self.assertEqual(save_res["layout"]["layers"]["box"]["x"], 72)
+                with Image.open(gdir / "miximage_jp.webp") as rebuilt_im:
+                    self.assertEqual(rebuilt_im.size, (960, 720))
+
+                # 恢复默认
+                reset_req = urllib.request.Request(
+                    f"{base_url}/api/v2/miximages/layout",
+                    data=json.dumps({"reset": True}).encode("utf-8"),
+                    method="POST",
+                    headers={"Content-Type": "application/json"},
+                )
+                reset_res = json.loads(urllib.request.urlopen(reset_req).read())
+                self.assertEqual(reset_res["layout"]["layers"]["box"]["x"], 36)
+            finally:
+                httpd.shutdown()
+                httpd.server_close()
+
+    def test_miximage_smart_crop_bezels_profiles_and_etag(self) -> None:
+        from PIL import ImageDraw
+        from server.miximage import (
+            DEFAULT_MIXIMAGE_LAYOUT,
+            classify_game_profile,
+            crop_screenshot_black_bars,
+            render_miximage_from_images,
+        )
+
+        # 1) 智能去黑边：普通四周过扫描黑边应裁掉
+        overscan_im = Image.new("RGB", (280, 240), (0, 0, 0))
+        ImageDraw.Draw(overscan_im).rectangle([12, 10, 267, 229], fill=(40, 140, 220))
+        cropped_os, info_os = crop_screenshot_black_bars(overscan_im, mode="smart", threshold=16)
+        self.assertTrue(info_os["cropped"])
+        self.assertFalse(info_os["preserved_letterbox"])
+        self.assertEqual(cropped_os.size, (256, 220))
+
+        # 2) 4:3 屏幕内嵌 16:9 宽银幕黑边，smart 模式必须保留上下黑边
+        widescreen_in_43 = Image.new("RGB", (640, 480), (0, 0, 0))
+        ImageDraw.Draw(widescreen_in_43).rectangle([0, 60, 639, 419], fill=(60, 180, 90))
+        kept_im, info_kept = crop_screenshot_black_bars(widescreen_in_43, mode="smart", threshold=16)
+        self.assertTrue(info_kept["preserved_letterbox"])
+        self.assertEqual(kept_im.size, (640, 480))
+        # 若切换为 mode="all" 则强制裁掉
+        forced_im, _ = crop_screenshot_black_bars(widescreen_in_43, mode="all", threshold=16)
+        self.assertEqual(forced_im.size, (640, 360))
+
+        # 3) 截图比例覆写 (FC 8:7 vs 4:3) 与默认边框/阴影/遮罩渲染
+        fc_raw = Image.new("RGBA", (256, 240), (90, 120, 220, 255))
+        lay_43 = json.loads(json.dumps(DEFAULT_MIXIMAGE_LAYOUT))
+        lay_43["layers"]["screenshot"]["aspect_mode"] = "4:3"
+        lay_43["layers"]["screenshot"]["mask_preset"] = "crt"
+        lay_43["layers"]["screenshot"]["shadow_alpha"] = 230
+        out_crt = render_miximage_from_images({"screenshot": fc_raw}, layout=lay_43, platform_id="famicom")
+        self.assertIsNotNone(out_crt)
+        self.assertEqual(out_crt.size, (960, 720))
+
+        # 真实 ScreenScraper / RetroArch 遮罩窗口探测校验
+        from server.miximage import list_available_bezels
+        bezels_map = {b["id"]: b for b in list_available_bezels()}
+        for req_id in ("gb", "gbc", "gba", "gamegear", "wonderswancolor", "ngpc", "crt"):
+            self.assertIn(req_id, bezels_map)
+        self.assertEqual(bezels_map["gba"]["window"], [32, 64, 960, 640])
+        self.assertEqual(bezels_map["gbc"]["window"], [197, 95, 640, 577])
+
+        # 4) 6 类合并规则识别
+        vert_ss = Image.new("RGBA", (224, 384), (20, 20, 20, 255))
+        tall_box = Image.new("RGBA", (320, 600), (20, 20, 20, 255))
+        wide_box = Image.new("RGBA", (540, 300), (20, 20, 20, 255))
+        self.assertEqual(classify_game_profile("fbneo", {"screenshot": vert_ss, "box": tall_box})["profile_id"], "vertical_tate_dual")
+        self.assertEqual(classify_game_profile("gba", {"screenshot": fc_raw, "box": wide_box})["profile_id"], "wide_box_landscape")
+        self.assertEqual(classify_game_profile("gb", {"screenshot": fc_raw, "box": tall_box})["profile_id"], "handheld_gb_gbc")
+        self.assertEqual(classify_game_profile("famicom", {"screenshot": fc_raw, "box": tall_box})["profile_id"], "console_4_3")
+
+        # 5) HTTP 接口：遮罩列表/自定义上传 + ETag 304 与重建后失效刷新
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            roms_root = tmp_path / "ROMs"
+            data_root = tmp_path / "RetroGameLib"
+            roms_root.mkdir(parents=True)
+            paths = ServerPaths(roms_root=roms_root, data_root=data_root)
+            paths.ensure_data_dirs()
+
+            gdir = paths.media_dir / "famicom" / "1461"
+            _make_png(gdir / "screenshot_wor.png", (256, 240), (30, 120, 200, 255))
+            _make_png(gdir / "box3d_jp.png", (325, 600), (200, 50, 50, 255))
+            atomic_write_json(gdir / "metadata.json", {
+                "ss_game_id": "1461",
+                "platform": "famicom",
+                "titles": {"en": "1942"},
+                "media_inventory": [
+                    {"type": "screenshot", "region": "wor", "filename": "screenshot_wor.png"},
+                    {"type": "box3d", "region": "jp", "filename": "box3d_jp.png"},
+                ],
+            })
+
+            httpd, ctx = create_server("127.0.0.1", 0, roms_root=roms_root, data_root=data_root)
+            t = threading.Thread(target=httpd.serve_forever, daemon=True)
+            t.start()
+            base_url = f"http://127.0.0.1:{httpd.server_address[1]}"
+            try:
+                # 首次请求 miximage 返回 no-cache + ETag
+                with urllib.request.urlopen(f"{base_url}/media/famicom/1461/miximage_jp.webp") as r1:
+                    self.assertIn("no-cache", r1.headers.get("Cache-Control", ""))
+                    etag1 = r1.headers.get("ETag")
+                    self.assertTrue(etag1)
+
+                # 带相同 ETag 命中 304
+                req_304 = urllib.request.Request(
+                    f"{base_url}/media/famicom/1461/miximage_jp.webp",
+                    headers={"If-None-Match": etag1},
+                )
+                with self.assertRaises(urllib.error.HTTPError) as e_304:
+                    urllib.request.urlopen(req_304)
+                self.assertEqual(e_304.exception.code, 304)
+
+                # 上传自定义 PNG 遮罩（中央透明开窗）
+                bezel_im = Image.new("RGBA", (200, 160), (25, 25, 30, 255))
+                ImageDraw.Draw(bezel_im).rectangle([20, 20, 179, 139], fill=(0, 0, 0, 0))
+                buf = io.BytesIO()
+                bezel_im.save(buf, format="PNG")
+                up_req = urllib.request.Request(
+                    f"{base_url}/api/v2/miximages/bezel",
+                    data=json.dumps({
+                        "filename": "my_custom.png",
+                        "data_b64": "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode("ascii"),
+                    }).encode("utf-8"),
+                    method="POST",
+                    headers={"Content-Type": "application/json"},
+                )
+                up_res = json.loads(urllib.request.urlopen(up_req).read())
+                self.assertEqual(up_res["bezel_id"], "custom:my_custom.png")
+                self.assertTrue(any(b["id"] == "custom:my_custom.png" for b in up_res["bezels"]))
+
+                # 启用智能分流 + famicom 4:3 覆写并保存重建，ETag 必须更新（避免旧缓存粘连）
+                new_layout = json.loads(json.dumps(DEFAULT_MIXIMAGE_LAYOUT))
+                new_layout["layers"]["box"]["x"] = 88
+                save_req = urllib.request.Request(
+                    f"{base_url}/api/v2/miximages/layout",
+                    data=json.dumps({
+                        "layout": new_layout,
+                        "profiles_cfg": {"enabled": True, "platform_aspects": {"famicom": "4:3"}},
+                        "rebuild": True,
+                    }).encode("utf-8"),
+                    method="POST",
+                    headers={"Content-Type": "application/json"},
+                )
+                save_res = json.loads(urllib.request.urlopen(save_req).read())
+                self.assertEqual(save_res["rebuild_stats"]["rebuilt"], 1)
+                self.assertEqual(save_res["profiles_cfg"]["platform_aspects"]["famicom"], "4:3")
+
+                with urllib.request.urlopen(f"{base_url}/media/famicom/1461/miximage_jp.webp") as r2:
+                    etag2 = r2.headers.get("ETag")
+                    self.assertNotEqual(etag1, etag2)
+
+                # 刷新缓存接口测试
+                ref_req = urllib.request.Request(
+                    f"{base_url}/api/v2/cache/refresh",
+                    data=json.dumps({"clear_miximages": False, "rebuild_miximages": True}).encode("utf-8"),
+                    method="POST",
+                    headers={"Content-Type": "application/json"},
+                )
+                ref_res = json.loads(urllib.request.urlopen(ref_req).read())
+                self.assertTrue(ref_res["ok"])
+                self.assertTrue(ref_res["cleared_bezel_cache"])
+                self.assertEqual(ref_res["rebuilt_miximages"], 1)
+            finally:
+                httpd.shutdown()
+                httpd.server_close()
+
+    def test_pending_gamefaqs_english_query_filtering(self) -> None:
+        from server.gamefaqs_service import list_pending_works_for_gamefaqs
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            paths = ServerPaths(roms_root=root / "roms", data_root=root / "RetroGameLib")
+            paths.ensure_data_dirs()
+            db = LibraryDB(paths.db_file)
+            db.replace_platform_catalog(
+                "dreamcast",
+                [
+                    {
+                        "work_key": "ss::dreamcast::197237",
+                        "platform_id": "dreamcast",
+                        "ss_game_id": "197237",
+                        "title_zh": "永恒的阿卡迪亚",
+                        "title_en": "Skies of Arcadia",
+                        "title_jp": "Eternal Arcadia",
+                        "sort_title": "Skies of Arcadia",
+                        "pinyin_initial": "Y",
+                        "bind_status": "bound",
+                        "year": 2000,
+                        "release_date": "2000-10-05",
+                        "default_region": "jp",
+                        "regions": ["jp"],
+                        "media_summary": {},
+                    },
+                    {
+                        "work_key": "ss::dreamcast::99999",
+                        "platform_id": "dreamcast",
+                        "ss_game_id": "99999",
+                        "title_zh": "中文Fallback作品",
+                        "title_en": "中文Fallback作品",
+                        "title_jp": "ZZZZ(notgame)",
+                        "sort_title": "中文Fallback作品",
+                        "pinyin_initial": "Z",
+                        "bind_status": "bound",
+                        "year": 2001,
+                        "release_date": "2001-01-01",
+                        "default_region": "chs",
+                        "regions": ["chs"],
+                        "media_summary": {},
+                    },
+                ],
+                [
+                    {
+                        "id": "rel_dreamcast_99999",
+                        "work_key": "ss::dreamcast::99999",
+                        "platform_id": "dreamcast",
+                        "rel_path": "dreamcast/Fallback Hero (USA).chd",
+                        "file_name": "Fallback Hero (USA).chd",
+                        "file_size": 100,
+                        "file_mtime": 1,
+                        "region": "us",
+                        "title_en": "Fallback Hero (USA)",
+                        "title_zh": "中文Fallback作品",
+                    }
+                ],
+            )
+            res = list_pending_works_for_gamefaqs(paths, db)
+            by_key = {it["work_key"]: it for it in res["items"]}
+            self.assertEqual(by_key["ss::dreamcast::197237"]["title"], "Skies of Arcadia")
+            self.assertEqual(by_key["ss::dreamcast::197237"]["title_zh"], "永恒的阿卡迪亚")
+            self.assertEqual(by_key["ss::dreamcast::197237"]["search_titles"], ["Skies of Arcadia", "Eternal Arcadia"])
+            self.assertEqual(by_key["ss::dreamcast::99999"]["title_en"], "Fallback Hero")
+            self.assertEqual(by_key["ss::dreamcast::99999"]["search_titles"], ["Fallback Hero"])
+
+    def test_ss_archives_import_list_backfill_and_delete(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            roms_root = root / "roms"
+            data_root = root / "RetroGameLib"
+            (roms_root / "famicom").mkdir(parents=True, exist_ok=True)
+            srv, _ctx = create_server("127.0.0.1", 0, roms_root=roms_root, data_root=data_root)
+            port = srv.server_address[1]
+            threading.Thread(target=srv.serve_forever, daemon=True).start()
+            base_url = f"http://127.0.0.1:{port}"
+            try:
+                raw_payload = {
+                    "filename": "famicom_1461.json",
+                    "data": {
+                        "response": {
+                            "jeu": {
+                                "id": "1461",
+                                "nom": "1942",
+                                "systeme": {"id": "3", "text": "NES"},
+                                "note": {"text": "16"},
+                                "noms": [{"region": "jp", "text": "1942"}, {"region": "us", "text": "1942"}],
+                                "developpeur": {"text": "Capcom"},
+                                "editeur": {"text": "Capcom"},
+                                "medias": [],
+                            }
+                        }
+                    },
+                }
+                imp_req = urllib.request.Request(
+                    f"{base_url}/api/v2/ss/archives/import",
+                    data=json.dumps(raw_payload).encode("utf-8"),
+                    method="POST",
+                    headers={"Content-Type": "application/json"},
+                )
+                imp_res = json.loads(urllib.request.urlopen(imp_req).read())
+                self.assertTrue(imp_res["ok"])
+                self.assertEqual(imp_res["platform"], "famicom")
+                self.assertEqual(imp_res["ss_id"], "1461")
+
+                lst_res = json.loads(urllib.request.urlopen(f"{base_url}/api/v2/ss/archives").read())
+                self.assertTrue(lst_res["ok"])
+                self.assertEqual(lst_res["total"], 1)
+                self.assertEqual(lst_res["items"][0]["rating_10"], "8.0 / 10")
+                self.assertTrue(lst_res["items"][0]["has_raw"])
+
+                bf_req = urllib.request.Request(
+                    f"{base_url}/api/v2/ss/archives/backfill",
+                    data=json.dumps({}).encode("utf-8"),
+                    method="POST",
+                    headers={"Content-Type": "application/json"},
+                )
+                bf_res = json.loads(urllib.request.urlopen(bf_req).read())
+                self.assertTrue(bf_res["ok"])
+                self.assertEqual(bf_res["processed"], 1)
+
+                del_req = urllib.request.Request(
+                    f"{base_url}/api/v2/ss/archives/delete",
+                    data=json.dumps({"key": "famicom_1461.json"}).encode("utf-8"),
+                    method="POST",
+                    headers={"Content-Type": "application/json"},
+                )
+                del_res = json.loads(urllib.request.urlopen(del_req).read())
+                self.assertTrue(del_res["ok"])
+                self.assertEqual(del_res["deleted"], "famicom_1461.json")
+            finally:
+                srv.shutdown()
+                srv.server_close()
+
+    def test_merge_split_and_delete_region_endpoints(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            roms_root = root / "roms"
+            data_root = root / "RetroGameLib"
+            fc_dir = roms_root / "famicom"
+            fc_dir.mkdir(parents=True, exist_ok=True)
+            (fc_dir / "Alpha Game (JP).nes").write_bytes(b"NES\x1a" + b"\x01" * 64)
+            (fc_dir / "Beta Game (US).nes").write_bytes(b"NES\x1a" + b"\x02" * 64)
+
+            srv, ctx = create_server("127.0.0.1", 0, roms_root=roms_root, data_root=data_root)
+            port = srv.server_address[1]
+            threading.Thread(target=srv.serve_forever, daemon=True).start()
+            base_url = f"http://127.0.0.1:{port}"
+            try:
+                scan_platform(ctx.paths, ctx.db, "famicom")
+                works_res = json.loads(urllib.request.urlopen(f"{base_url}/api/v2/platforms/famicom/works").read())
+                works = works_res["works"]
+                self.assertEqual(len(works), 2)
+                alpha = next(w for w in works if any("Alpha Game" in r["file_name"] for r in w["releases"]))
+                beta = next(w for w in works if any("Beta Game" in r["file_name"] for r in w["releases"]))
+
+                # Merge Beta into Alpha
+                merge_req = urllib.request.Request(
+                    f"{base_url}/api/v2/works/{urllib.parse.quote(alpha['work_key'])}/bind",
+                    data=json.dumps({"action": "merge", "source_work_key": beta["work_key"]}).encode("utf-8"),
+                    method="POST",
+                    headers={"Content-Type": "application/json"},
+                )
+                merge_res = json.loads(urllib.request.urlopen(merge_req).read())
+                self.assertTrue(merge_res["ok"])
+                self.assertEqual(merge_res["merged_count"], 1)
+
+                works_after_merge = json.loads(urllib.request.urlopen(f"{base_url}/api/v2/platforms/famicom/works").read())["works"]
+                self.assertEqual(len(works_after_merge), 1)
+                self.assertEqual(len(works_after_merge[0]["releases"]), 2)
+
+                # Split anchor release out -> must yield 2 separate works again
+                merged_work = works_after_merge[0]
+                alpha_rel = next(r for r in merged_work["releases"] if "Alpha Game" in r["file_name"])
+                split_req = urllib.request.Request(
+                    f"{base_url}/api/v2/works/{urllib.parse.quote(merged_work['work_key'])}/bind",
+                    data=json.dumps({"action": "split", "release_id": alpha_rel["id"]}).encode("utf-8"),
+                    method="POST",
+                    headers={"Content-Type": "application/json"},
+                )
+                split_res = json.loads(urllib.request.urlopen(split_req).read())
+                self.assertTrue(split_res["ok"])
+                works_after_split = json.loads(urllib.request.urlopen(f"{base_url}/api/v2/platforms/famicom/works").read())["works"]
+                self.assertEqual(len(works_after_split), 2)
+
+                # Test delete-region on an SS-bound work
+                media_dir = data_root / "media" / "famicom" / "9001"
+                media_dir.mkdir(parents=True, exist_ok=True)
+                jp_file = media_dir / "box2dfront_jp.png"
+                us_file = media_dir / "box2dfront_us.png"
+                jp_file.write_bytes(b"\x89PNG\r\n\x1a\nJP")
+                us_file.write_bytes(b"\x89PNG\r\n\x1a\nUS")
+                (media_dir / "metadata.json").write_text(
+                    json.dumps(
+                        {
+                            "ss_game_id": "9001",
+                            "regions_available": ["jp", "us"],
+                            "media_inventory": [
+                                {"media_type": "box2dfront", "region": "jp", "filename": "box2dfront_jp.png", "downloaded": True, "url": "http://x/jp.png"},
+                                {"media_type": "box2dfront", "region": "us", "filename": "box2dfront_us.png", "downloaded": True, "url": "http://x/us.png"},
+                            ],
+                        }
+                    ),
+                    encoding="utf-8",
+                )
+                bind_req = urllib.request.Request(
+                    f"{base_url}/api/v2/works/{urllib.parse.quote(works_after_split[0]['work_key'])}/bind",
+                    data=json.dumps({"action": "bind", "ss_game_id": "9001"}).encode("utf-8"),
+                    method="POST",
+                    headers={"Content-Type": "application/json"},
+                )
+                urllib.request.urlopen(bind_req).read()
+
+                del_reg_req = urllib.request.Request(
+                    f"{base_url}/api/v2/works/{urllib.parse.quote('ss::famicom::9001')}/delete-region",
+                    data=json.dumps({"region": "jp"}).encode("utf-8"),
+                    method="POST",
+                    headers={"Content-Type": "application/json"},
+                )
+                del_reg_res = json.loads(urllib.request.urlopen(del_reg_req).read())
+                self.assertTrue(del_reg_res["ok"])
+                self.assertEqual(del_reg_res["deleted_files"], 1)
+                self.assertFalse(jp_file.exists())
+                self.assertTrue(us_file.exists())
+                detail_res = json.loads(urllib.request.urlopen(f"{base_url}/api/v2/works/{urllib.parse.quote('ss::famicom::9001')}").read())
+                self.assertEqual(detail_res["work"]["ss_metadata"]["regions_available"], ["us"])
+            finally:
+                srv.shutdown()
+                srv.server_close()
+
+    def test_miximage_platform_layout_and_platform_rebuild(self) -> None:
+        from server.miximage import DEFAULT_MIXIMAGE_LAYOUT, resolve_effective_layout_for_game
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            roms_root = tmp_path / "ROMs"
+            data_root = tmp_path / "RetroGameLib"
+            roms_root.mkdir(parents=True)
+            paths = ServerPaths(roms_root=roms_root, data_root=data_root)
+            paths.ensure_data_dirs()
+
+            dc_dir = paths.media_dir / "dreamcast" / "101"
+            fc_dir = paths.media_dir / "famicom" / "202"
+            for gdir, plat, gid in ((dc_dir, "dreamcast", "101"), (fc_dir, "famicom", "202")):
+                _make_png(gdir / "screenshot_wor.png", (640, 480), (50, 120, 210, 255))
+                _make_png(gdir / "box2dfront_wor.png", (300, 300), (200, 80, 80, 255))
+                atomic_write_json(gdir / "metadata.json", {
+                    "ss_game_id": gid,
+                    "platform": plat,
+                    "default_region": "wor",
+                    "regions_available": ["wor"],
+                    "media_inventory": [
+                        {"type": "screenshot", "region": "wor", "filename": "screenshot_wor.png"},
+                        {"type": "box2dfront", "region": "wor", "filename": "box2dfront_wor.png"},
+                    ],
+                })
+            # 预置占位 miximage 以便验证仅按平台重制
+            (fc_dir / "miximage_wor.webp").write_bytes(b"FC_UNTOUCHED")
+
+            httpd, _ctx = create_server("127.0.0.1", 0, roms_root=roms_root, data_root=data_root)
+            threading.Thread(target=httpd.serve_forever, daemon=True).start()
+            base_url = f"http://127.0.0.1:{httpd.server_address[1]}"
+            try:
+                dc_lay = json.loads(json.dumps(DEFAULT_MIXIMAGE_LAYOUT))
+                dc_lay["layers"]["box"]["x"] = 88
+                save_req = urllib.request.Request(
+                    f"{base_url}/api/v2/miximages/layout",
+                    data=json.dumps({
+                        "platform_layout_id": "dreamcast",
+                        "platform_layout": dc_lay,
+                    }).encode("utf-8"),
+                    method="POST",
+                    headers={"Content-Type": "application/json"},
+                )
+                save_res = json.loads(urllib.request.urlopen(save_req).read())
+                self.assertTrue(save_res["ok"])
+                self.assertEqual(save_res["profiles_cfg"]["platform_layouts"]["dreamcast"]["layers"]["box"]["x"], 88)
+                self.assertEqual(save_res["layout"]["layers"]["box"]["x"], 36)
+
+                eff_dc, matched_dc = resolve_effective_layout_for_game(paths, "dreamcast", {})
+                eff_fc, matched_fc = resolve_effective_layout_for_game(paths, "famicom", {})
+                self.assertTrue(matched_dc["has_platform_layout"])
+                self.assertFalse(matched_fc["has_platform_layout"])
+                self.assertEqual(eff_dc["layers"]["box"]["x"], 88)
+                self.assertEqual(eff_fc["layers"]["box"]["x"], 36)
+
+                # 按平台重制 dreamcast（应补全缺失的 miximage_wor.webp，且不覆盖 famicom）
+                reb_req = urllib.request.Request(
+                    f"{base_url}/api/v2/miximages/rebuild",
+                    data=json.dumps({"platform": "dreamcast", "include_missing": True}).encode("utf-8"),
+                    method="POST",
+                    headers={"Content-Type": "application/json"},
+                )
+                reb_res = json.loads(urllib.request.urlopen(reb_req).read())
+                self.assertTrue(reb_res["ok"])
+                self.assertEqual(reb_res["platform_id"], "dreamcast")
+                self.assertEqual(reb_res["rebuilt"], 1)
+                self.assertTrue((dc_dir / "miximage_wor.webp").exists())
+                self.assertEqual((fc_dir / "miximage_wor.webp").read_bytes(), b"FC_UNTOUCHED")
+
+                # 移除 dreamcast 平台专属布局
+                clr_req = urllib.request.Request(
+                    f"{base_url}/api/v2/miximages/layout",
+                    data=json.dumps({
+                        "platform_layout_id": "dreamcast",
+                        "clear_platform_layout": True,
+                    }).encode("utf-8"),
+                    method="POST",
+                    headers={"Content-Type": "application/json"},
+                )
+                clr_res = json.loads(urllib.request.urlopen(clr_req).read())
+                self.assertNotIn("dreamcast", clr_res["profiles_cfg"]["platform_layouts"])
+            finally:
+                httpd.shutdown()
+                httpd.server_close()
 
 
 if __name__ == "__main__":

@@ -67,7 +67,7 @@ def resolve_paths() -> Tuple[Path, Path]:
 # 区域策略（与 scraper/regions.py 保持一致）
 # ---------------------------------------------------------------------------
 
-DEFAULT_FETCH_REGIONS: Tuple[str, ...] = ("jp", "us", "wor")
+DEFAULT_FETCH_REGIONS: Tuple[str, ...] = ("wor", "jp", "us")
 
 REGION_PRIORITY: Tuple[str, ...] = (
     "jp", "us", "eu", "wor", "ss", "cn", "chs", "cht", "kr", "tw", "hk",
@@ -547,6 +547,20 @@ def save_server_config(paths: ServerPaths, patch: Dict[str, Any]) -> Dict[str, A
         if not cleaned:
             cleaned = list(DEFAULT_FETCH_REGIONS)
         current["fetch_regions"] = cleaned
+
+    if "miximage_layout" in patch:
+        raw_layout = patch.get("miximage_layout")
+        if raw_layout is None:
+            current.pop("miximage_layout", None)
+        elif isinstance(raw_layout, dict):
+            current["miximage_layout"] = raw_layout
+
+    if "miximage_profiles" in patch:
+        raw_profiles = patch.get("miximage_profiles")
+        if raw_profiles is None:
+            current.pop("miximage_profiles", None)
+        elif isinstance(raw_profiles, dict):
+            current["miximage_profiles"] = raw_profiles
 
     fd, tmp_name = tempfile.mkstemp(prefix=".server_config.", suffix=".tmp.json", dir=str(paths.server_dir))
     try:

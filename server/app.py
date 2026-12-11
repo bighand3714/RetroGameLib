@@ -23,7 +23,10 @@ from typing import Any, Dict, List, Optional, Tuple
 from server.audit_backfill import (
     audit_work_metadata,
     backfill_work_metadata,
+    delete_ss_archive,
     find_raw_json_path,
+    import_ss_archive_json,
+    list_ss_archives,
     load_raw_jeu,
 )
 from server.config import (
@@ -31,6 +34,7 @@ from server.config import (
     ServerPaths,
     load_server_config,
     load_ss_credentials,
+    media_region_candidates,
     normalize_region,
     public_ss_credentials,
     resolve_paths,
@@ -61,7 +65,25 @@ from server.gamefaqs_service import (
     save_gamefaqs_cover,
     unbind_gamefaqs_from_work,
 )
-from server.miximage import ensure_miximage, rebuild_existing_miximages
+from server.miximage import (
+    DEFAULT_MIXIMAGE_LAYOUT,
+    DEFAULT_MIXIMAGE_PROFILES,
+    MIXIMAGE_PROFILE_ORDER,
+    MIXIMAGE_PROFILES_META,
+    _pick_media_file,
+    classify_game_profile,
+    clear_miximage_caches,
+    ensure_miximage,
+    get_miximage_layout,
+    get_miximage_profiles_cfg,
+    list_available_bezels,
+    normalize_miximage_layout,
+    rebuild_existing_miximages,
+    render_miximage_preview_bytes,
+    resolve_bezel_path,
+    resolve_miximage_sources,
+    save_miximage_layout,
+)
 from server.network import build_lan_info, port_in_use
 from server.saves import SaveConflictError, SaveService
 from server.scanner import (
@@ -386,6 +408,150 @@ def _guess_mime(path: Path) -> str:
     return mime or "application/octet-stream"
 
 
+def _list_miximage_samples(ctx: ServerContext, platform_filter: str = "") -> List[Dict[str, Any]]:
+    """列举 media_dir 中可用于 Miximage 调试的真实作品素材目录。"""
+    media_root = ctx.paths.media_dir
+    if not media_root.exists():
+        return []
+    db_titles: Dict[Tuple[str, str], Dict[str, Any]] = {}
+    counts = ctx.db.platform_counts()
+    for pid, c in counts.items():
+        if int(c.get("work_count") or 0) <= 0:
+            continue
+        if platform_filter and pid != platform_filter:
+            continue
+        for w in ctx.db.list_works(pid):
+            gid = str(w.get("ss_game_id") or "").strip()
+            if gid:
+                db_titles[(pid, gid)] = w
+
+    items: List[Dict[str, Any]] = []
+    for pdir in sorted(media_root.iterdir()):
+        if not pdir.is_dir():
+            continue
+        pid = pdir.name
+        if pid not in PLATFORM_CATALOG:
+            continue
+        if platform_filter and pid != platform_filter:
+            continue
+        pmeta = PLATFORM_CATALOG[pid]
+        for gdir in sorted(pdir.iterdir()):
+            if not gdir.is_dir():
+                continue
+            gid = gdir.name
+            meta = read_json(gdir / "metadata.json", {}) or {}
+            inv = meta.get("media_inventory") or []
+            if not inv and not any(gdir.glob("*.png")) and not any(gdir.glob("*.jpg")):
+                continue
+            regs: List[str] = []
+            for entry in inv:
+                r = normalize_region(entry.get("region"))
+                if r and r not in regs:
+                    regs.append(r)
+            if not regs:
+                regs = ["wor"]
+            w_info = db_titles.get((pid, gid)) or {}
+            titles_obj = meta.get("titles") or {}
+            title = (
+                w_info.get("display_title")
+                or w_info.get("title_zh")
+                or titles_obj.get("zh")
+                or titles_obj.get("ja")
+                or titles_obj.get("en")
+                or w_info.get("title_en")
+                or gid
+            )
+            default_reg = w_info.get("default_region") or regs[0]
+            items.append({
+                "platform_id": pid,
+                "platform_short": pmeta.get("short") or pid.upper(),
+                "platform_name": pmeta.get("name") or pid,
+                "ss_game_id": gid,
+                "title": str(title),
+                "regions": regs,
+                "default_region": default_reg if default_reg in regs else regs[0],
+            })
+            if len(items) >= 400:
+                return items
+    return items
+
+
+def _get_miximage_sample_assets(
+    ctx: ServerContext,
+    platform_id: str,
+    ss_game_id: str,
+    region: str = "wor",
+) -> Optional[Dict[str, Any]]:
+    gdir = safe_child(ctx.paths.media_dir, f"{platform_id}/{ss_game_id}")
+    if gdir is None or not gdir.exists() or not gdir.is_dir():
+        return None
+    reg = normalize_region(region)
+    meta = read_json(gdir / "metadata.json", {}) or {}
+    inv = meta.get("media_inventory") or []
+    sources = resolve_miximage_sources(gdir, reg)
+    fanart_p = _pick_media_file(gdir, inv, "fanart", media_region_candidates(reg))
+
+    def _to_url(p: Optional[Path]) -> Optional[str]:
+        if not p or not p.exists():
+            return None
+        return f"/media/{urllib.parse.quote(platform_id)}/{urllib.parse.quote(ss_game_id)}/{urllib.parse.quote(p.name)}"
+
+    from PIL import Image
+    loaded_dims: Dict[str, Any] = {}
+    for k, p in sources.items():
+        if p and p.exists():
+            try:
+                with Image.open(p) as im:
+                    loaded_dims[k] = im.copy()
+            except Exception:
+                pass
+    matched_profile = classify_game_profile(platform_id, loaded_dims)
+    p_cfg = get_miximage_profiles_cfg(ctx.paths)
+    matched_profile["has_platform_layout"] = str(platform_id or "").strip().lower() in (p_cfg.get("platform_layouts") or {})
+    for im in loaded_dims.values():
+        try:
+            im.close()
+        except Exception:
+            pass
+
+    titles_obj = meta.get("titles") or {}
+    title = titles_obj.get("zh") or titles_obj.get("ja") or titles_obj.get("en") or ss_game_id
+    pmeta = PLATFORM_CATALOG.get(platform_id, {})
+    return {
+        "ok": True,
+        "platform_id": platform_id,
+        "platform_short": pmeta.get("short") or platform_id.upper(),
+        "ss_game_id": ss_game_id,
+        "region": reg,
+        "title": str(title),
+        "developer": str(meta.get("developer") or ""),
+        "publisher": str(meta.get("publisher") or ""),
+        "fanart_url": _to_url(fanart_p),
+        "sources": {k: _to_url(v) for k, v in sources.items()},
+        "matched_profile": matched_profile,
+    }
+
+
+def _decode_custom_images_b64(raw_map: Any) -> Dict[str, Any]:
+    if not isinstance(raw_map, dict):
+        return {}
+    from PIL import Image
+    out: Dict[str, Any] = {}
+    for k in ("screenshot", "box", "support", "wheel"):
+        val = raw_map.get(k)
+        if not isinstance(val, str) or not val.strip():
+            continue
+        payload = val.split(",", 1)[1] if val.startswith("data:") and "," in val else val
+        try:
+            raw_bytes = base64.b64decode(payload, validate=False)
+            im = Image.open(io.BytesIO(raw_bytes))
+            im.load()
+            out[k] = im
+        except Exception:
+            continue
+    return out
+
+
 def make_handler(ctx: ServerContext):
     class RetroLibraryHandler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
@@ -460,7 +626,17 @@ def make_handler(ctx: ServerContext):
             if not filepath.exists() or not filepath.is_file():
                 self._send_error_json("File not found", 404)
                 return
-            total_size = filepath.stat().st_size
+            st = filepath.stat()
+            total_size = st.st_size
+            etag = f'W/"{st.st_mtime_ns}-{total_size}"'
+            inm = (self.headers.get("If-None-Match") or "").strip()
+            if not download_name and not self.headers.get("Range") and inm == etag:
+                self.send_response(304)
+                self._send_cors_headers()
+                self.send_header("ETag", etag)
+                self.send_header("Cache-Control", cache_control)
+                self.end_headers()
+                return
             mime = _guess_mime(filepath)
             range_hdr = self.headers.get("Range")
             start = 0
@@ -495,6 +671,7 @@ def make_handler(ctx: ServerContext):
             self.send_header("Content-Type", mime)
             self.send_header("Accept-Ranges", "bytes")
             self.send_header("Content-Length", str(length))
+            self.send_header("ETag", etag)
             self.send_header("Cache-Control", cache_control)
             if status == 206:
                 self.send_header("Content-Range", f"bytes {start}-{end}/{total_size}")
@@ -681,6 +858,62 @@ def make_handler(ctx: ServerContext):
                 if not self._check_auth(False):
                     return
                 return self._send_json({"ok": True, **load_server_config(ctx.paths)})
+
+            if path == "/api/v2/ss/archives":
+                if not self._check_auth(False):
+                    return
+                plat_f = (qs.get("platform", [""])[0] or "").strip()
+                status_f = (qs.get("status", [""])[0] or "").strip()
+                items = list_ss_archives(ctx.paths, ctx.db, platform_filter=plat_f, status_filter=status_f)
+                return self._send_json({"ok": True, "total": len(items), "items": items})
+
+            if path == "/api/v2/miximages/layout":
+                if not self._check_auth(False):
+                    return
+                return self._send_json({
+                    "ok": True,
+                    "layout": get_miximage_layout(ctx.paths),
+                    "default_layout": DEFAULT_MIXIMAGE_LAYOUT,
+                    "profiles_cfg": get_miximage_profiles_cfg(ctx.paths),
+                    "profiles_meta": MIXIMAGE_PROFILES_META,
+                    "profile_order": list(MIXIMAGE_PROFILE_ORDER),
+                    "default_profiles": DEFAULT_MIXIMAGE_PROFILES,
+                    "bezels": list_available_bezels(ctx.paths),
+                })
+
+            if path == "/api/v2/miximages/bezels":
+                if not self._check_auth(False):
+                    return
+                return self._send_json({"ok": True, "bezels": list_available_bezels(ctx.paths)})
+
+            if path.startswith("/api/v2/miximages/bezel/"):
+                if not self._check_auth(False):
+                    return
+                bezel_id = urllib.parse.unquote(path[len("/api/v2/miximages/bezel/"):].strip("/"))
+                bp = resolve_bezel_path(bezel_id, paths=ctx.paths)
+                if not bp or not bp.exists():
+                    return self._send_error_json("Bezel not found", 404)
+                return self._send_file_range(bp, cache_control="no-cache, must-revalidate")
+
+            if path == "/api/v2/miximages/samples":
+                if not self._check_auth(False):
+                    return
+                plat_f = (qs.get("platform", [""])[0] or "").strip()
+                items = _list_miximage_samples(ctx, platform_filter=plat_f)
+                return self._send_json({"ok": True, "total": len(items), "items": items})
+
+            if path == "/api/v2/miximages/sample-assets":
+                if not self._check_auth(False):
+                    return
+                pid = (qs.get("platform_id", [""])[0] or "").strip()
+                gid = (qs.get("ss_game_id", [""])[0] or "").strip()
+                reg = (qs.get("region", ["wor"])[0] or "wor").strip()
+                if pid not in PLATFORM_CATALOG or not gid:
+                    return self._send_error_json("Invalid platform_id or ss_game_id", 400)
+                assets = _get_miximage_sample_assets(ctx, pid, gid, reg)
+                if not assets:
+                    return self._send_error_json("Media sample not found", 404)
+                return self._send_json(assets)
 
             if path == "/api/v2/gamefaqs":
                 if not self._check_auth(False):
@@ -985,21 +1218,24 @@ def make_handler(ctx: ServerContext):
             if path.startswith("/media/"):
                 rel_media = path[len("/media/"):].lstrip("/")
                 parts = rel_media.split("/")
+                is_mix = False
                 if len(parts) == 3:
                     plat, gid, fname = parts
                     m = MIXIMAGE_NAME_RE.match(fname)
                     if m and plat in PLATFORM_CATALOG:
+                        is_mix = True
                         target = safe_child(ctx.paths.media_dir, rel_media)
                         if target is None:
                             return self._send_error_json("Invalid path", 400)
                         if not target.exists():
                             generated = ensure_miximage(ctx.paths, plat, gid, m.group(1))
                             if generated and generated.exists():
-                                return self._send_file_range(generated, cache_control="public, max-age=3600")
+                                return self._send_file_range(generated, cache_control="no-cache, must-revalidate")
                 target = safe_child(ctx.paths.media_dir, rel_media)
                 if not target or not target.exists():
                     return self._send_error_json("Media not found", 404)
-                return self._send_file_range(target, cache_control="public, max-age=3600")
+                cc = "no-cache, must-revalidate" if is_mix else "public, max-age=3600"
+                return self._send_file_range(target, cache_control=cc)
 
             # GameFAQs 封面路由（兼容根目录与 covers/ 子目录）
             if path.startswith("/gamefaqs-cover/"):
@@ -1209,6 +1445,8 @@ def make_handler(ctx: ServerContext):
                     if not rel:
                         return self._send_error_json("Release not found in work", 404)
                     split_key = f"split::{pid}::{rel['id']}"
+                    if split_key == work_key:
+                        split_key = f"split::{pid}::detached_{rel['id']}"
                     bindings["by_rel_path"][rel["rel_path"]] = {
                         "platform_id": pid,
                         "split_work_key": split_key,
@@ -1217,6 +1455,50 @@ def make_handler(ctx: ServerContext):
                     save_bindings(ctx.paths, bindings)
                     res = scan_platform(ctx.paths, ctx.db, pid, enable_scrape=False, ss_service=ctx.ss)
                     return self._send_json({"ok": True, "split_work_key": split_key, "scan": res})
+
+                if action == "merge":
+                    src_wk = str(body.get("source_work_key") or "").strip()
+                    src_work = ctx.db.get_work(src_wk) if src_wk else None
+                    if not src_work or src_work["platform_id"] != pid:
+                        return self._send_error_json("Source work not found in same platform", 404)
+                    if src_work["work_key"] == work["work_key"]:
+                        return self._send_error_json("Cannot merge work into itself", 400)
+                    now_str = time.strftime("%Y-%m-%dT%H:%M:%S%z")
+                    target_ss = str(work.get("ss_game_id") or "").strip()
+                    if target_ss:
+                        for r in src_work["releases"]:
+                            rec = {
+                                "platform_id": pid,
+                                "ss_game_id": target_ss,
+                                "bind_status": "bound",
+                                "updated_at": now_str,
+                            }
+                            bindings["by_rel_path"][r["rel_path"]] = rec
+                            if r.get("sha1"):
+                                bindings["by_sha1"][r["sha1"].lower()] = rec
+                            if r.get("crc32"):
+                                bindings["by_crc32"][r["crc32"].lower()] = rec
+                        merged_wk = f"ss::{pid}::{target_ss}"
+                    else:
+                        first_id = work["releases"][0]["id"] if work["releases"] else hashlib.sha1(work_key.encode("utf-8")).hexdigest()[:12]
+                        merged_wk = work_key if work_key.startswith("split::") else f"split::{pid}::{first_id}"
+                        for r in [*work["releases"], *src_work["releases"]]:
+                            bindings["by_rel_path"][r["rel_path"]] = {
+                                "platform_id": pid,
+                                "split_work_key": merged_wk,
+                                "updated_at": now_str,
+                            }
+                    save_bindings(ctx.paths, bindings)
+                    res = scan_platform(ctx.paths, ctx.db, pid, enable_scrape=False, ss_service=ctx.ss)
+                    return self._send_json(
+                        {
+                            "ok": True,
+                            "merged_work_key": merged_wk,
+                            "bound_work_key": merged_wk,
+                            "merged_count": len(src_work["releases"]),
+                            "scan": res,
+                        }
+                    )
 
                 ss_id = str(body.get("ss_game_id") or "").strip()
                 if not ss_id:
@@ -1257,6 +1539,122 @@ def make_handler(ctx: ServerContext):
                             built += 1
                 return self._send_json({"ok": True, "platform_id": pid, "built": built})
 
+            if path == "/api/v2/miximages/layout":
+                if not self._check_auth(True):
+                    return
+                body = self._read_json_body() or {}
+                reset = bool(body.get("reset"))
+                profiles_cfg_in = body.get("profiles_cfg") if isinstance(body.get("profiles_cfg"), dict) else None
+                plat_layout_id = str(body.get("platform_layout_id") or "").strip().lower()
+                if plat_layout_id:
+                    if plat_layout_id not in PLATFORM_CATALOG:
+                        return self._send_error_json("Unknown platform_layout_id", 400)
+                    base_profiles = dict(profiles_cfg_in) if profiles_cfg_in is not None else get_miximage_profiles_cfg(ctx.paths)
+                    plat_layouts = dict(base_profiles.get("platform_layouts") or {})
+                    if body.get("clear_platform_layout") or body.get("platform_layout") is None:
+                        plat_layouts.pop(plat_layout_id, None)
+                    elif isinstance(body.get("platform_layout"), dict):
+                        plat_layouts[plat_layout_id] = body.get("platform_layout")
+                    base_profiles["platform_layouts"] = plat_layouts
+                    profiles_cfg_in = base_profiles
+                layout_in = body.get("layout") if isinstance(body.get("layout"), dict) else get_miximage_layout(ctx.paths)
+                saved = save_miximage_layout(ctx.paths, layout_in, reset=reset, profiles_cfg=profiles_cfg_in)
+                saved_profiles = get_miximage_profiles_cfg(ctx.paths)
+                resp: Dict[str, Any] = {"ok": True, "layout": saved, "profiles_cfg": saved_profiles}
+                if body.get("rebuild"):
+                    pid = str(body.get("platform") or "").strip() or None
+                    if pid and pid not in PLATFORM_CATALOG:
+                        return self._send_error_json("Unknown platform", 400)
+                    include_missing = bool(body.get("include_missing", False))
+                    # 不强行传入单一 layout，使平台专属布局、智能分流规则与分平台截图比例在重建时自动生效
+                    resp["rebuild_stats"] = rebuild_existing_miximages(
+                        ctx.paths,
+                        platform_id=pid,
+                        include_missing=include_missing,
+                    )
+                return self._send_json(resp)
+
+            if path == "/api/v2/miximages/bezel":
+                if not self._check_auth(True):
+                    return
+                body = self._read_json_body()
+                if body is None:
+                    return
+                raw_name = Path(str(body.get("filename") or "custom_bezel.png")).stem
+                safe_stem = re.sub(r"[^a-zA-Z0-9_-]+", "_", raw_name).strip("_") or f"bezel_{int(time.time())}"
+                data_b64 = str(body.get("data_b64") or "").strip()
+                if not data_b64:
+                    return self._send_error_json("Missing data_b64", 400)
+                payload = data_b64.split(",", 1)[1] if data_b64.startswith("data:") and "," in data_b64 else data_b64
+                try:
+                    raw_bytes = base64.b64decode(payload, validate=False)
+                    from PIL import Image
+                    with Image.open(io.BytesIO(raw_bytes)) as im:
+                        rgba = im.convert("RGBA")
+                        bdir = ctx.paths.server_dir / "bezels"
+                        bdir.mkdir(parents=True, exist_ok=True)
+                        out_fp = bdir / f"{safe_stem}.png"
+                        rgba.save(out_fp, format="PNG")
+                except Exception as exc:
+                    return self._send_error_json(f"Invalid PNG bezel image: {exc}", 400)
+                return self._send_json({
+                    "ok": True,
+                    "bezel_id": f"custom:{safe_stem}.png",
+                    "bezels": list_available_bezels(ctx.paths),
+                })
+
+            if path == "/api/v2/miximages/bezel-from-ss":
+                if not self._check_auth(True):
+                    return
+                body = self._read_json_body() or {}
+                pid = str(body.get("platform_id") or "").strip().lower()
+                if pid not in PLATFORM_CATALOG:
+                    return self._send_error_json("Unknown platform_id", 400)
+                btype = str(body.get("bezel_type") or "bezel-4-3").strip()
+                res = ctx.ss.fetch_system_bezel(pid, bezel_type=btype)
+                if not res.get("ok"):
+                    return self._send_json(res, status=400)
+                return self._send_json({
+                    **res,
+                    "bezels": list_available_bezels(ctx.paths),
+                })
+
+            if path == "/api/v2/miximages/preview":
+                if not self._check_auth(False):
+                    return
+                body = self._read_json_body()
+                if body is None:
+                    return
+                pid = str(body.get("platform_id") or "").strip()
+                gid = str(body.get("ss_game_id") or "").strip()
+                reg = str(body.get("region") or "wor").strip()
+                layout = normalize_miximage_layout(body.get("layout") if isinstance(body.get("layout"), dict) else get_miximage_layout(ctx.paths))
+                custom_imgs = _decode_custom_images_b64(body.get("custom_images_b64"))
+                try:
+                    webp_bytes = render_miximage_preview_bytes(
+                        ctx.paths,
+                        platform_id=pid,
+                        ss_game_id=gid,
+                        region=reg,
+                        layout=layout,
+                        custom_images=custom_imgs or None,
+                    )
+                finally:
+                    for im in custom_imgs.values():
+                        try:
+                            im.close()
+                        except Exception:
+                            pass
+                if not webp_bytes:
+                    return self._send_error_json("No valid source images to render preview", 400)
+                data_url = "data:image/webp;base64," + base64.b64encode(webp_bytes).decode("ascii")
+                return self._send_json({
+                    "ok": True,
+                    "data_url": data_url,
+                    "width": layout["canvas_width"],
+                    "height": layout["canvas_height"],
+                })
+
             if path == "/api/v2/miximages/rebuild":
                 if not self._check_auth(True):
                     return
@@ -1264,8 +1662,27 @@ def make_handler(ctx: ServerContext):
                 pid = str(body.get("platform") or "").strip() or None
                 if pid and pid not in PLATFORM_CATALOG:
                     return self._send_error_json("Unknown platform", 400)
-                stats = rebuild_existing_miximages(ctx.paths, platform_id=pid)
+                include_missing = bool(body.get("include_missing", True))
+                stats = rebuild_existing_miximages(ctx.paths, platform_id=pid, include_missing=include_missing)
                 return self._send_json({"ok": True, "platform_id": pid, **stats})
+
+            if path == "/api/v2/cache/refresh":
+                if not self._check_auth(True):
+                    return
+                body = self._read_json_body() or {}
+                clear_files = bool(body.get("clear_miximages"))
+                do_rebuild = bool(body.get("rebuild_miximages"))
+                cache_res = clear_miximage_caches(ctx.paths, clear_files=clear_files)
+                rebuild_res: Dict[str, int] = {}
+                if do_rebuild:
+                    rebuild_res = rebuild_existing_miximages(ctx.paths)
+                return self._send_json({
+                    "ok": True,
+                    **cache_res,
+                    "rebuilt_miximages": rebuild_res.get("rebuilt", 0),
+                    "failed_miximages": rebuild_res.get("failed", 0),
+                    "timestamp": int(time.time() * 1000),
+                })
 
             if path == "/api/v2/saves/upload":
                 if not self._check_auth(True):
@@ -1322,6 +1739,64 @@ def make_handler(ctx: ServerContext):
                 cfg = save_server_config(ctx.paths, {"fetch_regions": body.get("fetch_regions") or []})
                 return self._send_json({"ok": True, **cfg})
 
+            if path == "/api/v2/ss/archives/import":
+                if not self._check_auth(True):
+                    return
+                body = self._read_json_body()
+                if body is None:
+                    return
+                payload = body.get("data") if isinstance(body.get("data"), dict) else body
+                try:
+                    res = import_ss_archive_json(
+                        ctx.paths,
+                        payload,
+                        platform_id=str(body.get("platform_id") or ""),
+                        filename_hint=str(body.get("filename") or ""),
+                        db=ctx.db,
+                    )
+                    return self._send_json(res, status=201)
+                except ValueError as exc:
+                    return self._send_error_json(str(exc), 400)
+
+            if path == "/api/v2/ss/archives/delete":
+                if not self._check_auth(True):
+                    return
+                body = self._read_json_body()
+                if body is None:
+                    return
+                try:
+                    res = delete_ss_archive(
+                        ctx.paths,
+                        key=str(body.get("key") or ""),
+                        platform=str(body.get("platform") or ""),
+                        ss_id=str(body.get("ss_id") or ""),
+                    )
+                    return self._send_json(res)
+                except FileNotFoundError as exc:
+                    return self._send_error_json(str(exc), 404)
+
+            if path == "/api/v2/ss/archives/backfill":
+                if not self._check_auth(True):
+                    return
+                body = self._read_json_body()
+                if body is None:
+                    return
+                pid = str(body.get("platform") or "").strip()
+                ssid = str(body.get("ss_id") or "").strip()
+                if pid and ssid:
+                    res = backfill_work_metadata(ctx.paths, ctx.db, pid, ssid, download_missing=False)
+                    return self._send_json({"ok": True, "processed": 1, **res})
+                all_items = list_ss_archives(ctx.paths, ctx.db)
+                raw_items = [it for it in all_items if it.get("has_raw")]
+                done = 0
+                for it in raw_items:
+                    try:
+                        backfill_work_metadata(ctx.paths, ctx.db, it["platform"], it["ss_id"], download_missing=False)
+                        done += 1
+                    except Exception:
+                        pass
+                return self._send_json({"ok": True, "processed": done, "total": len(raw_items)})
+
             if path.startswith("/api/v2/works/") and path.endswith("/fetch-region"):
                 if not self._check_auth(True):
                     return
@@ -1341,6 +1816,61 @@ def make_handler(ctx: ServerContext):
                 res = ctx.ss.fetch_single_region(work["platform_id"], ss_id, region)
                 backfill_work_metadata(ctx.paths, ctx.db, work["platform_id"], ss_id, work_key=work_key, download_missing=False)
                 return self._send_json({"ok": True, **res})
+
+            if path.startswith("/api/v2/works/") and path.endswith("/delete-region"):
+                if not self._check_auth(True):
+                    return
+                work_key = path[len("/api/v2/works/"):-len("/delete-region")].strip("/")
+                work = ctx.db.get_work(work_key)
+                if not work:
+                    return self._send_error_json("Work not found", 404)
+                ss_id = str(work.get("ss_game_id") or "").strip()
+                if not ss_id:
+                    return self._send_error_json("Work has no ScreenScraper ID", 400)
+                body = self._read_json_body()
+                if body is None:
+                    return
+                region = normalize_region(body.get("region"))
+                if not region:
+                    return self._send_error_json("Missing region", 400)
+                gdir = ctx.paths.media_dir / work["platform_id"] / ss_id
+                meta_path = gdir / "metadata.json"
+                meta = read_json(meta_path, {}) or {}
+                deleted_files = 0
+                remaining_inv: List[Dict[str, Any]] = []
+                for it in meta.get("media_inventory") or []:
+                    if not isinstance(it, dict):
+                        continue
+                    it_reg = normalize_region(it.get("region"))
+                    if it_reg == region and it.get("filename"):
+                        fp = gdir / str(it["filename"])
+                        if fp.exists() and fp.is_file():
+                            try:
+                                fp.unlink()
+                                deleted_files += 1
+                            except OSError:
+                                pass
+                        if it.get("custom"):
+                            continue
+                        it_copy = dict(it)
+                        it_copy["downloaded"] = False
+                        it_copy.pop("file_size", None)
+                        remaining_inv.append(it_copy)
+                    else:
+                        remaining_inv.append(it)
+                mix_fp = gdir / f"miximage_{region}.webp"
+                if mix_fp.exists():
+                    try:
+                        mix_fp.unlink()
+                    except OSError:
+                        pass
+                meta["media_inventory"] = remaining_inv
+                meta["regions_available"] = sorted(
+                    {normalize_region(it.get("region")) for it in remaining_inv if it.get("downloaded")}
+                )
+                atomic_write_json(meta_path, meta)
+                backfill_work_metadata(ctx.paths, ctx.db, work["platform_id"], ss_id, work_key=work_key, download_missing=False)
+                return self._send_json({"ok": True, "region": region, "deleted_files": deleted_files})
 
             if path.startswith("/api/v2/works/") and path.endswith("/saves/import"):
                 if not self._check_auth(True):
@@ -1480,6 +2010,22 @@ def make_handler(ctx: ServerContext):
                 payload = body.get("data") if isinstance(body.get("data"), dict) and "game" not in body else body
                 try:
                     res = import_gamefaqs_json(ctx.paths, payload, db=ctx.db)
+                    ap_raw = ((payload.get("game") or {}).get("also_playing") or [])
+                    if isinstance(ap_raw, list) and ap_raw and res.get("key"):
+                        threading.Thread(
+                            target=resolve_also_playing_covers,
+                            kwargs={
+                                "paths": ctx.paths,
+                                "gf_key": res["key"],
+                                "download_remote": False,
+                                "persist": True,
+                                "verify_cdn": True,
+                                "force": False,
+                                "db": ctx.db,
+                                "ss_service": ctx.ss,
+                            },
+                            daemon=True,
+                        ).start()
                     return self._send_json(res, status=201)
                 except ValueError as exc:
                     return self._send_error_json(str(exc), 400)

@@ -20,27 +20,13 @@
       </div>
       <div class="topbar-right">
         <span id="health-pill" class="pill">连接中...</span>
-        <button id="btn-open-upload" class="btn btn-ghost" type="button">
-          <svg class="ico" viewBox="0 0 24 24"><path d="M12 16V4m0 0l-4 4m4-4l4 4M4 17v2a2 2 0 002 2h12a2 2 0 002-2v-2"/></svg>
-          上传 ROM
-        </button>
         <button id="btn-open-fs" class="btn btn-ghost" type="button">
           <svg class="ico" viewBox="0 0 24 24"><path d="M3 7a2 2 0 012-2h5l2 2h7a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2V7z"/></svg>
           文件管理
         </button>
-        <button id="btn-open-gf" class="btn btn-ghost" type="button">GameFAQs</button>
-        <button id="btn-open-ss-config" class="btn btn-ghost" type="button">⚙ SS 配置</button>
-        <button id="btn-lan" class="btn btn-ghost" type="button">
-          <svg class="ico" viewBox="0 0 24 24"><path d="M5 12.55a11 11 0 0114.08 0M8.53 16.11a6 6 0 016.95 0M12 20h.01"/></svg>
-          局域网
-        </button>
-        <label class="toggle-inline" title="开启后将尝试对未匹配 ROM 调用 ScreenScraper 在线刮削">
-          <input id="chk-scrape" type="checkbox" />
-          <span>在线刮削</span>
-        </label>
-        <button id="btn-scan" class="btn btn-primary" type="button">
-          <svg class="ico" viewBox="0 0 24 24"><path d="M21 12a9 9 0 11-3.2-6.9M21 3v6h-6"/></svg>
-          扫描 ROM 库
+        <button id="btn-open-settings" class="btn btn-primary" type="button">
+          <svg class="ico" viewBox="0 0 24 24"><path d="M12 15a3 3 0 100-6 3 3 0 000 6z"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 010 2.83 2 2 0 01-2.83 0l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06a1.65 1.65 0 00.33-1.82 1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06a1.65 1.65 0 001.82.33H9a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06a1.65 1.65 0 00-.33 1.82V9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"/></svg>
+          设置
         </button>
       </div>
     </header>
@@ -97,6 +83,26 @@
               </select>
               <button id="btn-scrape-platform" class="btn btn-accent btn-sm" type="button" title="仅刮削本平台尚未绑定 SS 的作品">⚡ 刮削本平台</button>
             </div>
+            <div class="list-sort-bar">
+              <label class="list-sort-field">
+                <span class="muted">一级</span>
+                <select id="sort-works-primary" class="select select-sm" title="一级排序逻辑">
+                  <option value="alpha">首字母排序</option>
+                  <option value="date_asc">首发日期 (早→晚)</option>
+                  <option value="date_desc">首发日期 (晚→早)</option>
+                  <option value="developer">开发团队</option>
+                </select>
+              </label>
+              <label class="list-sort-field">
+                <span class="muted">二级</span>
+                <select id="sort-works-secondary" class="select select-sm" title="同级相同时的二级排序逻辑">
+                  <option value="alpha">首字母排序</option>
+                  <option value="date_asc">首发日期 (早→晚)</option>
+                  <option value="date_desc">首发日期 (晚→早)</option>
+                  <option value="developer">开发团队</option>
+                </select>
+              </label>
+            </div>
             <div id="alpha-bar" class="alpha-bar"></div>
             <div id="works-list" class="works-list"></div>
           </div>
@@ -142,26 +148,24 @@
               <div id="detail-fallback-box" class="detail-fallback-box hidden"></div>
             </div>
             <div class="detail-info-col">
-              <div class="detail-badges" id="detail-badges"></div>
+              <div class="detail-hero-head">
+                <div class="detail-badges" id="detail-badges"></div>
+                <button id="btn-open-game-settings" class="btn-icon-gear" type="button" title="游戏设置" aria-label="游戏设置">
+                  <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <circle cx="12" cy="12" r="3"></circle>
+                    <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+                  </svg>
+                </button>
+              </div>
               <div class="detail-title-row">
                 <h1 id="detail-title"></h1>
-                <div id="detail-title-picker-wrap" class="detail-title-picker-wrap hidden">
-                  <label class="muted" for="detail-title-picker">显示名称</label>
-                  <select id="detail-title-picker" class="select select-sm"></select>
-                </div>
               </div>
               <p id="detail-subtitles" class="muted"></p>
               <div id="detail-specs" class="meta-grid"></div>
               <p id="detail-synopsis" class="detail-synopsis"></p>
-              <div class="detail-actions">
-                <a id="btn-download-rom" class="btn btn-primary" href="#" download>⬇ 下载当前版本</a>
+              <div id="detail-hero-actions" class="detail-actions hidden">
                 <button id="btn-scrape-work" class="btn btn-accent" type="button">⚡ 刮削此游戏 (SS)</button>
-                <button id="btn-view-raw" class="btn btn-ghost" type="button">查看 Raw JSON</button>
-                <button id="btn-audit-backfill" class="btn btn-ghost" type="button">离线审计/回填</button>
-                <a id="btn-open-gamefaqs" class="btn btn-ghost hidden" href="#" target="_blank" rel="noopener">📘 GameFAQs</a>
-                <a id="btn-open-manual" class="btn btn-ghost hidden" href="#" target="_blank" rel="noopener">查看说明书 (PDF)</a>
               </div>
-              <div id="detail-regions-bar" class="region-fetch-bar"></div>
             </div>
           </div>
         </div>
@@ -259,7 +263,10 @@
     <div class="modal-backdrop" id="lan-modal-backdrop"></div>
     <div class="modal-card">
       <div class="modal-head">
-        <h3>局域网访问与客户端接入</h3>
+        <div class="modal-head-left">
+          <button id="btn-back-lan" class="btn btn-ghost btn-sm" type="button">← 返回设置</button>
+          <h3>局域网访问与客户端接入</h3>
+        </div>
         <button id="btn-close-lan" class="btn btn-ghost" type="button">关闭</button>
       </div>
       <div id="lan-modal-body" class="modal-body">
@@ -268,78 +275,163 @@
     </div>
   </div>
 
-  <!-- ROM 上传弹窗 -->
-  <div id="upload-modal" class="modal hidden" role="dialog" aria-modal="true">
-    <div class="modal-backdrop" id="upload-modal-backdrop"></div>
-    <div class="modal-card">
+  <!-- 系统设置中心弹窗 -->
+  <div id="settings-modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-backdrop" id="settings-modal-backdrop"></div>
+    <div class="modal-card modal-wide">
       <div class="modal-head">
-        <h3>上传 ROM 到服务端</h3>
-        <button id="btn-close-upload" class="btn btn-ghost" type="button">关闭</button>
+        <h3>⚙ 系统设置与工具中心</h3>
+        <button id="btn-close-settings" class="btn btn-ghost" type="button">关闭</button>
       </div>
-      <div class="modal-body">
-        <label class="field-col">
-          <span>目标平台目录</span>
-          <select id="upload-platform-select" class="select"></select>
-        </label>
-        <label class="field-col">
-          <span>选择本地 ROM 文件（支持多选，推荐按 `英文名 [中文名][区域].ext` 命名）</span>
-          <input id="upload-file-input" class="input" type="file" multiple />
-        </label>
-        <div class="inline-row" style="justify-content: space-between;">
-          <label class="toggle-inline">
-            <input id="upload-overwrite" type="checkbox" />
-            <span>若同名则覆盖</span>
-          </label>
-          <button id="btn-start-upload" class="btn btn-primary" type="button">开始上传并刷新索引</button>
+      <div class="modal-body" style="display:flex;flex-direction:column;gap:14px;">
+        <div class="settings-scan-card">
+          <div>
+            <div style="font-weight:700;font-size:14px;margin-bottom:4px;">ROM 库扫描与自动刮削</div>
+            <div class="muted" style="font-size:12px;">增量扫描平台目录中的新增或变动 ROM；可选同步向 ScreenScraper 刮削未匹配作品。</div>
+          </div>
+          <div class="inline-row" style="flex-wrap:wrap;gap:12px;">
+            <label class="toggle-inline" title="开启后将尝试对未匹配 ROM 调用 ScreenScraper 在线刮削">
+              <input id="chk-scrape" type="checkbox" />
+              <span>在线刮削</span>
+            </label>
+            <button id="btn-scan" class="btn btn-primary" type="button">
+              <svg class="ico" viewBox="0 0 24 24"><path d="M21 12a9 9 0 11-3.2-6.9M21 3v6h-6"/></svg>
+              扫描 ROM 库
+            </button>
+          </div>
         </div>
-        <div id="upload-progress-wrap" class="hidden">
-          <div class="progress-track"><div id="upload-progress-bar" class="progress-bar"></div></div>
-          <div id="upload-progress-text" class="muted" style="margin-top:6px;">准备中...</div>
+
+        <div class="settings-grid">
+          <button id="btn-open-gf" class="settings-item-card" type="button">
+            <div class="settings-item-head">
+              <span class="settings-item-title">📘 GameFAQs 档案管理</span>
+              <span class="settings-item-arrow">进入 →</span>
+            </div>
+            <div class="muted" style="font-size:12px;line-height:1.5;">
+              批量导入 GameFAQs JSON、自动/手动关联库内作品，并整理与核验外链封面索引。
+            </div>
+          </button>
+
+          <button id="btn-open-ss-mgr" class="settings-item-card" type="button">
+            <div class="settings-item-head">
+              <span class="settings-item-title">🕹️ ScreenScraper 档案管理</span>
+              <span class="settings-item-arrow">进入 →</span>
+            </div>
+            <div class="muted" style="font-size:12px;line-height:1.5;">
+              查看与导入本地 Raw JSON 档案、核对绑定与媒体数量，并支持零配额离线回填元数据。
+            </div>
+          </button>
+
+          <button id="btn-open-mix-studio" class="settings-item-card" type="button">
+            <div class="settings-item-head">
+              <span class="settings-item-title">🎨 Miximage 调校</span>
+              <span class="settings-item-arrow">进入 →</span>
+            </div>
+            <div class="muted" style="font-size:12px;line-height:1.5;">
+              拖拽微调截图、盒装、卡带/光盘与 Logo 四图位置及锚点，实时预览列表页与展示页效果并全库重建。
+            </div>
+          </button>
+
+          <button id="btn-open-ss-config" class="settings-item-card" type="button">
+            <div class="settings-item-head">
+              <span class="settings-item-title">🔑 ScreenScraper 配置</span>
+              <span class="settings-item-arrow">进入 →</span>
+            </div>
+            <div class="muted" style="font-size:12px;line-height:1.5;">
+              管理开发者/账号凭据（写入 _server/.env）、在线检测当日配额及默认抓取区域优先级。
+            </div>
+          </button>
+
+          <button id="btn-lan" class="settings-item-card" type="button">
+            <div class="settings-item-head">
+              <span class="settings-item-title">📡 局域网访问与鉴权</span>
+              <span class="settings-item-arrow">进入 →</span>
+            </div>
+            <div class="muted" style="font-size:12px;line-height:1.5;">
+              查看 Unraid / 本机局域网访问地址，配置或切换 API 访问 Token（CORS 与移动客户端接入）。
+            </div>
+          </button>
+        </div>
+
+        <div class="settings-scan-card" style="border-color:rgba(56,189,248,0.35);background:rgba(56,189,248,0.06);">
+          <div>
+            <div style="font-weight:700;font-size:14px;margin-bottom:4px;">🔄 刷新缓存与数据索引</div>
+            <div id="settings-cache-msg" class="muted" style="font-size:12px;">清理前端图片版本号缓存、服务端内存遮罩缓存，并支持一键重建全库 Miximage。</div>
+          </div>
+          <div class="inline-row" style="flex-wrap:wrap;gap:8px;">
+            <button id="btn-refresh-cache" class="btn btn-blue btn-sm" type="button">🔄 刷新页面与图片缓存</button>
+            <button id="btn-rebuild-mix-cache" class="btn btn-ghost btn-sm" type="button">🧹 重建全部 Miximage 缓存</button>
+          </div>
         </div>
       </div>
     </div>
   </div>
 
-  <!-- 文件管理小工具弹窗 (ROMs & RetroGameLib) -->
+  <!-- 文件管理小工具弹窗 (含 ROMs、RetroGameLib 数据与上传 ROM) -->
   <div id="fs-modal" class="modal hidden" role="dialog" aria-modal="true">
     <div class="modal-backdrop" id="fs-modal-backdrop"></div>
     <div class="modal-card modal-wide">
       <div class="modal-head">
-        <div class="inline-row">
+        <div class="inline-row" style="flex-wrap:wrap;gap:10px;">
           <h3>目录文件管理</h3>
           <div class="seg-tabs">
             <button id="tab-fs-roms" class="seg-btn active" type="button">ROMs 文件夹</button>
             <button id="tab-fs-data" class="seg-btn" type="button">RetroGameLib 数据</button>
+            <button id="tab-fs-upload" class="seg-btn" type="button">⬆ 上传 ROM</button>
           </div>
         </div>
         <button id="btn-close-fs" class="btn btn-ghost" type="button">关闭</button>
       </div>
       <div class="modal-body">
-        <div class="fs-toolbar">
-          <div id="fs-breadcrumbs" class="fs-breadcrumbs"></div>
-          <div class="inline-row">
-            <input id="fs-search" class="input" type="search" placeholder="筛选当前目录..." />
-            <button id="btn-fs-mkdir" class="btn btn-ghost" type="button">+ 新建文件夹</button>
-            <label class="btn btn-accent" style="cursor:pointer;">
-              上传至此目录
-              <input id="fs-upload-input" type="file" multiple class="hidden" />
-            </label>
-            <button id="btn-fs-refresh" class="btn btn-ghost" type="button">刷新</button>
+        <div id="fs-browser-pane" style="display:flex;flex-direction:column;gap:10px;">
+          <div class="fs-toolbar">
+            <div id="fs-breadcrumbs" class="fs-breadcrumbs"></div>
+            <div class="inline-row">
+              <input id="fs-search" class="input" type="search" placeholder="筛选当前目录..." />
+              <button id="btn-fs-mkdir" class="btn btn-ghost" type="button">+ 新建文件夹</button>
+              <label class="btn btn-accent" style="cursor:pointer;">
+                上传至此目录
+                <input id="fs-upload-input" type="file" multiple class="hidden" />
+              </label>
+              <button id="btn-fs-refresh" class="btn btn-ghost" type="button">刷新</button>
+            </div>
+          </div>
+          <div id="fs-status" class="muted"></div>
+          <div class="fs-table-wrap">
+            <table class="fs-table">
+              <thead>
+                <tr>
+                  <th>名称</th>
+                  <th style="width:100px;">大小</th>
+                  <th style="width:155px;">修改时间</th>
+                  <th style="width:210px; text-align:right;">操作</th>
+                </tr>
+              </thead>
+              <tbody id="fs-tbody"></tbody>
+            </table>
           </div>
         </div>
-        <div id="fs-status" class="muted"></div>
-        <div class="fs-table-wrap">
-          <table class="fs-table">
-            <thead>
-              <tr>
-                <th>名称</th>
-                <th style="width:100px;">大小</th>
-                <th style="width:155px;">修改时间</th>
-                <th style="width:210px; text-align:right;">操作</th>
-              </tr>
-            </thead>
-            <tbody id="fs-tbody"></tbody>
-          </table>
+
+        <div id="fs-upload-pane" class="hidden" style="display:flex;flex-direction:column;gap:12px;">
+          <label class="field-col">
+            <span>目标平台目录</span>
+            <select id="upload-platform-select" class="select"></select>
+          </label>
+          <label class="field-col">
+            <span>选择本地 ROM 文件（支持多选，推荐按 `英文名 [中文名][区域].ext` 命名）</span>
+            <input id="upload-file-input" class="input" type="file" multiple />
+          </label>
+          <div class="inline-row" style="justify-content: space-between;">
+            <label class="toggle-inline">
+              <input id="upload-overwrite" type="checkbox" />
+              <span>若同名则覆盖</span>
+            </label>
+            <button id="btn-start-upload" class="btn btn-primary" type="button">开始上传并刷新索引</button>
+          </div>
+          <div id="upload-progress-wrap" class="hidden">
+            <div class="progress-track"><div id="upload-progress-bar" class="progress-bar"></div></div>
+            <div id="upload-progress-text" class="muted" style="margin-top:6px;">准备中...</div>
+          </div>
         </div>
       </div>
     </div>
@@ -350,7 +442,10 @@
     <div class="modal-backdrop" id="ss-config-modal-backdrop"></div>
     <div class="modal-card modal-wide">
       <div class="modal-head">
-        <h3>ScreenScraper 凭据、配额与默认抓取区域</h3>
+        <div class="modal-head-left">
+          <button id="btn-back-ss-config" class="btn btn-ghost btn-sm" type="button">← 返回设置</button>
+          <h3>ScreenScraper 凭据、配额与默认抓取区域</h3>
+        </div>
         <button id="btn-close-ss-config" class="btn btn-ghost" type="button">关闭</button>
       </div>
       <div class="modal-body">
@@ -429,7 +524,10 @@
     <div class="modal-backdrop" id="gf-modal-backdrop"></div>
     <div class="modal-card modal-wide">
       <div class="modal-head">
-        <h3>GameFAQs 档案导入、绑定与封面缓存</h3>
+        <div class="modal-head-left">
+          <button id="btn-back-gf" class="btn btn-ghost btn-sm" type="button">← 返回设置</button>
+          <h3>GameFAQs 档案导入、绑定与封面缓存</h3>
+        </div>
         <button id="btn-close-gf" class="btn btn-ghost" type="button">关闭</button>
       </div>
       <div class="modal-body">
@@ -458,12 +556,61 @@
               <tr>
                 <th>游戏标题</th>
                 <th style="width:95px;">平台</th>
-                <th style="width:90px;">评分</th>
+                <th style="width:105px;">JSON 版本</th>
                 <th style="width:160px;">绑定状态</th>
                 <th style="width:155px; text-align:right;">操作</th>
               </tr>
             </thead>
             <tbody id="gf-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ScreenScraper 档案管理弹窗 -->
+  <div id="ss-mgr-modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-backdrop" id="ss-mgr-modal-backdrop"></div>
+    <div class="modal-card modal-wide">
+      <div class="modal-head">
+        <div class="modal-head-left">
+          <button id="btn-back-ss-mgr" class="btn btn-ghost btn-sm" type="button">← 返回设置</button>
+          <h3>ScreenScraper 档案管理与离线回填</h3>
+        </div>
+        <button id="btn-close-ss-mgr" class="btn btn-ghost" type="button">关闭</button>
+      </div>
+      <div class="modal-body">
+        <div class="fs-toolbar">
+          <div class="inline-row">
+            <select id="ss-mgr-filter-status" class="select select-sm">
+              <option value="">全部状态</option>
+              <option value="unbound">未绑定作品</option>
+              <option value="bound">已绑定作品</option>
+            </select>
+            <input id="ss-mgr-search" class="input input-sm" type="search" placeholder="筛选游戏标题/平台/SS ID..." />
+          </div>
+          <div class="inline-row">
+            <label class="btn btn-accent btn-sm" style="cursor:pointer;">
+              导入 ScreenScraper JSON
+              <input id="ss-mgr-import-file" type="file" accept=".json,application/json" multiple class="hidden" />
+            </label>
+            <button id="btn-ss-mgr-backfill" class="btn btn-ghost btn-sm" type="button">🧱 离线回填全部</button>
+            <button id="btn-ss-mgr-refresh" class="btn btn-ghost btn-sm" type="button">刷新</button>
+          </div>
+        </div>
+        <div id="ss-mgr-status" class="muted"></div>
+        <div class="fs-table-wrap">
+          <table class="fs-table">
+            <thead>
+              <tr>
+                <th>游戏标题</th>
+                <th style="width:95px;">平台</th>
+                <th style="width:125px;">SS ID / 媒体</th>
+                <th style="width:170px;">绑定状态</th>
+                <th style="width:195px; text-align:right;">操作</th>
+              </tr>
+            </thead>
+            <tbody id="ss-mgr-tbody"></tbody>
           </table>
         </div>
       </div>
@@ -594,6 +741,314 @@
         <div class="inline-row" style="justify-content:space-between;">
           <span id="asset-upload-msg" class="muted"></span>
           <button id="btn-upload-asset" class="btn btn-blue" type="button">确认上传/替换</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 单作品游戏设置弹窗 -->
+  <div id="game-settings-modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-backdrop" id="game-settings-modal-backdrop"></div>
+    <div class="modal-card modal-wide">
+      <div class="modal-head">
+        <h3 id="gs-modal-title">⚙ 游戏设置</h3>
+        <button id="btn-close-game-settings" class="btn btn-ghost" type="button">关闭</button>
+      </div>
+      <div class="modal-body gs-modal-body">
+        <div class="gs-section">
+          <div class="gs-section-head">
+            <h4>显示名称与数据工具</h4>
+            <div id="detail-title-picker-wrap" class="detail-title-picker-wrap hidden">
+              <label class="muted" for="detail-title-picker">显示名称</label>
+              <select id="detail-title-picker" class="select select-sm"></select>
+            </div>
+          </div>
+          <div class="detail-actions">
+            <button id="btn-gs-scrape" class="btn btn-accent" type="button">⚡ 刮削 / 重抓此游戏 (SS)</button>
+            <button id="btn-view-raw" class="btn btn-ghost" type="button">查看 Raw JSON</button>
+            <button id="btn-audit-backfill" class="btn btn-ghost" type="button">离线审计/回填</button>
+            <a id="btn-open-gamefaqs" class="btn btn-ghost hidden" href="#" target="_blank" rel="noopener">📘 打开 GameFAQs</a>
+            <a id="btn-open-manual" class="btn btn-ghost hidden" href="#" target="_blank" rel="noopener">查看说明书 (PDF)</a>
+          </div>
+        </div>
+
+        <div class="gs-section">
+          <div class="gs-section-head">
+            <h4>地区元数据管理（增删改查）</h4>
+          </div>
+          <div id="detail-regions-bar" class="gs-regions-box"></div>
+        </div>
+
+        <div class="gs-section">
+          <div class="gs-section-head">
+            <h4>多版本 / 多碟合并与拆除</h4>
+          </div>
+          <div id="gs-releases-manage" class="gs-releases-box"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Miximage 四图布局调校与实机应用效果预览工作室 -->
+  <div id="mix-studio-modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-backdrop" id="mix-studio-modal-backdrop"></div>
+    <div class="modal-card modal-xl">
+      <div class="modal-head">
+        <div class="inline-row" style="flex-wrap:wrap; gap:10px;">
+          <button id="btn-back-mix-studio" class="btn btn-ghost btn-sm" type="button">← 返回设置</button>
+          <h3>🎨 Miximage 四图位置调校工作室</h3>
+          <span class="pill">画布 960 × 720</span>
+        </div>
+        <div class="inline-row" style="flex-wrap:wrap; gap:8px;">
+          <button id="btn-mix-copy-json" class="btn btn-ghost btn-sm" type="button">📋 复制参数 JSON</button>
+          <button id="btn-mix-reset" class="btn btn-ghost btn-sm" type="button">↩ 恢复默认</button>
+          <button id="btn-mix-save" class="btn btn-accent btn-sm" type="button">💾 保存布局</button>
+          <button id="btn-mix-save-platform" class="btn btn-blue btn-sm" type="button" title="将当前画布参数单独保存为所选平台的专属布局（不覆盖全局默认）">🎯 保存平台布局</button>
+          <button id="btn-mix-save-rebuild" class="btn btn-primary btn-sm" type="button">⚡ 保存并重制 Miximage</button>
+          <button id="btn-close-mix-studio" class="btn btn-ghost btn-sm" type="button">关闭</button>
+        </div>
+      </div>
+
+      <div class="modal-body mix-studio-body">
+        <div class="mix-toolbar">
+          <div class="inline-row" style="flex-wrap:wrap; gap:8px;">
+            <span class="muted" style="font-size:12px;">测试样本：</span>
+            <select id="mix-sample-game" class="select select-sm" style="max-width:260px;"></select>
+            <select id="mix-sample-region" class="select select-sm" style="width:90px;">
+              <option value="wor">wor</option>
+              <option value="jp">jp</option>
+              <option value="us">us</option>
+              <option value="eu">eu</option>
+            </select>
+            <button id="btn-mix-load-sample" class="btn btn-ghost btn-sm" type="button">加载样本</button>
+            <span class="muted" style="font-size:12px;margin-left:6px;">占位比例样板：</span>
+            <button class="btn btn-ghost btn-sm mix-mock-btn" type="button" data-mock="fc">FC 横盒+卡带</button>
+            <button class="btn btn-ghost btn-sm mix-mock-btn" type="button" data-mock="ps2">PS2 竖盒+光盘</button>
+            <button class="btn btn-ghost btn-sm mix-mock-btn" type="button" data-mock="gba">GBA 方盒+卡带</button>
+          </div>
+          <div class="inline-row" style="flex-wrap:wrap; gap:8px;">
+            <span class="muted" style="font-size:12px;">布局预设：</span>
+            <select id="mix-preset-select" class="select select-sm">
+              <option value="">-- 选择预设方案 --</option>
+              <option value="default">系统默认（左盒右卡居中截图）</option>
+              <option value="compact_square">1:1 展示框平衡（左右收拢）</option>
+              <option value="centered_logo">居中 Logo + 宽大实机截图</option>
+              <option value="showcase_bigbox">大盒装突出（左侧放大盒装）</option>
+            </select>
+            <div class="inline-row" style="gap:6px;margin-left:auto;flex-wrap:wrap;">
+              <span class="muted" style="font-size:12px;">重制范围：</span>
+              <select id="mix-rebuild-platform" class="select select-sm" style="max-width:210px;" title="选择按单个平台或全部平台重制 Miximage">
+                <option value="">全部平台</option>
+              </select>
+              <button id="btn-mix-rebuild-only" class="btn btn-blue btn-sm" type="button" title="直接按服务端已保存的规则与平台专属布局重制所选范围 Miximage">🔄 重制所选平台</button>
+            </div>
+          </div>
+          <div class="mix-toolbar-rules">
+            <label class="toggle-inline" style="font-size:12px;" title="开启后按盒型、截图方向与掌机类型自动匹配 6 类合并布局规则">
+              <input id="chk-mix-profiles-enabled" type="checkbox" />
+              <span>启用 6 类智能场景合并规则</span>
+            </label>
+            <div class="inline-row" style="gap:6px;">
+              <span class="muted" style="font-size:12px;">当前编辑规则：</span>
+              <select id="mix-profile-select" class="select select-sm" style="max-width:240px;">
+                <option value="default">全局统一默认规则 (default)</option>
+              </select>
+              <button id="btn-mix-clear-platform" class="btn btn-ghost btn-sm hidden" type="button" title="移除该平台专属布局，改回使用智能规则/全局默认">🗑 移除平台专属</button>
+            </div>
+            <span id="mix-matched-badge" class="tag" style="font-size:11px;">场景识别中</span>
+            <button id="btn-mix-jump-matched" class="btn btn-ghost btn-sm" type="button" title="切换到当前样本命中的合并规则进行编辑">定位到命中规则</button>
+            <div class="inline-row" style="gap:6px;margin-left:auto;">
+              <span class="muted" style="font-size:12px;" id="mix-plat-aspect-label">本平台截图比例：</span>
+              <select id="mix-platform-aspect-select" class="select select-sm">
+                <option value="">跟随规则设置</option>
+                <option value="4:3">强制 4:3 (CRT)</option>
+                <option value="8:7">强制 8:7 (FC/SFC 原始像素)</option>
+                <option value="3:2">强制 3:2 (GBA)</option>
+                <option value="10:9">强制 10:9 (GB/GBC)</option>
+                <option value="16:9">强制 16:9</option>
+                <option value="3:4">强制 3:4 (街机竖屏)</option>
+                <option value="1:1">强制 1:1</option>
+              </select>
+            </div>
+          </div>
+        </div>
+
+        <div class="mix-studio-grid">
+          <!-- 左列：交互画布 / 实机应用效果 / PIL 对比 -->
+          <div class="mix-stage-col">
+            <div class="mix-stage-head">
+              <div class="seg-tabs">
+                <button id="tab-mix-editor" class="seg-btn active" type="button">🎛 拖拽画布调校</button>
+                <button id="tab-mix-real" class="seg-btn" type="button">📺 实际应用效果预览</button>
+                <button id="tab-mix-pil" class="seg-btn" type="button">🖼 PIL 实机渲染</button>
+              </div>
+              <div class="inline-row" style="flex-wrap:wrap; gap:10px; font-size:12px;">
+                <select id="mix-canvas-bg" class="select select-sm">
+                  <option value="checker">透明棋盘底</option>
+                  <option value="gray">浅灰显影底（看阴影）</option>
+                  <option value="dark">深色舞台底</option>
+                  <option value="fanart">Fanart 模糊底</option>
+                </select>
+                <label class="toggle-inline"><input id="chk-mix-guides" type="checkbox" checked /><span>辅助线与 1:1 框</span></label>
+                <label class="toggle-inline"><input id="chk-mix-boxes" type="checkbox" checked /><span>图层边框</span></label>
+                <button id="btn-mix-render-pil" class="btn btn-blue btn-sm" type="button">▶ 生成 PIL 实图</button>
+              </div>
+            </div>
+
+            <!-- Tab 1: Canvas 交互拖拽画布 -->
+            <div id="mix-panel-editor" class="mix-panel-view">
+              <div class="mix-canvas-wrap bg-checker" id="mix-canvas-wrap">
+                <canvas id="mix-canvas" width="960" height="720"></canvas>
+              </div>
+              <div id="mix-canvas-hint" class="muted" style="font-size:12px; margin-top:6px;">
+                提示：可在画布上直接拖拽任意图层移动位置，拖动右下角橙色圆点可实时缩放最大尺寸（max_w / max_h）。
+              </div>
+            </div>
+
+            <!-- Tab 2: 实际应用效果预览 (列表页 + 展示页) -->
+            <div id="mix-panel-real" class="mix-panel-view hidden">
+              <div class="mix-real-bar">
+                <span class="muted" style="font-size:12px;">以下完全按 RetroGameLib 真实容器比例与背景样式渲染当前调整效果：</span>
+                <label class="toggle-inline" style="font-size:12px;">
+                  <input id="chk-mix-real-pil" type="checkbox" />
+                  <span>使用后端 PIL 精确渲染（勾选后自动请求服务端合成）</span>
+                </label>
+              </div>
+              <div class="mix-real-cards">
+                <div class="mix-real-card">
+                  <div class="mix-real-card-title">场景 A · 单平台列表页右侧舞台（宽屏 `.preview-stage`）</div>
+                  <div class="mix-mock-list-stage">
+                    <div id="mix-real-fanart-a" class="preview-fanart"></div>
+                    <div class="preview-stage" style="min-height:240px;">
+                      <div class="preview-visual">
+                        <img id="mix-real-img-a" class="preview-miximage" alt="Miximage Preview List" />
+                      </div>
+                    </div>
+                    <div class="preview-meta" style="padding:10px 14px;">
+                      <div class="meta-title-row" style="margin-bottom:4px;">
+                        <h2 id="mix-real-title-a" style="font-size:15px;">示例游戏标题</h2>
+                        <span class="btn btn-accent btn-sm">进入展示页 →</span>
+                      </div>
+                      <div id="mix-real-sub-a" class="muted" style="font-size:11px;">FC · Nintendo · 1985</div>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="mix-real-card">
+                  <div class="mix-real-card-title">场景 B · 游戏展示页左上角封面（340×340 1:1 `.detail-miximage`）</div>
+                  <div class="mix-mock-detail-hero">
+                    <div id="mix-real-fanart-b" class="detail-fanart"></div>
+                    <div class="mix-mock-detail-inner">
+                      <div class="mix-mock-detail-box">
+                        <img id="mix-real-img-b" class="detail-miximage" alt="Miximage Preview Detail" />
+                      </div>
+                      <div class="mix-mock-detail-info">
+                        <div class="detail-badges" style="margin-bottom:6px;">
+                          <span class="tag" id="mix-real-plat-b">FC</span>
+                          <span class="tag">Artbook Miximage</span>
+                        </div>
+                        <div id="mix-real-title-b" style="font-size:18px;font-weight:700;margin-bottom:6px;">示例游戏标题</div>
+                        <div class="muted" style="font-size:12px;line-height:1.5;">
+                          检验 1:1 正方形框内盒装、卡带/光盘、截图与 Logo 的视觉重心、留白比例与左右平衡度。
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Tab 3: PIL 实机渲染 -->
+            <div id="mix-panel-pil" class="mix-panel-view hidden">
+              <div class="mix-canvas-wrap bg-checker" id="mix-pil-wrap">
+                <img id="mix-pil-img" class="mix-pil-img hidden" alt="PIL Miximage" />
+                <div id="mix-pil-empty" class="muted">点击右上「▶ 生成 PIL 实图」调用 Python Pillow 执行真实合成与高斯模糊阴影渲染</div>
+              </div>
+              <div id="mix-pil-meta" class="muted" style="font-size:12px;margin-top:6px;"></div>
+            </div>
+          </div>
+
+          <!-- 右列：图层切换与精调参数 -->
+          <div class="mix-inspector-col">
+            <div class="mix-inspector-section">
+              <div class="sw-col-head">
+                <span>图层选择与叠加顺序 (Z-Index)</span>
+                <span class="muted" style="font-weight:400;">点击选中调试</span>
+              </div>
+              <div id="mix-layer-cards" class="mix-layer-cards"></div>
+            </div>
+
+            <div class="mix-inspector-section">
+              <div class="sw-col-head">
+                <span id="mix-active-layer-title">当前图层参数</span>
+                <label class="btn btn-ghost btn-sm" style="cursor:pointer;">
+                  替换测试图
+                  <input id="mix-layer-upload" type="file" accept="image/*" class="hidden" />
+                </label>
+              </div>
+
+              <div class="mix-anchor-row">
+                <div>
+                  <div class="muted" style="font-size:11px;margin-bottom:4px;">对齐锚点（切换自动保持原位置）</div>
+                  <div id="mix-anchor-grid" class="mix-anchor-grid"></div>
+                </div>
+                <div class="mix-quick-align">
+                  <div class="muted" style="font-size:11px;margin-bottom:4px;">快速对齐</div>
+                  <div class="mix-quick-btns">
+                    <button id="btn-mix-center-x" class="btn btn-ghost btn-sm" type="button">水平居中</button>
+                    <button id="btn-mix-center-y" class="btn btn-ghost btn-sm" type="button">垂直居中</button>
+                    <button id="btn-mix-sync-shadow" class="btn btn-ghost btn-sm" type="button" title="把本层的阴影深浅/模糊/偏移同步到所有 4 层">阴影同步全层</button>
+                    <button id="btn-mix-reset-layer" class="btn btn-ghost btn-sm" type="button">重置本层</button>
+                  </div>
+                </div>
+              </div>
+
+              <div id="mix-screenshot-extras" class="mix-screenshot-extras">
+                <div class="mix-extras-grid">
+                  <label class="mix-ctrl-item">
+                    <span>去黑边（护 4:3 内 16:9）</span>
+                    <select id="mix-crop-mode" class="select select-sm">
+                      <option value="smart">智能去黑边（保 16:9 宽银幕）</option>
+                      <option value="off">关闭去黑边</option>
+                      <option value="all">强制裁掉全部黑边</option>
+                    </select>
+                  </label>
+                  <label class="mix-ctrl-item">
+                    <span>截图画面比例</span>
+                    <select id="mix-aspect-mode" class="select select-sm">
+                      <option value="auto">原图比例 (auto)</option>
+                      <option value="4:3">4:3 (CRT 标准)</option>
+                      <option value="8:7">8:7 (FC/SFC 原始)</option>
+                      <option value="3:2">3:2 (GBA)</option>
+                      <option value="10:9">10:9 (GB/GBC)</option>
+                      <option value="16:9">16:9 (宽屏)</option>
+                      <option value="3:4">3:4 (街机竖屏)</option>
+                      <option value="1:1">1:1 (正方)</option>
+                    </select>
+                  </label>
+                  <label class="mix-ctrl-item">
+                    <span>边框遮罩样式</span>
+                    <select id="mix-mask-preset" class="select select-sm"></select>
+                  </label>
+                  <div class="mix-ctrl-item">
+                    <span>自定义遮罩 &amp; 边框色</span>
+                    <div class="inline-row" style="gap:6px;">
+                      <input id="mix-border-color" type="color" value="#ffffff" title="默认遮罩边框颜色" style="width:30px;height:26px;padding:0;border:1px solid var(--border);background:none;border-radius:4px;cursor:pointer;" />
+                      <button id="btn-mix-bezel-ss" class="btn btn-blue btn-sm" type="button" title="从 ScreenScraper 在线拉取当前平台的系统 bezel-4-3 真实遮罩">🌐 SS拉取</button>
+                      <label class="btn btn-ghost btn-sm" style="cursor:pointer;flex:1;justify-content:center;">
+                        上传PNG
+                        <input id="mix-bezel-upload" type="file" accept="image/png" class="hidden" />
+                      </label>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div id="mix-controls-grid" class="mix-controls-grid"></div>
+            </div>
+
+            <div id="mix-studio-status" class="audit-box" style="margin-top:auto;">就绪</div>
+          </div>
         </div>
       </div>
     </div>

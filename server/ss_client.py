@@ -1,6 +1,7 @@
 """ScreenScraper API 客户端与工作台格式落盘器（raw JSON + 分区域 media + metadata.json）。"""
 from __future__ import annotations
 
+import io
 import os
 import re
 import tempfile
@@ -914,4 +915,70 @@ class ScreenScraperService:
             "asset": entry,
             "regions_available": regions_avail,
             "media_inventory": inv,
+        }
+
+    def fetch_system_bezel(
+        self,
+        platform_id: str,
+        *,
+        bezel_type: str = "bezel-4-3",
+        preferred_regions: Sequence[str] = ("wor", "jp", "us", "eu"),
+    ) -> Dict[str, Any]:
+        """从 ScreenScraper systemesListe.php 拉取指定平台的真实系统边框遮罩 (RGBA PNG)。"""
+        pid = str(platform_id or "").strip().lower()
+        sys_id = PLATFORM_CATALOG.get(pid, {}).get("ss_id")
+        if not sys_id:
+            return {"ok": False, "error": f"平台 {pid} 未映射 ScreenScraper systemeid"}
+
+        creds = load_ss_credentials(self.paths)
+        if not (creds.get("devid") and creds.get("devpassword")):
+            return {"ok": False, "error": "ScreenScraper 凭据未配置"}
+
+        systemes = getattr(self, "_systems_cache", None)
+        if not isinstance(systemes, list):
+            params = {**creds, "output": "json"}
+            res = self._get_with_retry(f"{API_BASE_URL}/systemesListe.php", params=params)
+            if not res.ok:
+                return {"ok": False, "error": f"ScreenScraper systemesListe 请求失败 ({res.status_code})"}
+            systemes = (res.json().get("response") or {}).get("systemes") or []
+            self._systems_cache = systemes
+
+        target_sys = next((s for s in systemes if str(s.get("id")) == str(sys_id)), None)
+        if not target_sys:
+            return {"ok": False, "error": f"ScreenScraper 未找到 systemeid={sys_id}"}
+
+        cands = [m for m in (target_sys.get("medias") or []) if m.get("type") == bezel_type]
+        if not cands and bezel_type != "bezel-16-9":
+            cands = [m for m in (target_sys.get("medias") or []) if m.get("type") == "bezel-16-9"]
+        if not cands:
+            return {"ok": False, "error": f"ScreenScraper 平台 {pid} (#{sys_id}) 暂无 bezel 遮罩资源"}
+
+        chosen = None
+        for r in preferred_regions:
+            chosen = next((m for m in cands if normalize_region(m.get("region")) == r), None)
+            if chosen:
+                break
+        chosen = chosen or cands[0]
+        url = str(chosen.get("url") or "").strip()
+        if not url:
+            return {"ok": False, "error": "遮罩下载 URL 为空"}
+
+        # 若缓存里的 URL 凭据过期或缺失，确保带最新 devid/ssid
+        dl_res = requests.get(url, timeout=API_TIMEOUT)
+        if not dl_res.ok:
+            return {"ok": False, "error": f"下载遮罩失败 (HTTP {dl_res.status_code})"}
+
+        bdir = self.paths.server_dir / "bezels"
+        bdir.mkdir(parents=True, exist_ok=True)
+        out_name = f"ss_{pid}.png"
+        out_fp = bdir / out_name
+        with Image.open(io.BytesIO(dl_res.content)) as im:
+            im.convert("RGBA").save(out_fp, format="PNG", optimize=True)
+
+        return {
+            "ok": True,
+            "bezel_id": f"custom:{out_name}",
+            "platform_id": pid,
+            "bezel_type": chosen.get("type"),
+            "region": normalize_region(chosen.get("region")),
         }

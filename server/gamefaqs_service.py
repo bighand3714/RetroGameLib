@@ -61,6 +61,20 @@ AP_LIBRETRO_SPECS: Dict[str, Dict[str, Any]] = {
     "NGPC": {"local_dir": "ngpc", "repos": ["SNK_-_Neo_Geo_Pocket_Color"]},
     "WS": {"local_dir": "wonderswan", "repos": ["Bandai_-_WonderSwan"]},
     "WSC": {"local_dir": "wonderswancolor", "repos": ["Bandai_-_WonderSwan_Color"]},
+    "PCECD": {"local_dir": "pcenginecd", "repos": ["NEC_-_PC_Engine_CD_-_TurboGrafx-CD", "NEC_-_PC_Engine_-_TurboGrafx_16"]},
+    "PC-ENGINE CD": {"local_dir": "pcenginecd", "repos": ["NEC_-_PC_Engine_CD_-_TurboGrafx-CD", "NEC_-_PC_Engine_-_TurboGrafx_16"]},
+    "SEGACD": {"local_dir": "segacd", "repos": ["Sega_-_Mega-CD_-_Sega_CD", "Sega_-_Mega_Drive_-_Genesis"]},
+    "SEGA CD": {"local_dir": "segacd", "repos": ["Sega_-_Mega-CD_-_Sega_CD", "Sega_-_Mega_Drive_-_Genesis"]},
+    "NEOGEO": {"local_dir": "neogeo", "repos": ["SNK_-_Neo_Geo"]},
+    "ARCADE": {"local_dir": "arcade", "repos": ["MAME"]},
+    "MAME": {"local_dir": "arcade", "repos": ["MAME"]},
+    "FBNEO": {"local_dir": "fbneo", "repos": ["FBNeo_-_Arcade_Games", "MAME"]},
+    "XBOX": {"local_dir": "xbox", "repos": ["Microsoft_-_Xbox"]},
+    "XB": {"local_dir": "xbox", "repos": ["Microsoft_-_Xbox"]},
+    "X360": {"local_dir": "xbox360", "repos": ["Microsoft_-_Xbox_360"]},
+    "XBOX 360": {"local_dir": "xbox360", "repos": ["Microsoft_-_Xbox_360"]},
+    "DOS": {"local_dir": "dos", "repos": ["DOS"]},
+    "PC": {"local_dir": "dos", "repos": ["DOS"]},
 }
 
 # 统一将外部平台别名映射到 PLATFORM_CATALOG 标准 platform_id
@@ -554,7 +568,7 @@ def _infer_release_row_platform(rel: Dict[str, Any], default_plat: str = "", def
 
 
 def normalize_gamefaqs_payload_releases(payload: Dict[str, Any]) -> Dict[str, Any]:
-    """过滤 GameFAQs release_data 仅保留抓取平台条目，并提取 other_platforms 列表。"""
+    """保留全量 release_data 并为每条标注对应平台，同时提取 other_platforms 列表。"""
     if not isinstance(payload, dict):
         return payload
     game_obj = payload.get("game")
@@ -586,23 +600,25 @@ def normalize_gamefaqs_payload_releases(payload: Dict[str, Any]) -> Dict[str, An
             _add_other(str(plat_lbl))
 
     raw_releases = game_obj.get("release_data") or []
-    kept_releases: List[Dict[str, Any]] = []
+    enriched_releases: List[Dict[str, Any]] = []
     if isinstance(raw_releases, list):
         for rel in raw_releases:
             if not isinstance(rel, dict):
                 continue
             inferred_canon, inferred_lbl = _infer_release_row_platform(rel, default_plat=cur_raw, default_canon=cur_canon)
+            row = dict(rel)
             if inferred_canon and cur_canon and not platforms_compatible(inferred_canon, cur_canon):
                 _add_other(inferred_lbl or inferred_canon.upper())
-                continue
-            row = dict(rel)
-            if cur_raw and not row.get("platform"):
-                row["platform"] = cur_raw
-            kept_releases.append(row)
+                row["platform"] = str(inferred_lbl or rel.get("platform") or inferred_canon.upper()).strip()
+                row["canon_platform"] = inferred_canon
+            else:
+                row["platform"] = str(rel.get("platform") or inferred_lbl or cur_raw).strip()
+                row["canon_platform"] = inferred_canon or cur_canon or normalize_gf_platform(row["platform"])
+            enriched_releases.append(row)
 
     out = dict(payload)
     out_game = dict(game_obj)
-    out_game["release_data"] = kept_releases
+    out_game["release_data"] = enriched_releases
     out_game["other_platforms"] = sorted(other_map.values(), key=lambda x: x.lower())
     out["game"] = out_game
     return out
@@ -700,6 +716,42 @@ def save_gamefaqs_cover(
     }
 
 
+LATEST_GF_SCRIPT_VERSION = "0.1.6"
+
+
+def _parse_semver_tuple(ver: Any) -> Tuple[int, ...]:
+    s = str(ver or "").strip().lstrip("vV")
+    if not s:
+        return ()
+    parts: List[int] = []
+    for tok in re.split(r"[.\-_]", s):
+        m = re.match(r"^(\d+)", tok)
+        if not m:
+            break
+        parts.append(int(m.group(1)))
+    return tuple(parts)
+
+
+def _extract_gf_script_version(data: Dict[str, Any]) -> str:
+    hdr = data.get("header") if isinstance(data.get("header"), dict) else {}
+    return str(hdr.get("script_version") or hdr.get("version") or data.get("script_version") or "").strip()
+
+
+def _is_gf_version_outdated(ver_str: str) -> bool:
+    if not ver_str:
+        return True
+    if ver_str == "9.0":
+        return False
+    cur = _parse_semver_tuple(ver_str)
+    latest = _parse_semver_tuple(LATEST_GF_SCRIPT_VERSION)
+    if not cur or not latest:
+        return True
+    max_len = max(len(cur), len(latest))
+    cur_p = cur + (0,) * (max_len - len(cur))
+    lat_p = latest + (0,) * (max_len - len(latest))
+    return cur_p < lat_p
+
+
 def list_gamefaqs_entries(
     paths: ServerPaths,
     *,
@@ -740,6 +792,8 @@ def list_gamefaqs_entries(
         cov = _find_cover_for_key(paths, key, gf_id)
         remote_cov = _pick_non_cf_cover_url(game, data.get("header") if isinstance(data.get("header"), dict) else None)
         also_playing = game.get("also_playing") or stats.get("also_playing") or []
+        hdr = data.get("header") if isinstance(data.get("header"), dict) else {}
+        ver_str = _extract_gf_script_version(data)
         items.append({
             "key": key,
             "filename": fp.name,
@@ -755,9 +809,26 @@ def list_gamefaqs_entries(
             "cover_url": f"/gamefaqs-cover/{cov.name}" if cov else (remote_cov or None),
             "bound": is_bound,
             "mapping": mapping,
-            "game_url": str((data.get("header") or {}).get("game_url") or ""),
+            "script_version": ver_str,
+            "is_outdated": _is_gf_version_outdated(ver_str),
+            "scraped_at": str(hdr.get("scraped_at") or "").strip(),
+            "game_url": str(hdr.get("game_url") or ""),
         })
     return items
+
+
+_CJK_RE = re.compile(r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af]")
+
+
+def _clean_search_title(raw: str) -> str:
+    s = str(raw or "").strip()
+    if not s:
+        return ""
+    s = re.sub(r"^Z+\s*\([^)]*\)\s*:?\s*", "", s, flags=re.IGNORECASE).strip()
+    if re.match(r"^\[bios\]", s, flags=re.IGNORECASE):
+        return ""
+    s = re.sub(r"\s+:\s+", ": ", s).strip()
+    return s
 
 
 def list_pending_works_for_gamefaqs(
@@ -768,7 +839,7 @@ def list_pending_works_for_gamefaqs(
     include_outdated: bool = True,
     limit: int = 300,
 ) -> Dict[str, Any]:
-    """返回本地已刮削 SS 但尚未绑定/或旧版待升级 GameFAQs 的作品队列（供油猴脚本直连拉取/自动绑定）。"""
+    """返回本地已刮削 SS 但尚未绑定/或旧版待升级 GameFAQs 的作品队列（优先英文查询名，供油猴脚本直连拉取/自动绑定）。"""
     if db is None:
         return {"ok": True, "total_local_games": 0, "missing_count": 0, "outdated_count": 0, "items": []}
 
@@ -779,11 +850,23 @@ def list_pending_works_for_gamefaqs(
                 "FROM works WHERE ss_game_id != '' AND platform_id = ? ORDER BY sort_title",
                 (platform_filter,),
             ).fetchall()
+            rel_rows = conn.execute(
+                "SELECT work_key, title_en FROM releases WHERE platform_id = ?",
+                (platform_filter,),
+            ).fetchall()
         else:
             rows = conn.execute(
                 "SELECT work_key, platform_id, ss_game_id, gamefaqs_key, gamefaqs_id, title_en, title_jp, title_zh "
                 "FROM works WHERE ss_game_id != '' ORDER BY platform_id, sort_title",
             ).fetchall()
+            rel_rows = conn.execute("SELECT work_key, title_en FROM releases").fetchall()
+
+    rom_en_by_work: Dict[str, List[str]] = {}
+    for rr in rel_rows:
+        wk = str(rr["work_key"] or "")
+        ren = str(rr["title_en"] or "").strip()
+        if wk and ren:
+            rom_en_by_work.setdefault(wk, []).append(ren)
 
     total_local = len(rows)
     missing_count = 0
@@ -807,12 +890,8 @@ def list_pending_works_for_gamefaqs(
                 status = "missing"
                 missing_count += 1
             elif include_outdated:
-                ver = str((gf_data.get("header") or {}).get("script_version") or "0")
-                try:
-                    is_old = float(ver) < 0.10 and ver != "9.0"
-                except ValueError:
-                    is_old = False
-                if is_old:
+                ver = _extract_gf_script_version(gf_data)
+                if _is_gf_version_outdated(ver):
                     status = "outdated"
                     outdated_count += 1
                     existing_url = str((gf_data.get("header") or {}).get("game_url") or "")
@@ -820,15 +899,30 @@ def list_pending_works_for_gamefaqs(
         if not status:
             continue
         if len(items) < max(1, int(limit or 300)):
-            title_en = str(r["title_en"] or "").strip()
-            title_jp = str(r["title_jp"] or "").strip()
-            title_zh = str(r["title_zh"] or "").strip()
-            search_titles = [t for t in (title_en, title_jp) if t]
+            wk = str(r["work_key"])
+            raw_en = str(r["title_en"] or "").strip()
+            raw_jp = str(r["title_jp"] or "").strip()
+            raw_zh = str(r["title_zh"] or "").strip()
+
+            cands_raw = [raw_en, *rom_en_by_work.get(wk, []), raw_jp]
+            search_titles: List[str] = []
+            for cand in cands_raw:
+                cleaned = _clean_search_title(cand)
+                cleaned = re.sub(r"\s*\([^)]*\)\s*", " ", cleaned).strip()
+                cleaned = re.sub(r"\s+", " ", cleaned)
+                if not cleaned or _CJK_RE.search(cleaned):
+                    continue
+                if cleaned not in search_titles:
+                    search_titles.append(cleaned)
+
+            primary_en = search_titles[0] if search_titles else _clean_search_title(raw_en)
             items.append({
-                "work_key": r["work_key"],
+                "work_key": wk,
                 "platform": pid,
                 "screenscraper_id": ss_id,
-                "title": title_zh or title_en or title_jp or ss_id,
+                "title": primary_en or raw_zh or raw_jp or ss_id,
+                "title_en": primary_en,
+                "title_zh": raw_zh,
                 "search_titles": search_titles,
                 "gf_platforms": GF_PLATFORM_SLUGS.get(pid, [pid]),
                 "status": status,
@@ -1041,7 +1135,7 @@ def _ap_strip_accents(text: str) -> str:
 def _ap_norm_title(text: str) -> str:
     s = _ap_strip_accents(text).lower()
     s = re.sub(r"\(.*?\)|\[.*?\]", " ", s)
-    for rom, num in [("viii", "8"), ("vii", "7"), ("vi", "6"), ("iv", "4"), ("iii", "3"), ("ii", "2")]:
+    for rom, num in [("viii", "8"), ("vii", "7"), ("vi", "6"), ("ix", "9"), ("iv", "4"), ("iii", "3"), ("ii", "2"), ("x", "10")]:
         s = re.sub(rf"\b{rom}\b", num, s)
     s = s.replace("&", " and ")
     s = re.sub(r"^(?:the|a|an)\s+", "", s.strip())
@@ -1081,21 +1175,24 @@ def _ap_build_title_variants(raw_title: str) -> List[str]:
             push(hyphen)
             if hyphen != cand:
                 push(cand)
+            camel_split = re.sub(r"([a-z])([A-Z])", r"\1 \2", hyphen)
+            if camel_split != hyphen:
+                push(camel_split)
     return variants
 
 
-def _ap_build_libretro_candidates(plat_code: str, titles: List[str], region: str = "jp", limit: int = 12) -> List[str]:
+def _ap_build_libretro_candidates(plat_code: str, titles: List[str], region: str = "jp", limit: int = 18) -> List[str]:
     spec = AP_LIBRETRO_SPECS.get(str(plat_code or "").upper().strip())
     if not spec:
         return []
     repos = spec.get("repos") or []
     reg = str(region or "jp").lower()
     if reg == "jp":
-        tags = ["(Japan)", "(Japan, USA) (En,Ja)", "(Japan, USA)", "(World) (Ja)", "(World)"]
+        tags = ["(Japan)", "(Japan, USA) (En,Ja)", "(Japan, USA)", "(World) (Ja)", "(World)", ""]
     elif reg == "eu":
-        tags = ["(Europe)", "(USA, Europe)", "(World)"]
+        tags = ["(Europe)", "(USA, Europe)", "(World)", ""]
     else:
-        tags = ["(USA)", "(USA, Europe)", "(Japan, USA)", "(World)"]
+        tags = ["(USA)", "(USA, Europe)", "(Japan, USA)", "(World)", ""]
 
     urls: List[str] = []
     seen = set()
@@ -1105,7 +1202,8 @@ def _ap_build_libretro_candidates(plat_code: str, titles: List[str], region: str
             clean = re.sub(r"\s+", " ", clean).strip()
             for repo in repos:
                 for tag in tags:
-                    fn = urllib.parse.quote(f"{clean} {tag}.png", safe="")
+                    name_part = f"{clean} {tag}" if tag else clean
+                    fn = urllib.parse.quote(f"{name_part}.png", safe="")
                     u = f"https://cdn.jsdelivr.net/gh/libretro-thumbnails/{repo}@master/Named_Boxarts/{fn}"
                     if u not in seen:
                         seen.add(u)
@@ -1193,6 +1291,102 @@ def _ap_search_local_media(paths: ServerPaths, plat_code: str, target_norm: str)
                     break
         if local_covers or titles_map:
             return {"titles": titles_map, "local_covers": local_covers}
+    return None
+
+
+def _ap_pick_best_ss_jeu(jeux: List[Dict[str, Any]], title: str) -> Optional[Dict[str, Any]]:
+    """按标题相似度挑选最匹配的 ScreenScraper 候选游戏，跳过明显 hack/bootleg 错配并提取 box-2D 封面。"""
+    t_norm = _ap_norm_title(title)
+    if not jeux or not t_norm:
+        return None
+    title_l = str(title or "").lower()
+    noise_re = re.compile(r"\b(?:hack|homebrew|proto|beta|demo|bootleg|pirate|translation)\b", re.IGNORECASE)
+    title_has_noise = bool(noise_re.search(title_l))
+
+    best_item: Optional[Dict[str, Any]] = None
+    best_score = -1
+    for jeu in jeux:
+        if not isinstance(jeu, dict):
+            continue
+        noms = jeu.get("noms") or []
+        nom_texts = [str(n.get("text") or "") for n in noms if isinstance(n, dict) and n.get("text")]
+        if jeu.get("nom"):
+            nom_texts.append(str(jeu["nom"]))
+
+        item_score = -1
+        for nt in nom_texts:
+            nn = _ap_norm_title(nt)
+            if not nn:
+                continue
+            if nn == t_norm:
+                item_score = max(item_score, 120)
+            elif nn in t_norm or t_norm in nn:
+                diff = abs(len(nn) - len(t_norm))
+                item_score = max(item_score, 75 - min(55, diff))
+        if item_score > 0 and not title_has_noise:
+            if noise_re.search(" ".join(nom_texts)):
+                item_score -= 55
+        if item_score > best_score:
+            best_score = item_score
+            best_item = jeu
+
+    if not best_item or best_score < 60:
+        return None
+
+    title_map: Dict[str, str] = {}
+    for nom in best_item.get("noms") or []:
+        if isinstance(nom, dict) and nom.get("region") and nom.get("text"):
+            reg = str(nom["region"]).lower().strip()
+            title_map[reg] = str(nom["text"]).strip()
+
+    ss_medias: Dict[str, Dict[str, str]] = {}
+    for m in best_item.get("medias") or []:
+        if not isinstance(m, dict) or m.get("type") != "box-2D" or not m.get("url"):
+            continue
+        reg = str(m.get("region") or "wor").lower().strip()
+        if reg not in ss_medias:
+            ss_medias[reg] = {
+                "url": str(m["url"]),
+                "format": str(m.get("format") or "png").lower(),
+            }
+
+    return {
+        "ss_id": str(best_item.get("id") or ""),
+        "titles": title_map,
+        "ss_medias": ss_medias,
+    }
+
+
+def _ap_cache_ss_cover_locally(paths: ServerPaths, cache_key: str, region: str, ss_media: Optional[Dict[str, Any]]) -> Optional[str]:
+    """将 SS 提供的 box-2D 下载到本地 also_playing_covers/，避免 JSON 暴露带凭据 URL。"""
+    if not ss_media or not ss_media.get("url"):
+        return None
+    ext = str(ss_media.get("format") or "png").lower()
+    if ext not in ("png", "jpg", "jpeg", "webp"):
+        ext = "png"
+    safe_key = re.sub(r"[^a-zA-Z0-9_-]+", "_", cache_key)[:80] or "ap"
+    paths.also_playing_covers_dir.mkdir(parents=True, exist_ok=True)
+    for try_ext in ("png", "jpg", "jpeg", "webp"):
+        existing = paths.also_playing_covers_dir / f"{safe_key}_{region}.{try_ext}"
+        if existing.exists() and existing.stat().st_size > 256:
+            return f"/also-playing-covers/{existing.name}"
+    try:
+        resp = requests.get(str(ss_media["url"]), headers={"User-Agent": "Mozilla/5.0 RetroGameLib/1.0"}, timeout=12)
+        if resp.status_code == 200 and len(resp.content) > 256:
+            ct = (resp.headers.get("Content-Type") or "").lower()
+            is_img = "image" in ct or resp.content[:4] in (b"\x89PNG", b"\xff\xd8\xff", b"RIFF")
+            if is_img:
+                if resp.content[:3] == b"\xff\xd8\xff":
+                    ext = "jpg"
+                elif resp.content[:4] == b"\x89PNG":
+                    ext = "png"
+                elif resp.content[:4] == b"RIFF":
+                    ext = "webp"
+                dest = paths.also_playing_covers_dir / f"{safe_key}_{region}.{ext}"
+                dest.write_bytes(resp.content)
+                return f"/also-playing-covers/{dest.name}"
+    except Exception:
+        pass
     return None
 
 
@@ -1318,7 +1512,7 @@ def resolve_also_playing_covers(
         # 4. 本地 ScreenScraper 媒体库 + 本地已导入 GameFAQs 库（零外网请求）
         plat = str(item.get("platform") or "").upper().strip()
         t_norm = _ap_norm_title(title)
-        titles_map = dict(item.get("titles") or {}) if isinstance(item.get("titles"), dict) else {}
+        titles_map = {} if force else (dict(item.get("titles") or {}) if isinstance(item.get("titles"), dict) else {})
         local_hit = _ap_search_local_media(paths, plat, t_norm)
         local_covers: Dict[str, str] = {}
         if local_hit:
@@ -1333,28 +1527,40 @@ def resolve_also_playing_covers(
                     if "gamefaqs.gamespot.com" not in u.lower():
                         local_covers[rk] = u
 
-        # 5. 查询译名缓存 / ScreenScraper 在线补充多区译名（仅查译名，不下载图像）
+        # 5. 查询译名缓存 / ScreenScraper 在线补充多区译名与 box-2D 封面兜底来源
         cache_key = f"{plat.lower()}_{t_norm[:48]}"
         cached = ss_cache.get(cache_key)
-        if isinstance(cached, dict) and (cached.get("titles") or not force):
+        ss_medias: Dict[str, Dict[str, str]] = {}
+        ss_id = ""
+        if not force and isinstance(cached, dict) and int(cached.get("v") or 1) >= 2:
             for rk, rv in (cached.get("titles") or {}).items():
                 if rv and rk not in titles_map:
                     titles_map[rk] = rv
+            ss_id = str(cached.get("ss_id") or "")
         elif not local_hit and not ss_rate_limited and ss_service is not None and ss_service.is_configured() and verify_cdn:
             spec = AP_LIBRETRO_SPECS.get(plat)
             pid = spec["local_dir"] if spec else normalize_gf_platform(plat)
             try:
                 jeux = ss_service.search_by_name(pid, title)
-                best_noms: Dict[str, str] = {}
-                if jeux:
-                    for nom in jeux[0].get("noms") or []:
-                        if isinstance(nom, dict) and nom.get("region") and nom.get("text"):
-                            best_noms[str(nom["region"]).lower()] = str(nom["text"]).strip()
-                    for rk, rv in best_noms.items():
-                        if rv and rk not in titles_map:
+                picked = _ap_pick_best_ss_jeu(jeux, title)
+                if not picked and re.search(r"[:\-–]", title):
+                    sub_title = re.split(r"[:\-–]", title, maxsplit=1)[1].strip()
+                    if len(sub_title) >= 6:
+                        jeux2 = ss_service.search_by_name(pid, sub_title)
+                        picked = _ap_pick_best_ss_jeu(jeux2, title)
+                if picked:
+                    for rk, rv in (picked.get("titles") or {}).items():
+                        if rv and (force or rk not in titles_map):
                             titles_map[rk] = rv
+                    ss_medias = picked.get("ss_medias") or {}
+                    ss_id = str(picked.get("ss_id") or "")
                 with _AP_SS_CACHE_LOCK:
-                    ss_cache[cache_key] = {"titles": {k: v for k, v in titles_map.items() if k in ("jp", "us", "eu", "wor", "ss")}, "updated_at": utc_now_iso()}
+                    ss_cache[cache_key] = {
+                        "v": 2,
+                        "titles": {k: v for k, v in titles_map.items() if k in ("jp", "us", "eu", "wor", "ss")},
+                        "ss_id": ss_id,
+                        "updated_at": utc_now_iso(),
+                    }
                     cache_dirty = True
             except Exception as exc:
                 if "429" in str(exc) or "quota" in str(exc).lower():
@@ -1376,29 +1582,38 @@ def resolve_also_playing_covers(
             if not jp_url:
                 jp_titles = _dedup([titles_map.get("jp"), titles_map.get("ss"), titles_map.get("wor"), title])
                 jp_url = _ap_verify_first_valid_url(_ap_build_libretro_candidates(plat, jp_titles, "jp"))
+            if not jp_url and ss_medias.get("jp"):
+                jp_url = _ap_cache_ss_cover_locally(paths, f"{plat}_{ss_id or t_norm[:24]}", "jp", ss_medias["jp"])
             if not us_url:
                 us_titles = _dedup([titles_map.get("us"), titles_map.get("wor"), title])
                 us_url = _ap_verify_first_valid_url(_ap_build_libretro_candidates(plat, us_titles, "us"))
+            if not us_url and (ss_medias.get("us") or ss_medias.get("wor")):
+                us_url = _ap_cache_ss_cover_locally(paths, f"{plat}_{ss_id or t_norm[:24]}", "us", ss_medias.get("us") or ss_medias.get("wor"))
             if not eu_url:
                 eu_titles = _dedup([titles_map.get("eu"), titles_map.get("wor"), title])
                 eu_url = _ap_verify_first_valid_url(_ap_build_libretro_candidates(plat, eu_titles, "eu"))
+            if not eu_url and ss_medias.get("eu"):
+                eu_url = _ap_cache_ss_cover_locally(paths, f"{plat}_{ss_id or t_norm[:24]}", "eu", ss_medias["eu"])
 
         primary = jp_url or us_url or eu_url or local_covers.get("wor") or None
         fallback = next((u for u in (us_url, eu_url) if u and u != primary), None)
         cov_reg = "jp" if primary == jp_url and jp_url else ("us" if primary == us_url and us_url else ("eu" if primary == eu_url and eu_url else None))
 
+        is_local = bool(primary and str(primary).startswith("/"))
         updated = {
             **item,
             "covers": {"jp": jp_url, "us": us_url, "eu": eu_url},
             "cover_url": primary,
             "cover_url_fallback": fallback,
             "cover_region": cov_reg,
-            "local_cover_url": primary,
+            "local_cover_url": primary if is_local else None,
             "ss_resolved": True,
-            "source": "local_media" if (primary and str(primary).startswith("/media/")) else ("libretro_cdn" if primary else "unresolved"),
+            "source": "local_media" if (primary and str(primary).startswith("/media/")) else ("local_ss_cache" if is_local else ("libretro_cdn" if primary else "unresolved")),
         }
         if titles_map:
             updated["titles"] = {k: v for k, v in titles_map.items() if k in ("jp", "us", "eu", "wor") and v}
+        elif force:
+            updated.pop("titles", None)
 
         if primary and str(primary).startswith("/"):
             return updated, "cache"

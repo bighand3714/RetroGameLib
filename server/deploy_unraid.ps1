@@ -1,13 +1,22 @@
 ﻿param(
-    [string]$UnraidHost = "192.168.31.200",
-    [string]$SshUser = "root",
-    [string]$SmbRoot = "\\192.168.31.200\unraid\RetroGameLib",
+    [string]$UnraidHost = $(if ($env:UNRAID_HOST) { $env:UNRAID_HOST } else { "" }),
+    [string]$SshUser = $(if ($env:UNRAID_SSH_USER) { $env:UNRAID_SSH_USER } else { "root" }),
+    [string]$SmbRoot = $(if ($env:UNRAID_SMB_ROOT) { $env:UNRAID_SMB_ROOT } else { "" }),
     [string]$RemoteDataDir = "/mnt/user/UNRAID/RetroGameLib",
     [switch]$UploadOnly,
     [switch]$Rebuild
 )
 
 $ErrorActionPreference = "Stop"
+if (-not $SmbRoot -and $UnraidHost) {
+    $SmbRoot = "\\$UnraidHost\unraid\RetroGameLib"
+}
+if (-not $SmbRoot) {
+    throw "请通过 -UnraidHost <IP> / -SmbRoot <UNC路径> 或环境变量 UNRAID_HOST 指定目标服务器"
+}
+if (-not $UnraidHost -and $SmbRoot -match '^\\\\([^\\]+)\\') {
+    $UnraidHost = $Matches[1]
+}
 $RepoRoot = Resolve-Path (Join-Path $PSScriptRoot "..")
 $ServerSrc = Join-Path $RepoRoot "server"
 
