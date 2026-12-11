@@ -18,10 +18,6 @@ release/
 .vite/
 .cache/
 
-# Skyscraper tool binaries + scraping cache/staging
-scraper/tools/
-cache/skyscraper/
-
 # Python / local secrets
 __pycache__/
 *.pyc
@@ -39,51 +35,35 @@ Thumbs.db
 # ROM archive download (do not commit)
 roms.zip
 
-# ScreenScraper raw API cache：URL 中含 dev/ss 凭据，禁止入库
-cache/raw/
-
-# Blender 构建预览图（temp_models 仅保留 STL）
-tools/screenscraper_lab/temp_models/*.png
-
-# Local cleanup quarantine
-.TRASH/
-
 # 本机临时脚本 / 数据（不入库）
 _scratch/
+.TRASH/
 
-# 区域资产目录与抓取设置（运行时生成）
-cache/catalog/
-cache/scrape_settings.json
-cache/gamefaqs/
-cache/gamefaqs_crosswalk.json
-cache/also_playing_covers/
-cache/ss_title_cache.json
+# 运行时抓取缓存：内容不入库，仅保留目录占位
+cache/*
+!cache/.gitkeep
 
-# 模型临时压缩包与备份
+# ROM 库与抓取媒体：体积大、涉及版权，只保留在本机，不进仓库
+roms/
+
+# 抓取工具二进制与临时模型
+packages/scraper/tools/
+tools/screenscraper_lab/temp_models/*.png
 tools/screenscraper_lab/static/models/*.zip
 tools/screenscraper_lab/static/models/*_backup.glb
 tools/screenscraper_lab/static/models/N64 Cartridge - Majora's Mask/
 
-# 抓取缓存：体积大且可重新抓取，只保留演示作品 famicom/1278
-cache/media/*
-!cache/media/famicom/
-cache/media/famicom/*
-!cache/media/famicom/1278/
+# 生成物：FC 背标逐游戏样张可重新生成，只保留总览与 assignments
+docs/specs/fc-cart-back/examples/generated/*.png
 
-# ROM 库与抓取媒体：体积大、涉及版权，只保留在本机，不进仓库
-roms/
+# Blender 构建预览图
+tools/screenscraper_lab/temp_models/*.png
 
 # Android Gradle 缓存、本机 SDK 路径与构建包
 .gradle/
 local.properties
 *.apk
-vitrine/apps/android-dualscreen/src/main/assets/vitrine/
-
-# 多游戏库与前端状态运行时缓存（含本机绝对路径）
-cache/frontend_state.json
-cache/libraries.json
-cache/library_index.json
-cache/secrets.json
+apps/vitrine/apps/android-dualscreen/src/main/assets/vitrine/
 
 # 服务端本地数据中心（保留目录骨架、README 与 .env.example，忽略运行时资产/凭据/存档）
 data/RetroGameLib/raw/*

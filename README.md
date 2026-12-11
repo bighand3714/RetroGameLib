@@ -1,27 +1,75 @@
-# VITRINE · 展柜
+# VITRINE · 展柜 / RetroGameLib
 
-> **复古游戏前端 · 完整方案与实机演示**  
-> 跨平台（Windows / Linux / macOS / Android）· 本地优先 · 拟真 3D 展馆与黑胡桃木藏品库房 · 支持 Windows 16:9 窗口化与 RP Duo 等双屏扩展
+> **复古游戏前端与本地库管理系统**
+> 跨平台（Windows / Linux / macOS / Android）· 本地优先 · 拟真 3D 展馆 · ES-DE Artbook 风格游戏库 · 服务端刮削与媒体合成
 
 ---
 
-## 视觉演示（v0.4 / v0.5 渲染图例）
+## 仓库结构
 
-| 01 · 门厅（首页） | 02 · 展馆（抽象暗场展台） |
+| 路径 | 内容 | 状态 |
+| --- | --- | --- |
+| [`apps/server/`](apps/server/) | Python 服务端：扫描、刮削、Miximage、云存档、Web UI（唯一部署单元） | ACTIVE |
+| [`apps/vitrine/`](apps/vitrine/) | Electron / Android 客户端（pnpm monorepo） | ACTIVE |
+| [`packages/scraper/`](packages/scraper/) | ScreenScraper 抓取库与 CLI | LIB |
+| [`tools/`](tools/) | 研发工具：资产生成、旧工作台、GameFAQs 油猴脚本 | TOOL |
+| [`docs/`](docs/) | 设计、调研、规范、ADR 与历史存档 | DOC |
+| [`assets/`](assets/) | 品牌、3D 源模型、参考照片、演示媒体 | ASSET |
+| [`fixtures/roms_example/`](fixtures/roms_example/) | 59 平台 ROM 命名样例（测试夹具） | FIXTURE |
+| [`data/`](data/) | 运行时数据中心（元数据/媒体/存档，仅骨架入库） | RUNTIME |
+
+完整目录约定与归属规则见 [docs/REPO_LAYOUT.md](docs/REPO_LAYOUT.md)。
+
+## 快速开始
+
+### 服务端（本地）
+
+```powershell
+# 安装依赖（Python 3.10+）
+pip install -r requirements.txt
+
+# 启动（默认 http://127.0.0.1:8780，仅本机）
+powershell -File apps/server/scripts/start.ps1 -LocalOnly
+```
+
+首次运行会以 `fixtures/roms_example/` 作为 ROM 根目录、`data/RetroGameLib/` 作为数据中心；真实环境用环境变量覆盖：
+
+```powershell
+$env:ROMS_ROOT = "D:\roms"
+$env:DATA_ROOT = "D:\RetroGameLib"
+```
+
+### 测试
+
+```powershell
+powershell -File scripts/test.ps1
+```
+
+### 部署到 Unraid
+
+```powershell
+powershell -File apps/server/scripts/deploy_unraid.ps1 -UnraidHost <IP>
+```
+
+## 视觉演示
+
+| 01 · 门厅 | 02 · 展馆 |
 | :---: | :---: |
-| ![01-home](./需求/mockups/01-home.jpg) | ![02-hall](./需求/mockups/02-hall.jpg) |
-| **03 · 库房（多行无栏杆柜架）** | **04 · 3D 开盒选版（多区卡带滑出）** |
-| ![03-archive-wall](./需求/mockups/03-archive-wall.jpg) | ![04-variant](./需求/mockups/04-variant.jpg) |
-| **05 · 库房（单行近景推近横移）** | **06 · 作品详情与箱说检视（真实刮削）** |
-| ![05-archive-salon](./需求/mockups/05-archive-salon.jpg) | ![06-detail-manual](./需求/mockups/06-detail-manual.jpg) |
+| ![01-home](docs/design/mockups/01-home.jpg) | ![02-hall](docs/design/mockups/02-hall.jpg) |
+| **03 · 库房** | **04 · 3D 开盒选版** |
+| ![03-archive-wall](docs/design/mockups/03-archive-wall.jpg) | ![04-variant](docs/design/mockups/04-variant.jpg) |
+| **05 · 库房近景** | **06 · 作品详情** |
+| ![05-archive-salon](docs/design/mockups/05-archive-salon.jpg) | ![06-detail-manual](docs/design/mockups/06-detail-manual.jpg) |
 
----
+## 核心文档
 
-## 项目核心文档
+- [仓库布局与归属规则](docs/REPO_LAYOUT.md)
+- [架构决策（ADR）](docs/decisions/)
+- [VITRINE 完整方案（历史版）](docs/archive/legacy-design/VITRINE-完整方案.md)
+- [服务端游戏库设计](docs/design/backlog/服务端游戏库设计方案.md)
+- [文档总入口](docs/README.md)
 
-- **完整设计规格与技术架构方案**：[需求/VITRINE-完整方案.md](./需求/VITRINE-完整方案.md)（v0.5）
-  - **Windows 16:9 窗口化规范**（§4.9.1）：默认 1600×900 居中启动、16:9 等比拖拽锁定、预设快捷档位（720p/900p/1080p/1440p）与 Per-Monitor V2 高 DPI 矢量缩放。
-  - **多比例动态视锥管线**（§3.3 & §4.9.2）：涵盖 21:9 超宽、16:9 标准、16:10 掌机（Steam Deck）、4:3 复古方屏与 1:1 正方屏的自适应动态 FOV。
-  - **双屏与多显示器扩展架构**（§4.10）：面向 Retroid Pocket Duo（RP Duo）、AYANEO Flip DS 与 PC 双显示器；首创**上屏纯净 3D 展陈大幕 + 下屏触控目录与 1984 原版双页扫描说明书（PDF 翻阅台）**双屏角色分工，预留全套软硬件桥接抽象接口。
-- **视觉演示图高清归档**：`./需求/mockups/`
-- **本地刮削库与真实媒体目录**：`./roms/` 与 `./scraper/`
+## 说明
+
+- `roms/`、`cache/`、`data/` 内的运行时内容不入库。
+- 大型源资产后续按 [ADR-0002](docs/decisions/0002-history-slimming.md) 迁移到 Git LFS 或独立资产仓。
