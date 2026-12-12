@@ -31,7 +31,7 @@
       </div>
     </header>
 
-    <div id="job-banner" class="job-banner hidden">
+    <div id="job-banner" class="job-banner hidden" role="button" tabindex="0" title="点击查看任务详情">
       <div class="job-banner-top">
         <span id="job-banner-text">任务运行中...</span>
         <span id="job-banner-pct" class="muted">0%</span>
@@ -74,37 +74,17 @@
         <div class="artbook-layout">
           <div class="list-pane">
             <div class="list-toolbar">
-              <input id="search-input" class="input" type="search" placeholder="搜索中文名 / 英文名 / 开发商..." />
-              <select id="filter-status" class="select">
-                <option value="">全部状态</option>
-                <option value="bound">已绑定 SS</option>
-                <option value="pending_confirm">待确认</option>
-                <option value="unbound">未绑定</option>
-              </select>
-              <button id="btn-scrape-platform" class="btn btn-accent btn-sm" type="button" title="仅刮削本平台尚未绑定 SS 的作品">⚡ 刮削本平台</button>
+              <div class="search-filter-wrap">
+                <input id="search-input" class="input" type="search" placeholder="搜索 / 筛选..." autocomplete="off" />
+                <div id="search-filter-menu" class="search-filter-menu hidden"></div>
+              </div>
+              <div id="sort-inline" class="sort-inline"></div>
+              <button id="btn-scrape-platform" class="btn btn-accent btn-sm" type="button" title="刮削本平台尚未绑定 SS 的作品">⚡ 刮削本平台</button>
             </div>
-            <div class="list-sort-bar">
-              <label class="list-sort-field">
-                <span class="muted">一级</span>
-                <select id="sort-works-primary" class="select select-sm" title="一级排序逻辑">
-                  <option value="alpha">首字母排序</option>
-                  <option value="date_asc">首发日期 (早→晚)</option>
-                  <option value="date_desc">首发日期 (晚→早)</option>
-                  <option value="developer">开发团队</option>
-                </select>
-              </label>
-              <label class="list-sort-field">
-                <span class="muted">二级</span>
-                <select id="sort-works-secondary" class="select select-sm" title="同级相同时的二级排序逻辑">
-                  <option value="alpha">首字母排序</option>
-                  <option value="date_asc">首发日期 (早→晚)</option>
-                  <option value="date_desc">首发日期 (晚→早)</option>
-                  <option value="developer">开发团队</option>
-                </select>
-              </label>
+            <div class="list-body">
+              <div id="alpha-bar" class="alpha-bar" aria-label="快速跳转"></div>
+              <div id="works-list" class="works-list"></div>
             </div>
-            <div id="alpha-bar" class="alpha-bar"></div>
-            <div id="works-list" class="works-list"></div>
           </div>
 
           <div class="preview-pane" id="preview-pane">
@@ -691,6 +671,66 @@
         <div class="inline-row" style="justify-content: space-between; margin-top: 6px;">
           <span id="sw-status-msg" class="muted">请选择左侧候选作品（或保持已绑定 ID），确认右侧选项后开始刮削。</span>
           <button id="btn-sw-start" class="btn btn-primary" type="button">⚡ 开始刮削所选作品</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 平台刮削：快速 / 全量 选择 -->
+  <div id="platform-scrape-modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-backdrop" id="platform-scrape-modal-backdrop"></div>
+    <div class="modal-card modal-wide">
+      <div class="modal-head">
+        <div>
+          <h3>刮削本平台</h3>
+          <div id="ps-platform-name" class="muted" style="font-size:12px;"></div>
+        </div>
+        <button id="btn-close-ps" class="btn btn-ghost" type="button">关闭</button>
+      </div>
+      <div class="modal-body">
+        <p id="ps-hint" class="muted" style="font-size:12px; margin-top:0;">
+          快速刮削先拿到标题、日期、封面、截图与 Logo；全量刮削会额外下载视频、说明书、盒纹理等大媒体。
+        </p>
+        <div class="scrape-mode-grid">
+          <button id="btn-ps-quick" class="scrape-mode-card" type="button">
+            <span class="scrape-mode-icon">⚡</span>
+            <span class="scrape-mode-title">快速刮削</span>
+            <span class="scrape-mode-desc">元数据 + 核心图片（日版/世界版，跳过视频、说明书、盒纹理）</span>
+          </button>
+          <button id="btn-ps-full" class="scrape-mode-card" type="button">
+            <span class="scrape-mode-icon">📦</span>
+            <span class="scrape-mode-title">全量刮削</span>
+            <span class="scrape-mode-desc">全部区域、全部媒体（含视频、说明书、盒纹理），耗时更长</span>
+          </button>
+        </div>
+        <div id="ps-status" class="muted" style="font-size:12px;"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 任务状态（点击顶部进度条打开） -->
+  <div id="job-status-modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-backdrop" id="job-status-modal-backdrop"></div>
+    <div class="modal-card modal-wide">
+      <div class="modal-head">
+        <div>
+          <h3 id="job-status-title">任务进度</h3>
+          <div id="job-status-origin" class="muted" style="font-size:12px;"></div>
+        </div>
+        <button id="btn-job-close" class="btn btn-ghost" type="button">关闭</button>
+      </div>
+      <div class="modal-body">
+        <div id="job-status-text" class="job-status-text">等待任务...</div>
+        <div class="progress-track" style="margin-top:10px;">
+          <div id="job-status-bar" class="progress-bar" style="width:0%"></div>
+        </div>
+        <div class="inline-row" style="justify-content:space-between; margin-top:6px;">
+          <span id="job-status-pct" class="muted">0%</span>
+          <span id="job-status-stage" class="muted"></span>
+        </div>
+        <div id="job-status-logs" class="sw-progress-logs"></div>
+        <div class="inline-row" style="justify-content:flex-end; gap:8px; margin-top:10px;">
+          <button id="btn-job-go-page" class="btn btn-primary" type="button">返回列表页</button>
         </div>
       </div>
     </div>

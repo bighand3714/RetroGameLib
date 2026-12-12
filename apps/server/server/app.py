@@ -101,6 +101,16 @@ from server.ss_client import ScreenScraperService, build_romnom_candidates
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 MIXIMAGE_NAME_RE = re.compile(r"^miximage_([a-z0-9_-]+)\.webp$", re.IGNORECASE)
 
+# 快速平台刮削：只取元数据 + 核心图片，跳过视频/说明书/盒纹理等大媒体
+QUICK_SCRAPE_MEDIA_TYPES = (
+    "box2dfront",
+    "box2dback",
+    "box2dside",
+    "screenshot",
+    "wheel",
+)
+QUICK_SCRAPE_REGIONS = ("jp", "wor")
+
 
 class RetroThreadingHTTPServer(ThreadingHTTPServer):
     daemon_threads = True
@@ -147,10 +157,17 @@ class ServerContext:
     ) -> Dict[str, Any]:
         job_id = uuid.uuid4().hex[:12]
         t0 = time.time()
+        work_meta = self.db.get_work(work_key) or {}
+        work_title = work_meta.get("title_zh") or work_meta.get("title_en") or work_key
         job = {
             "job_id": job_id,
             "kind": "scrape_work",
             "work_key": work_key,
+            "title": work_title,
+            "stage": "准备中",
+            "filename": "",
+            "file_current": 0,
+            "file_total": 0,
             "state": "running",
             "current": 2,
             "total": 100,
@@ -192,6 +209,11 @@ class ServerContext:
                             current=int(p.get("current") or 0),
                             total=max(1, int(p.get("total") or 100)),
                             label=str(p.get("label") or ""),
+                            title=str(p.get("title") or work_title),
+                            stage=str(p.get("stage") or ""),
+                            filename=str(p.get("filename") or ""),
+                            file_current=int(p.get("file_current") or 0),
+                            file_total=int(p.get("file_total") or 0),
                         ),
                         logger=_append_log,
                     )
@@ -209,6 +231,11 @@ class ServerContext:
                         state="done",
                         current=100,
                         total=100,
+                        stage="完成",
+                        filename="",
+                        file_current=0,
+                        file_total=0,
+                        title=res.get("title") or work_title,
                         label=f"刮削完成：SS #{res.get('ss_game_id')}（新增/更新 {res.get('downloaded_files', 0)} 项）",
                         result=res,
                     )
@@ -290,20 +317,30 @@ class ServerContext:
         threading.Thread(target=_worker, daemon=True).start()
         return job
 
-    def start_platform_scrape_job(self, platform_id: str) -> Dict[str, Any]:
+    def start_platform_scrape_job(self, platform_id: str, mode: str = "full") -> Dict[str, Any]:
+        mode = "quick" if str(mode or "").strip().lower() == "quick" else "full"
         works = self.db.list_works(platform_id)
         unbound_cnt = sum(1 for w in works if w.get("bind_status") != "bound" or not w.get("ss_game_id"))
+        media_types = list(QUICK_SCRAPE_MEDIA_TYPES) if mode == "quick" else None
+        target_regions = list(QUICK_SCRAPE_REGIONS) if mode == "quick" else None
+        mode_label = "快速刮削" if mode == "quick" else "全量刮削"
         job_id = uuid.uuid4().hex[:12]
         t0 = time.time()
         job = {
             "job_id": job_id,
             "kind": "scrape_platform",
+            "mode": mode,
             "platform_id": platform_id,
+            "title": "",
+            "stage": "准备中",
+            "filename": "",
+            "file_current": 0,
+            "file_total": 0,
             "state": "running",
             "current": 0,
             "total": unbound_cnt,
             "matched": 0,
-            "label": f"准备刮削 {platform_id} 未绑定作品（{unbound_cnt} 款）...",
+            "label": f"准备{mode_label} {platform_id} 未绑定作品（{unbound_cnt} 款）...",
             "result": None,
             "error": "",
             "started_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
@@ -311,6 +348,20 @@ class ServerContext:
         }
         with self.jobs_lock:
             self.jobs[job_id] = job
+
+        def _progress_cb(p: Dict[str, Any]) -> None:
+            self._update_job(
+                job_id,
+                current=int(p.get("current") or 0),
+                total=max(1, int(p.get("total") or unbound_cnt or 1)),
+                matched=int(p.get("matched") or 0),
+                title=str(p.get("title") or ""),
+                stage=str(p.get("stage") or ""),
+                filename=str(p.get("filename") or ""),
+                file_current=int(p.get("file_current") or 0),
+                file_total=int(p.get("file_total") or 0),
+                label=str(p.get("label") or ""),
+            )
 
         def _worker() -> None:
             try:
@@ -320,24 +371,25 @@ class ServerContext:
                         self.db,
                         platform_id,
                         ss_service=self.ss,
-                        progress_cb=lambda p: self._update_job(
-                            job_id,
-                            current=p["current"],
-                            total=p["total"],
-                            matched=p.get("matched", 0),
-                            label=p.get("label") or "",
-                        ),
+                        progress_cb=_progress_cb,
+                        media_types=media_types,
+                        target_regions=target_regions,
                     )
                 if not summary.get("ok"):
                     self._update_job(job_id, state="error", error=summary.get("error") or "Scrape failed", result=summary)
                 else:
                     summary["elapsed_sec"] = round(time.time() - t0, 2)
+                    summary["mode"] = mode
                     self._update_job(
                         job_id,
                         state="done",
                         current=summary.get("total", unbound_cnt),
                         matched=summary.get("matched", 0),
-                        label=f"{platform_id} 刮削完成：成功 {summary.get('matched', 0)}/{summary.get('total', 0)}",
+                        stage="完成",
+                        filename="",
+                        file_current=0,
+                        file_total=0,
+                        label=f"{platform_id} {mode_label}完成：成功 {summary.get('matched', 0)}/{summary.get('total', 0)}",
                         result=summary,
                     )
             except Exception as exc:
@@ -1360,14 +1412,16 @@ def make_handler(ctx: ServerContext):
             if path.startswith("/api/v2/platforms/") and path.endswith("/scrape"):
                 if not self._check_auth(True):
                     return
-                if self._read_json_body() is None:
+                body = self._read_json_body()
+                if body is None:
                     return
                 pid = path[len("/api/v2/platforms/"):-len("/scrape")].strip("/")
                 if pid not in PLATFORM_CATALOG:
                     return self._send_error_json("Unknown platform", 404)
                 if not ctx.ss.is_configured():
                     return self._send_error_json("ScreenScraper credentials not configured in _server/.env", 400)
-                job = ctx.start_platform_scrape_job(pid)
+                mode = str(body.get("mode") or "full").strip().lower()
+                job = ctx.start_platform_scrape_job(pid, mode=mode)
                 return self._send_json({"ok": True, "job": job}, status=202)
 
             if path == "/api/v2/scrape/first-per-platform":

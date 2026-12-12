@@ -1077,13 +1077,17 @@ def scrape_single_work(
     """针对单款作品触发 ScreenScraper 刮削并落盘绑定（支持选定候选、区域/媒体过滤与阶段进度回调）。"""
     from server.miximage import ensure_miximage
 
-    def _emit(cur: int, total: int, label: str) -> None:
+    def _emit(cur: int, total: int, label: str, **extra: Any) -> None:
         if progress_cb:
-            progress_cb({"current": cur, "total": total, "label": label})
+            payload: Dict[str, Any] = {"current": cur, "total": total, "label": label}
+            payload.update(extra)
+            progress_cb(payload)
 
     work = db.get_work(work_key)
     if not work:
         return {"ok": False, "work_key": work_key, "status": "not_found_in_db"}
+
+    disp_title = work.get("title_zh") or work.get("title_en") or work.get("title_jp") or work_key
 
     pid = work["platform_id"]
     if not PLATFORM_CATALOG.get(pid, {}).get("ss_id"):
@@ -1108,7 +1112,7 @@ def scrape_single_work(
     match_source = "manual_select" if manual_ss_id else "existing"
     jeu: Optional[Dict[str, Any]] = None
 
-    _emit(8, 100, "正在查询 ScreenScraper 游戏资料...")
+    _emit(8, 100, "正在查询 ScreenScraper 游戏资料...", stage="查询资料", title=disp_title)
     if manual_ss_id:
         jeu = ss.fetch_game_by_id(pid, manual_ss_id)
         if not jeu:
@@ -1161,13 +1165,23 @@ def scrape_single_work(
             "status": "not_matched",
         }
 
-    _emit(20, 100, f"已锁定 SS #{ss_id}，准备下载所选媒体...")
+    _emit(20, 100, f"已锁定 SS #{ss_id}，准备下载所选媒体...", stage="已匹配", title=disp_title, ss_id=ss_id, match_source=match_source)
 
     def _dl_progress(p: Dict[str, Any]) -> None:
         tot = max(1, int(p.get("total") or 0))
         cur = int(p.get("current") or 0)
         pct = 20 + int(round((cur / tot) * 70))
-        _emit(min(90, pct), 100, str(p.get("label") or f"正在下载媒体 ({cur}/{tot})..."))
+        _emit(
+            min(90, pct),
+            100,
+            str(p.get("label") or f"正在下载媒体 ({cur}/{tot})..."),
+            stage="下载媒体",
+            title=disp_title,
+            ss_id=ss_id,
+            filename=str(p.get("filename") or ""),
+            file_current=cur,
+            file_total=tot,
+        )
 
     dl_kwargs: Dict[str, Any] = {"jeu": jeu, "logger": logger}
     if media_types is not None:
@@ -1184,7 +1198,7 @@ def scrape_single_work(
         **dl_kwargs,
     )
 
-    _emit(93, 100, "正在更新 bindings.json 并刷新索引...")
+    _emit(93, 100, "正在更新 bindings.json 并刷新索引...", stage="写入索引", title=disp_title, ss_id=ss_id, filename="", file_current=0, file_total=0)
     # 持久化绑定到 bindings.json，确保重扫自动合并
     bindings = load_bindings(paths)
     for r in rels:
@@ -1208,10 +1222,10 @@ def scrape_single_work(
     def_reg = (updated_work or {}).get("default_region") or rom_reg
     mix_path = None
     if build_miximage:
-        _emit(97, 100, "正在合成 Artbook Miximage...")
+        _emit(97, 100, "正在合成 Artbook Miximage...", stage="合成 Miximage", title=disp_title, ss_id=ss_id, filename="", file_current=0, file_total=0)
         mix_path = ensure_miximage(paths, pid, ss_id, def_reg, force=bool(overwrite))
 
-    _emit(100, 100, f"刮削完成！SS #{ss_id}（新增/更新 {downloaded} 个媒体）")
+    _emit(100, 100, f"刮削完成！SS #{ss_id}（新增/更新 {downloaded} 个媒体）", stage="完成", title=disp_title, ss_id=ss_id, matched=True, filename="", file_current=0, file_total=0)
     return {
         "ok": True,
         "platform_id": pid,
@@ -1305,6 +1319,9 @@ def scrape_platform_unbound(
     *,
     ss_service: Optional[ScreenScraperService] = None,
     progress_cb: Optional[Callable[[Dict[str, Any]], None]] = None,
+    media_types: Optional[Iterable[str]] = None,
+    target_regions: Optional[Iterable[str]] = None,
+    overwrite: bool = False,
 ) -> Dict[str, Any]:
     """仅刮削指定平台下尚未绑定 ss_id 的作品（跳过已绑定作品，支持进度回调）。"""
     ss = ss_service or ScreenScraperService(paths)
@@ -1321,16 +1338,62 @@ def scrape_platform_unbound(
     for idx, w in enumerate(targets, start=1):
         title = w.get("title_zh") or w.get("title_en") or w["work_key"]
         if progress_cb:
-            progress_cb({"current": idx - 1, "total": len(targets), "label": f"正在刮削 {title}...", "matched": matched})
+            progress_cb({
+                "current": idx - 1,
+                "total": len(targets),
+                "matched": matched,
+                "stage": "匹配中",
+                "title": title,
+                "filename": "",
+                "file_current": 0,
+                "file_total": 0,
+                "label": f"正在刮削 {title}...",
+            })
+
+        def _on_single(p: Dict[str, Any], _title: str = title, _idx: int = idx) -> None:
+            if not progress_cb:
+                return
+            progress_cb({
+                "current": _idx - 1,
+                "total": len(targets),
+                "matched": matched,
+                "stage": str(p.get("stage") or "处理中"),
+                "title": _title,
+                "filename": str(p.get("filename") or ""),
+                "file_current": int(p.get("file_current") or 0),
+                "file_total": int(p.get("file_total") or 0),
+                "label": str(p.get("label") or ""),
+            })
+
         try:
-            res = scrape_single_work(paths, db, w["work_key"], ss_service=ss)
+            res = scrape_single_work(
+                paths,
+                db,
+                w["work_key"],
+                ss_service=ss,
+                progress_cb=_on_single,
+                media_types=media_types,
+                target_regions=target_regions,
+                overwrite=overwrite,
+            )
         except Exception as exc:
             res = {"ok": False, "work_key": w["work_key"], "title": title, "status": "error", "error": redact_secrets(str(exc))}
         items.append(res)
         if res.get("ok"):
             matched += 1
         if progress_cb:
-            progress_cb({"current": idx, "total": len(targets), "label": title, "matched": matched})
+            stage = "已匹配" if res.get("ok") else ("未匹配" if res.get("status") == "not_matched" else "失败")
+            progress_cb({
+                "current": idx,
+                "total": len(targets),
+                "matched": matched,
+                "stage": stage,
+                "title": title,
+                "filename": "",
+                "file_current": 0,
+                "file_total": 0,
+                "label": f"{title} · {stage}",
+            })
         time.sleep(0.25)
 
     return {

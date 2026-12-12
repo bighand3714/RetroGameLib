@@ -5,10 +5,17 @@
     allPlatforms: [],
     currentPlatform: null,
     works: [],
+    allWorks: [],
     selectedWork: null,
     selectedReleaseId: null,
     detailWork: null,
-    activeLetter: "",
+    activeIndexKey: "",
+    sortPrimary: "date",
+    sortSecondary: "alpha",
+    sortDateDir: "desc",
+    filters: { status: "", regions: [], genres: [], developer: "", save: "" },
+    collapsedGroups: new Set(),
+    activeJob: null,
     videoPlaying: false,
     lanInfo: null,
     fs: {
@@ -214,37 +221,210 @@
 
   async function openPlatform(platform) {
     state.currentPlatform = platform;
-    state.activeLetter = "";
-    $("search-input").value = "";
-    $("filter-status").value = "";
-    buildAlphaBar();
+    state.activeIndexKey = "";
+    state.allWorks = [];
+    state.works = [];
+    state.selectedWork = null;
+    state.filters = { status: "", regions: [], genres: [], developer: "", save: "" };
+    if ($("search-input")) $("search-input").value = "";
+    hideSearchFilterMenu();
+    renderSortBar();
     showPage("gamelist");
     await fetchPlatformWorks();
   }
 
-  function buildAlphaBar() {
-    const letters = ["", ..."ABCDEFGHIJKLMNOPQRSTUVWXYZ#"];
-    const bar = $("alpha-bar");
-    bar.innerHTML = "";
-    letters.forEach((l) => {
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = `alpha-btn ${state.activeLetter === l ? "active" : ""}`;
-      btn.textContent = l || "全部";
-      btn.onclick = () => {
-        state.activeLetter = l;
-        buildAlphaBar();
-        fetchPlatformWorks();
-      };
-      bar.appendChild(btn);
-    });
+  const SORT_RULE_LABELS = { date: "时间", alpha: "字母", developer: "厂商" };
+  const SORT_RULES = ["date", "alpha", "developer"];
+
+  function sortRuleValue(rule) {
+    if (rule === "date") return state.sortDateDir === "asc" ? "date_asc" : "date_desc";
+    return rule;
   }
 
   function getWorksSortConfig() {
     return {
-      primary: $("sort-works-primary")?.value || "alpha",
-      secondary: $("sort-works-secondary")?.value || "alpha",
+      primary: sortRuleValue(state.sortPrimary),
+      secondary: sortRuleValue(state.sortSecondary),
     };
+  }
+
+  function saveSortPrefs() {
+    try {
+      localStorage.setItem("retro_sort_primary", state.sortPrimary);
+      localStorage.setItem("retro_sort_secondary", state.sortSecondary);
+      localStorage.setItem("retro_sort_date_dir", state.sortDateDir);
+    } catch {}
+  }
+
+  function renderSortBar() {
+    const el = $("sort-inline");
+    if (!el) return;
+    const p = state.sortPrimary;
+    const s = state.sortSecondary;
+    const label = (r) => SORT_RULE_LABELS[r] || r;
+    const dirBtn = `<button class="sort-dir" data-dir="1" type="button" title="切换时间升/降序">${state.sortDateDir === "asc" ? "↑" : "↓"}</button>`;
+    const menu = SORT_RULES.map((r) => `<button type="button" data-more-sort="${r}" class="${r === p ? "active" : ""}">${label(r)}${r === p ? " · 当前" : ""}</button>`).join("");
+    el.innerHTML = `
+      <span class="sort-prefix">排序：</span>
+      <button class="sort-chip is-primary" data-sort="${p}" type="button" title="点击与二级排序互换">${label(p)}</button>${p === "date" ? dirBtn : ""}
+      <span class="sort-sep">-</span>
+      <button class="sort-chip is-secondary" data-sort="${s}" type="button" title="点击与一级排序互换">${label(s)}</button>${s === "date" ? dirBtn : ""}
+      <details class="sort-more">
+        <summary title="更多排序规则">⋯</summary>
+        <div class="sort-menu">${menu}</div>
+      </details>
+    `;
+    el.querySelectorAll("[data-sort]").forEach((btn) => {
+      btn.onclick = () => handleSortChip(btn.dataset.sort);
+    });
+    el.querySelectorAll("[data-dir]").forEach((btn) => {
+      btn.onclick = () => {
+        state.sortDateDir = state.sortDateDir === "asc" ? "desc" : "asc";
+        saveSortPrefs();
+        renderSortBar();
+        applyWorksSortAndRender(true);
+      };
+    });
+    el.querySelectorAll("[data-more-sort]").forEach((btn) => {
+      btn.onclick = () => {
+        const rule = btn.dataset.moreSort;
+        el.querySelector(".sort-more")?.removeAttribute("open");
+        if (rule === state.sortPrimary || rule === state.sortSecondary) {
+          handleSortChip(rule);
+        } else {
+          state.sortSecondary = state.sortPrimary;
+          state.sortPrimary = rule;
+          saveSortPrefs();
+          renderSortBar();
+          applyWorksSortAndRender(true);
+        }
+      };
+    });
+  }
+
+  function handleSortChip(rule) {
+    if (!SORT_RULE_LABELS[rule]) return;
+    const p = state.sortPrimary;
+    const s = state.sortSecondary;
+    if (rule === p || rule === s) {
+      state.sortPrimary = s;
+      state.sortSecondary = p;
+    } else {
+      state.sortSecondary = p;
+      state.sortPrimary = rule;
+    }
+    saveSortPrefs();
+    renderSortBar();
+    applyWorksSortAndRender(true);
+  }
+
+  function initSortState() {
+    const normalize = (val, fallback) => {
+      const v = String(val || "").toLowerCase();
+      if (v.startsWith("date")) return "date";
+      if (v === "alpha") return "alpha";
+      if (v === "developer") return "developer";
+      return fallback;
+    };
+    try {
+      state.sortPrimary = normalize(localStorage.getItem("retro_sort_primary") || localStorage.getItem("retro_works_sort_primary"), "date");
+      state.sortSecondary = normalize(localStorage.getItem("retro_sort_secondary") || localStorage.getItem("retro_works_sort_secondary"), "alpha");
+      state.sortDateDir = (localStorage.getItem("retro_sort_date_dir") || localStorage.getItem("retro_works_sort_primary") || "").includes("asc") ? "asc" : "desc";
+    } catch {}
+    if (state.sortPrimary === state.sortSecondary) state.sortSecondary = state.sortPrimary === "alpha" ? "date" : "alpha";
+    renderSortBar();
+  }
+
+  function workGroupInfo(w, rule = state.sortPrimary) {
+    if (rule === "date") {
+      const d = extractWorkSortDate(w);
+      const raw = d.hasDate ? d.yearGroup : "未标注首发日期";
+      const two = /^\d{4}$/.test(raw) ? raw.slice(-2) : "??";
+      return { key: `date:${raw}`, label: raw, indexLabel: two, indexTitle: raw };
+    }
+    if (rule === "developer") {
+      const dev = String(w?.developer || "").trim() || "未标注厂商";
+      const latin = dev.replace(/[^A-Za-z]/g, "").slice(0, 2).toUpperCase();
+      const letters = latin || dev.replace(/\s+/g, "").slice(0, 2) || "#";
+      return { key: `dev:${dev}`, label: dev, indexLabel: letters, indexTitle: dev };
+    }
+    const letter = String(w?.pinyin_initial || "#").trim().toUpperCase();
+    const l = /^[A-Z]$/.test(letter) ? letter : "#";
+    return { key: `alpha:${l}`, label: l, indexLabel: l, indexTitle: l };
+  }
+
+  function collectWorkGroups() {
+    const map = new Map();
+    state.works.forEach((w) => {
+      const g = workGroupInfo(w);
+      if (!map.has(g.key)) map.set(g.key, { ...g, count: 0 });
+      map.get(g.key).count += 1;
+    });
+    return Array.from(map.values());
+  }
+
+  function updateIndexActive() {
+    const selected = state.selectedWork ? workGroupInfo(state.selectedWork) : null;
+    document.querySelectorAll(".alpha-btn[data-group-key]").forEach((btn) => {
+      const active = state.sortPrimary === "developer"
+        ? Boolean(selected && btn.dataset.indexLabel === selected.indexLabel)
+        : btn.dataset.groupKey === state.activeIndexKey;
+      btn.classList.toggle("active", active);
+    });
+  }
+
+  function jumpToGroup(key) {
+    if (!key) return;
+    const primary = state.sortPrimary;
+    if (state.collapsedGroups.has(key)) state.collapsedGroups.delete(key);
+    state.activeIndexKey = key;
+    renderWorksList();
+    const list = $("works-list");
+    const header = Array.from(list.querySelectorAll(".works-group-head")).find((el) => el.dataset.groupKey === key);
+    if (header && list) {
+      const lr = list.getBoundingClientRect();
+      const hr = header.getBoundingClientRect();
+      list.scrollTop += hr.top - lr.top - 4;
+    }
+    const first = state.works.find((w) => workGroupInfo(w, primary).key === key);
+    if (first) selectWork(first, false);
+    updateIndexActive();
+  }
+
+  function buildAlphaBar(groups = collectWorkGroups()) {
+    const bar = $("alpha-bar");
+    if (!bar) return;
+    bar.innerHTML = "";
+    const primary = state.sortPrimary;
+    let entries;
+    if (primary === "alpha") {
+      entries = [..."ABCDEFGHIJKLMNOPQRSTUVWXYZ#"].map((letter) => {
+        const found = groups.find((g) => g.indexLabel === letter);
+        return found || { key: `alpha:${letter}`, label: letter, indexLabel: letter, indexTitle: letter, count: 0, disabled: true };
+      });
+    } else if (primary === "developer") {
+      const seen = new Set();
+      entries = groups.filter((g) => {
+        if (seen.has(g.indexLabel)) return false;
+        seen.add(g.indexLabel);
+        return true;
+      });
+    } else {
+      entries = groups;
+    }
+    entries.forEach((g) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = `alpha-btn ${state.activeIndexKey === g.key ? "active" : ""}`;
+      btn.dataset.groupKey = g.key;
+      btn.dataset.indexLabel = g.indexLabel;
+      btn.textContent = g.indexLabel;
+      btn.title = `${g.indexTitle || g.label}${g.count ? `（${g.count}）` : ""}`;
+      btn.disabled = Boolean(g.disabled);
+      if (!g.disabled) btn.onclick = () => jumpToGroup(g.key);
+      bar.appendChild(btn);
+    });
+    updateIndexActive();
   }
 
   function extractWorkSortDate(w) {
@@ -327,45 +507,174 @@
     });
   }
 
-  function applyWorksSortAndRender(keepSelection = true) {
+  function ensureRowVisible(row) {
+    const list = $("works-list");
+    if (!list || !row) return;
+    const lr = list.getBoundingClientRect();
+    const rr = row.getBoundingClientRect();
+    if (rr.top < lr.top) list.scrollTop -= lr.top - rr.top;
+    else if (rr.bottom > lr.bottom) list.scrollTop += rr.bottom - lr.bottom;
+  }
+
+  function clearWorksPreview() {
+    state.selectedWork = null;
+    stopPreviewVideo();
+    $("meta-title").textContent = "没有匹配的游戏";
+    $("meta-grid").innerHTML = "";
+    $("meta-synopsis").textContent = "";
+    $("btn-open-detail").classList.add("hidden");
+    $("btn-quick-download").classList.add("hidden");
+    $("btn-toggle-video").classList.add("hidden");
+  }
+
+  function filterIsActive() {
+    const f = state.filters;
+    return Boolean(f.status || f.regions.length || f.genres.length || f.developer || f.save);
+  }
+
+  function matchesWorksFilter(w, query) {
+    const q = String(query || "").trim().toLowerCase();
+    if (q) {
+      const hay = [
+        w.title_zh, w.title_en, w.title_jp, w.sort_title,
+        w.developer, w.publisher, w.work_key,
+      ].map((v) => String(v || "").toLowerCase()).join(" ");
+      if (!hay.includes(q)) return false;
+    }
+    const f = state.filters;
+    const status = w.bind_status || "unbound";
+    if (f.status && status !== f.status) return false;
+    if (f.regions.length) {
+      const regs = [...(Array.isArray(w.regions) ? w.regions : []), w.default_region].filter(Boolean).map((r) => String(r).toLowerCase());
+      if (!f.regions.some((r) => regs.includes(String(r).toLowerCase()))) return false;
+    }
+    if (f.genres.length) {
+      const genres = (Array.isArray(w.genres) ? w.genres : []).map((g) => String(g));
+      if (!f.genres.some((g) => genres.includes(g))) return false;
+    }
+    if (f.developer && String(w.developer || "").trim() !== f.developer) return false;
+    if (f.save === "yes" && !w.has_save) return false;
+    if (f.save === "no" && w.has_save) return false;
+    return true;
+  }
+
+  function refreshWorksView(keepSelection = true) {
+    const query = $("search-input")?.value || "";
     const { primary, secondary } = getWorksSortConfig();
-    state.works = sortWorksList(state.works, primary, secondary);
+    state.works = sortWorksList((state.allWorks || []).filter((w) => matchesWorksFilter(w, query)), primary, secondary);
     renderWorksList();
-    if (!state.works.length) return;
+    if (!state.works.length) {
+      clearWorksPreview();
+      return;
+    }
     const prevKey = keepSelection ? state.selectedWork?.work_key : null;
     const matched = prevKey ? state.works.find((x) => x.work_key === prevKey) : null;
-    if (matched) {
-      selectWork(matched);
-      document.querySelector(".work-row.active")?.scrollIntoView({ block: "nearest" });
-    } else if (!keepSelection || !state.selectedWork) {
-      selectWork(state.works[0]);
+    selectWork(matched || state.works[0], false);
+  }
+
+  function applyWorksSortAndRender(keepSelection = true) {
+    refreshWorksView(keepSelection);
+  }
+
+  function hideSearchFilterMenu() {
+    $("search-filter-menu")?.classList.add("hidden");
+  }
+
+  function showSearchFilterMenu() {
+    renderSearchFilterMenu();
+    $("search-filter-menu")?.classList.remove("hidden");
+  }
+
+  function renderSearchFilterMenu() {
+    const menu = $("search-filter-menu");
+    if (!menu) return;
+    const works = state.allWorks || [];
+    if (!works.length) {
+      menu.innerHTML = `<div class="sff-empty">当前平台暂无可筛选的元数据</div>`;
+      return;
     }
+    const uniq = (arr) => Array.from(new Set(arr.map((v) => String(v || "").trim()).filter(Boolean)));
+    const statusCounts = { bound: 0, pending_confirm: 0, unbound: 0 };
+    works.forEach((w) => {
+      const st = w.bind_status || "unbound";
+      statusCounts[st] = (statusCounts[st] || 0) + 1;
+    });
+    const regions = uniq(works.flatMap((w) => [...(Array.isArray(w.regions) ? w.regions : []), w.default_region])).sort();
+    const genres = uniq(works.flatMap((w) => (Array.isArray(w.genres) ? w.genres : []))).sort().slice(0, 24);
+    const developers = uniq(works.map((w) => w.developer)).sort((a, b) => a.localeCompare(b, "zh-CN")).slice(0, 16);
+    const f = state.filters;
+    const chip = (kind, value, label, active) => `
+      <button class="sff-chip ${active ? "active" : ""}" type="button" data-kind="${kind}" data-value="${escHtml(value)}">${escHtml(label)}</button>
+    `;
+    const statusSection = `
+      <div class="sff-section">
+        <div class="sff-title">绑定状态</div>
+        <div class="sff-chips">
+          ${chip("status", "", "全部", !f.status)}
+          ${chip("status", "bound", `已绑定 ${statusCounts.bound || 0}`, f.status === "bound")}
+          ${chip("status", "pending_confirm", `待确认 ${statusCounts.pending_confirm || 0}`, f.status === "pending_confirm")}
+          ${chip("status", "unbound", `未绑定 ${statusCounts.unbound || 0}`, f.status === "unbound")}
+        </div>
+      </div>`;
+    const regionSection = regions.length ? `
+      <div class="sff-section">
+        <div class="sff-title">区域</div>
+        <div class="sff-chips">${regions.map((r) => chip("region", r, r.toUpperCase(), f.regions.includes(r))).join("")}</div>
+      </div>` : "";
+    const genreSection = genres.length ? `
+      <div class="sff-section">
+        <div class="sff-title">类型</div>
+        <div class="sff-chips">${genres.map((g) => chip("genre", g, g, f.genres.includes(g))).join("")}</div>
+      </div>` : "";
+    const devSection = developers.length ? `
+      <div class="sff-section">
+        <div class="sff-title">厂商 / 开发团队</div>
+        <div class="sff-chips">${developers.map((d) => chip("developer", d, d, f.developer === d)).join("")}</div>
+      </div>` : "";
+    const saveSection = `
+      <div class="sff-section">
+        <div class="sff-title">存档</div>
+        <div class="sff-chips">
+          ${chip("save", "", "全部", !f.save)}
+          ${chip("save", "yes", "有存档", f.save === "yes")}
+          ${chip("save", "no", "无存档", f.save === "no")}
+        </div>
+      </div>`;
+    const clearSection = filterIsActive() ? `
+      <div class="sff-section">
+        <button class="sff-chip" type="button" data-clear="1">清除全部筛选</button>
+      </div>` : "";
+    menu.innerHTML = statusSection + regionSection + genreSection + devSection + saveSection + clearSection;
+    menu.querySelectorAll("[data-kind]").forEach((btn) => {
+      btn.onclick = () => {
+        const kind = btn.dataset.kind;
+        const value = btn.dataset.value;
+        if (kind === "status") f.status = value;
+        else if (kind === "developer") f.developer = value;
+        else if (kind === "save") f.save = value;
+        else if (kind === "region") {
+          f.regions = f.regions.includes(value) ? f.regions.filter((x) => x !== value) : [...f.regions, value];
+        } else if (kind === "genre") {
+          f.genres = f.genres.includes(value) ? f.genres.filter((x) => x !== value) : [...f.genres, value];
+        }
+        refreshWorksView(true);
+        renderSearchFilterMenu();
+      };
+    });
+    menu.querySelector("[data-clear]")?.addEventListener("click", () => {
+      state.filters = { status: "", regions: [], genres: [], developer: "", save: "" };
+      refreshWorksView(true);
+      renderSearchFilterMenu();
+    });
   }
 
   async function fetchPlatformWorks() {
     if (!state.currentPlatform) return;
-    const params = new URLSearchParams();
-    const q = $("search-input").value.trim();
-    const st = $("filter-status").value;
-    if (q) params.set("q", q);
-    if (state.activeLetter) params.set("letter", state.activeLetter);
-    if (st) params.set("bind_status", st);
-    const data = await api(`/api/v2/platforms/${state.currentPlatform.id}/works?${params}`);
-    const { primary, secondary } = getWorksSortConfig();
-    state.works = sortWorksList(data.works || [], primary, secondary);
-    renderWorksList();
-    if (state.works.length) {
-      selectWork(state.works[0]);
-    } else {
-      state.selectedWork = null;
-      stopPreviewVideo();
-      $("meta-title").textContent = "没有匹配的游戏";
-      $("meta-grid").innerHTML = "";
-      $("meta-synopsis").textContent = "";
-      $("btn-open-detail").classList.add("hidden");
-      $("btn-quick-download").classList.add("hidden");
-      $("btn-toggle-video").classList.add("hidden");
-    }
+    const data = await api(`/api/v2/platforms/${state.currentPlatform.id}/works`);
+    state.allWorks = data.works || [];
+    state.selectedWork = null;
+    refreshWorksView(false);
+    if (!state.allWorks.length) clearWorksPreview();
   }
 
   function formatSsRating10(raw) {
@@ -442,68 +751,59 @@
     };
   }
 
-  function getWorkGroupLabel(w, primary) {
-    if (primary === "developer") {
-      return String(w?.developer || "").trim() || "未标注开发团队";
-    }
-    if (primary === "date_asc" || primary === "date_desc") {
-      return extractWorkSortDate(w).yearGroup;
-    }
-    return "";
-  }
-
   function renderWorksList() {
     const list = $("works-list");
     list.innerHTML = "";
-    const { primary, secondary } = getWorksSortConfig();
-    const useGroups = primary === "developer";
-    const groupCounts = new Map();
-    if (useGroups) {
-      state.works.forEach((w) => {
-        const g = getWorkGroupLabel(w, primary);
-        groupCounts.set(g, (groupCounts.get(g) || 0) + 1);
-      });
-    }
+    const primaryRule = state.sortPrimary;
+    const groups = collectWorkGroups();
+    const groupCounts = new Map(groups.map((g) => [g.key, g.count]));
     let lastGroup = null;
     state.works.forEach((w) => {
-      if (useGroups) {
-        const g = getWorkGroupLabel(w, primary);
-        if (g !== lastGroup) {
-          lastGroup = g;
-          const hdr = document.createElement("div");
-          hdr.className = "works-group-head";
-          hdr.innerHTML = `<span>${escHtml(g)}</span><span class="works-group-count">${groupCounts.get(g) || 0} 款</span>`;
-          list.appendChild(hdr);
-        }
+      const group = workGroupInfo(w, primaryRule);
+      if (group.key !== lastGroup) {
+        lastGroup = group.key;
+        const collapsed = state.collapsedGroups.has(group.key);
+        const hdr = document.createElement("div");
+        hdr.className = `works-group-head ${primaryRule === "alpha" ? "" : "collapsible"}`;
+        hdr.dataset.groupKey = group.key;
+        const chevron = primaryRule === "alpha" ? "" : `<span class="works-group-chevron">${collapsed ? "▸" : "▾"}</span>`;
+        hdr.innerHTML = `
+          <span class="works-group-title">${chevron}${escHtml(group.label)}</span>
+          <span class="works-group-count">${groupCounts.get(group.key) || 0} 款</span>
+        `;
+        if (primaryRule !== "alpha") hdr.onclick = () => toggleGroup(group.key);
+        list.appendChild(hdr);
       }
+      if (state.collapsedGroups.has(group.key)) return;
+
       const row = document.createElement("div");
       row.className = `work-row ${state.selectedWork?.work_key === w.work_key ? "active" : ""}`;
       row.dataset.key = w.work_key;
       const relInfo = classifyWorkReleases(w.releases || []);
-      const showDateHint = primary === "date_asc" || primary === "date_desc" || (primary !== "alpha" && (secondary === "date_asc" || secondary === "date_desc"));
-      const showDevHint = primary !== "developer" && secondary === "developer";
-      const dateStr = showDateHint ? extractWorkSortDate(w).shortDate : "";
-      const devStr = showDevHint ? String(w.developer || "").trim() : "";
-      const statusBadge = w.bind_status === "bound"
-        ? `<span class="tag ok">SS:${w.ss_game_id}</span>`
-        : w.bind_status === "pending_confirm"
-          ? `<span class="tag warn">待确认</span>`
-          : `<span class="tag">未绑定</span>`;
+      const dateText = extractWorkSortDate(w).shortDate || (w.year ? String(w.year) : "—");
+      const tags = [];
+      if (relInfo.isMultiVersion) tags.push(`<span class="tag tag-ver" title="收录多个不同地区或改版">🔀 ${relInfo.versionCount} 版</span>`);
+      if (relInfo.isMultiDisc) tags.push(`<span class="tag tag-disc" title="包含多碟片游戏文件">💿 ${relInfo.discCount} 碟</span>`);
       row.innerHTML = `
-        <span class="work-row-title">${displayTitle(w)}</span>
-        <span class="work-row-badges">
-          ${dateStr ? `<span class="tag">${escHtml(dateStr)}</span>` : ""}
-          ${devStr ? `<span class="tag">${escHtml(devStr)}</span>` : ""}
-          ${relInfo.isMultiVersion ? `<span class="tag tag-ver" title="收录多个不同地区或改版">🔀 ${relInfo.versionCount} 版</span>` : ""}
-          ${relInfo.isMultiDisc ? `<span class="tag tag-disc" title="包含多碟片游戏文件">💿 ${relInfo.discCount} 碟</span>` : ""}
-          ${w.has_save ? `<span class="tag ok">存档</span>` : ""}
-          ${statusBadge}
-        </span>
+        <span class="work-row-title" title="${escHtml(displayTitle(w))}">${escHtml(displayTitle(w))}</span>
+        <span class="work-row-meta">${tags.join("")}</span>
+        <span class="work-row-date" title="${escHtml(dateText)}">${escHtml(dateText)}</span>
       `;
       row.onclick = () => selectWork(w);
       row.ondblclick = () => openDetail(w.work_key);
       list.appendChild(row);
     });
+    buildAlphaBar(groups);
+    updateIndexActive();
+  }
+
+  function toggleGroup(key) {
+    const list = $("works-list");
+    const scrollTop = list ? list.scrollTop : 0;
+    if (state.collapsedGroups.has(key)) state.collapsedGroups.delete(key);
+    else state.collapsedGroups.add(key);
+    renderWorksList();
+    if (list) list.scrollTop = scrollTop;
   }
 
   function stopPreviewVideo() {
@@ -560,11 +860,19 @@
     vid.play().catch(() => {});
   }
 
-  function selectWork(w) {
+  function selectWork(w, scroll = false) {
     state.selectedWork = w;
+    const groupKey = workGroupInfo(w).key;
+    if (state.collapsedGroups.has(groupKey)) {
+      state.collapsedGroups.delete(groupKey);
+      renderWorksList();
+    }
     document.querySelectorAll(".work-row").forEach((el) => {
       el.classList.toggle("active", el.dataset.key === w.work_key);
     });
+    state.activeIndexKey = groupKey;
+    updateIndexActive();
+    if (scroll) ensureRowVisible(document.querySelector(".work-row.active"));
 
     // 默认绝不自动播放视频，先停掉上一个游戏的视频
     stopPreviewVideo();
@@ -1666,13 +1974,13 @@
         const pct = Math.round((cur / total) * 100);
         bar.style.width = `${pct}%`;
         pctEl.textContent = `${pct}%`;
-        lblEl.textContent = st.label || "处理中...";
+        lblEl.textContent = formatJobText(st);
         const logs = Array.isArray(st.logs) ? st.logs : [];
         if (logs.length) {
           logsEl.innerHTML = logs.map((line) => `<div>• ${escHtml(line)}</div>`).join("");
           logsEl.scrollTop = logsEl.scrollHeight;
         }
-      });
+      }, { kind: "scrape_work", workKey: w.work_key, title: displayTitle(w), page: "detail" });
 
       const res = finalJob.result || {};
       state.cacheBust = Date.now();
@@ -1754,36 +2062,138 @@
     }
   }
 
-  async function runTrackedJob(jobId, onProgress = null) {
+  function mediaLabel(filename) {
+    let s = String(filename || "").trim();
+    if (!s) return "";
+    s = s.replace(/\.[a-z0-9]+$/i, "");
+    s = s.replace(/_(jp|us|eu|wor|de|fr|es|it|br|au|ca|cn|chs|cht|kr|tw|hk|asi|eur|ss)(?:_[a-z0-9]+)?$/i, "");
+    return s || filename;
+  }
+
+  function formatJobText(st) {
+    const title = String(st?.title || "").trim();
+    const stage = String(st?.stage || "").trim();
+    const file = st?.filename ? mediaLabel(st.filename) : "";
+    const fileTotal = Number(st?.file_total || 0);
+    const fileCur = Number(st?.file_current || 0);
+    const total = Number(st?.total || 0);
+    const cur = Number(st?.current || 0);
+    let count = "";
+    if (fileTotal > 0) count = `（${fileCur}/${fileTotal}）`;
+    else if (total > 1 && total !== 100) count = `（${cur}/${total}）`;
+    else if (total === 100) count = `（${Math.round((cur / Math.max(1, total)) * 100)}%）`;
+    const prefix = st?.state === "done" ? "已完成" : st?.state === "error" ? "失败" : "正在刮削";
+    if (title) {
+      const detail = [stage, file].filter(Boolean).join(" · ");
+      return `${prefix} ${title}${detail ? ` · ${detail}` : ""}${count}`;
+    }
+    return `${st?.label || "处理中..."}${count}`;
+  }
+
+  function jobProgress(st) {
+    const total = Math.max(1, Number(st?.total || 1));
+    const cur = Math.min(total, Number(st?.current || 0));
+    return { cur, total, pct: Math.round((cur / total) * 100) };
+  }
+
+  function updateJobBanner(st) {
     const banner = $("job-banner");
-    const txt = $("job-banner-text");
-    const pctEl = $("job-banner-pct");
-    const bar = $("job-banner-bar");
+    if (!banner || !st) return;
     banner.classList.remove("hidden");
-    bar.style.width = "0%";
-    pctEl.textContent = "0%";
+    $("job-banner-text").textContent = formatJobText(st);
+    const { cur, total, pct } = jobProgress(st);
+    $("job-banner-pct").textContent = `${cur} / ${total} (${pct}%)`;
+    $("job-banner-bar").style.width = `${pct}%`;
+  }
+
+  function jobOriginText(meta) {
+    if (!meta) return "";
+    if (meta.kind === "scrape_platform") {
+      return `平台：${meta.title || meta.platformId || "-"} · ${meta.mode === "quick" ? "快速刮削" : "全量刮削"}`;
+    }
+    if (meta.kind === "scrape_work") return `作品：${meta.title || meta.workKey || "-"}`;
+    if (meta.kind === "scan") return `扫描：${meta.platformId || "全部平台"}`;
+    return meta.label || "任务";
+  }
+
+  function jobReturnLabel(meta) {
+    if (meta?.kind === "scrape_work" && meta.workKey) return "返回详情页";
+    if (meta?.kind === "scrape_platform") return "返回列表页";
+    return "返回当前页";
+  }
+
+  function updateJobStatusModal(st) {
+    const modal = $("job-status-modal");
+    if (!modal || modal.classList.contains("hidden") || !st) return;
+    const { cur, total, pct } = jobProgress(st);
+    $("job-status-text").textContent = formatJobText(st);
+    $("job-status-bar").style.width = `${pct}%`;
+    $("job-status-pct").textContent = `${cur} / ${total} (${pct}%)`;
+    $("job-status-stage").textContent = st.stage || st.label || "";
+    const logs = Array.isArray(st.logs) ? st.logs : [];
+    const logsEl = $("job-status-logs");
+    if (logs.length) {
+      logsEl.innerHTML = logs.map((line) => `<div>• ${escHtml(line)}</div>`).join("");
+      logsEl.scrollTop = logsEl.scrollHeight;
+    } else {
+      logsEl.innerHTML = "";
+    }
+  }
+
+  function openJobStatusModal() {
+    const job = state.activeJob;
+    if (!job) {
+      alert("当前没有可查看的任务");
+      return;
+    }
+    const modal = $("job-status-modal");
+    modal.classList.remove("hidden");
+    $("job-status-title").textContent = job.kind === "scrape_platform" ? "平台刮削任务" : job.kind === "scrape_work" ? "游戏刮削任务" : "任务进度";
+    $("job-status-origin").textContent = jobOriginText(job);
+    $("btn-job-go-page").textContent = jobReturnLabel(job);
+    if (job.status) updateJobStatusModal(job.status);
+    else {
+      $("job-status-text").textContent = "正在获取任务状态...";
+      $("job-status-bar").style.width = "0%";
+      $("job-status-pct").textContent = "";
+      $("job-status-logs").innerHTML = "";
+    }
+  }
+
+  function goToJobPage() {
+    const meta = state.activeJob || {};
+    $("job-status-modal").classList.add("hidden");
+    if (meta.kind === "scrape_work" && meta.workKey) {
+      openDetail(meta.workKey);
+      return;
+    }
+    if (state.currentPlatform) showPage("gamelist");
+    else showPage("systems");
+  }
+
+  async function runTrackedJob(jobId, onProgress = null, meta = {}) {
+    state.activeJob = { ...meta, jobId, status: null };
+    const banner = $("job-banner");
+    banner.classList.remove("hidden");
+    $("job-banner-bar").style.width = "0%";
+    $("job-banner-pct").textContent = "0%";
+    $("job-banner-text").textContent = "正在启动任务...";
 
     while (true) {
       await new Promise((r) => setTimeout(r, 260));
       const st = (await api(`/api/v2/jobs/${jobId}`)).job;
-      const total = Math.max(1, Number(st.total || 1));
-      const cur = Math.min(total, Number(st.current || 0));
-      const pct = Math.round((cur / total) * 100);
-      bar.style.width = `${pct}%`;
-      pctEl.textContent = `${cur} / ${total} (${pct}%)`;
-      const extra = st.works !== undefined ? ` · 已扫 ${st.works} 作品` : (st.matched !== undefined ? ` · 已匹配 ${st.matched}` : "");
-      txt.textContent = `${st.label || "处理中..."}${extra}`;
+      state.activeJob.status = st;
+      updateJobBanner(st);
       if (onProgress) onProgress(st);
+      updateJobStatusModal(st);
 
       if (st.state === "done") {
-        bar.style.width = "100%";
-        pctEl.textContent = "100%";
-        setTimeout(() => {
-          if (bar.style.width === "100%") banner.classList.add("hidden");
-        }, 4000);
+        $("job-banner-bar").style.width = "100%";
+        $("job-banner-pct").textContent = `${st.current ?? 0} / ${st.total ?? 0} (100%)`;
         return st;
       }
       if (st.state === "error") {
+        $("job-banner-text").textContent = `失败：${st.error || "任务失败"}`;
         throw new Error(st.error || "任务失败");
       }
     }
@@ -1805,7 +2215,12 @@
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
       });
-      await runTrackedJob(start.job.job_id);
+      await runTrackedJob(start.job.job_id, null, {
+        kind: "scan",
+        platformId: payload.platform,
+        page: state.page,
+        title: payload.platform || "全部平台",
+      });
       await loadHealth();
       await loadPlatforms();
       if (state.page === "gamelist") await fetchPlatformWorks();
@@ -1817,18 +2232,38 @@
     }
   }
 
-  async function scrapeCurrentPlatform() {
+  function openPlatformScrapeModal() {
     if (!state.currentPlatform) return;
+    const works = state.allWorks || [];
+    const unbound = works.filter((w) => (w.bind_status || "unbound") !== "bound" || !w.ss_game_id).length;
+    $("ps-platform-name").textContent = `${state.currentPlatform.name} · ${unbound} 款未绑定 / 共 ${works.length} 款`;
+    const running = state.activeJob?.status?.state === "running";
+    $("ps-status").textContent = running
+      ? "已有任务运行中；新任务会在当前任务结束后排队执行。"
+      : "快速档只取核心图片，适合先把列表补完整；全量档包含视频与说明书，建议空闲时跑。";
+    $("platform-scrape-modal").classList.remove("hidden");
+  }
+
+  async function startPlatformScrape(mode) {
+    if (!state.currentPlatform) return;
+    $("platform-scrape-modal").classList.add("hidden");
     const btn = $("btn-scrape-platform");
+    const oldText = btn.textContent;
     btn.disabled = true;
     btn.textContent = "刮削中...";
     try {
       const start = await api(`/api/v2/platforms/${encodeURIComponent(state.currentPlatform.id)}/scrape`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: "{}",
+        body: JSON.stringify({ mode }),
       });
-      await runTrackedJob(start.job.job_id);
+      await runTrackedJob(start.job.job_id, null, {
+        kind: "scrape_platform",
+        platformId: state.currentPlatform.id,
+        title: state.currentPlatform.name,
+        mode,
+        page: "gamelist",
+      });
       await loadHealth();
       await loadPlatforms();
       await fetchPlatformWorks();
@@ -1836,7 +2271,7 @@
       alert(`平台刮削失败: ${err.message}`);
     } finally {
       btn.disabled = false;
-      btn.textContent = "⚡ 刮削本平台";
+      btn.textContent = oldText || "⚡ 刮削本平台";
     }
   }
 
@@ -5162,7 +5597,21 @@
     else showPage("systems");
   };
   $("btn-toggle-video").onclick = togglePreviewVideo;
-  $("btn-scrape-platform").onclick = scrapeCurrentPlatform;
+  $("btn-scrape-platform").onclick = openPlatformScrapeModal;
+  $("btn-close-ps").onclick = () => $("platform-scrape-modal").classList.add("hidden");
+  $("platform-scrape-modal-backdrop").onclick = () => $("platform-scrape-modal").classList.add("hidden");
+  $("btn-ps-quick").onclick = () => startPlatformScrape("quick");
+  $("btn-ps-full").onclick = () => startPlatformScrape("full");
+  $("btn-job-close").onclick = () => $("job-status-modal").classList.add("hidden");
+  $("job-status-modal-backdrop").onclick = () => $("job-status-modal").classList.add("hidden");
+  $("btn-job-go-page").onclick = goToJobPage;
+  $("job-banner").onclick = openJobStatusModal;
+  $("job-banner").onkeydown = (e) => {
+    if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      openJobStatusModal();
+    }
+  };
   $("btn-scrape-work").onclick = () => openSingleWorkScrapeModal("");
   $("btn-open-game-settings").onclick = openGameSettingsModal;
   $("btn-close-game-settings").onclick = () => $("game-settings-modal").classList.add("hidden");
@@ -5196,29 +5645,22 @@
   $("btn-sw-start").onclick = runSingleWorkScrapeFromModal;
   $("btn-ss-search").onclick = searchSsCandidates;
   $("btn-open-detail").onclick = () => state.selectedWork && openDetail(state.selectedWork.work_key);
-  const savedWorksSort1 = localStorage.getItem("retro_works_sort_primary");
-  const savedWorksSort2 = localStorage.getItem("retro_works_sort_secondary");
-  if (savedWorksSort1 && $("sort-works-primary")) {
-    $("sort-works-primary").value = savedWorksSort1;
-  }
-  if ($("sort-works-secondary")) {
-    $("sort-works-secondary").value = savedWorksSort2 || "date_asc";
-  }
-  if ($("sort-works-primary")) {
-    $("sort-works-primary").onchange = () => {
-      localStorage.setItem("retro_works_sort_primary", $("sort-works-primary").value);
-      applyWorksSortAndRender(true);
-    };
-  }
-  if ($("sort-works-secondary")) {
-    $("sort-works-secondary").onchange = () => {
-      localStorage.setItem("retro_works_sort_secondary", $("sort-works-secondary").value);
-      applyWorksSortAndRender(true);
-    };
-  }
-
-  $("search-input").oninput = fetchPlatformWorks;
-  $("filter-status").onchange = fetchPlatformWorks;
+  initSortState();
+  $("search-input").addEventListener("input", () => {
+    refreshWorksView(true);
+    if (!$("search-filter-menu").classList.contains("hidden")) renderSearchFilterMenu();
+  });
+  $("search-input").addEventListener("click", (e) => {
+    e.stopPropagation();
+    showSearchFilterMenu();
+  });
+  $("search-input").addEventListener("focus", () => showSearchFilterMenu());
+  $("search-input").addEventListener("keydown", (e) => {
+    if (e.key === "Escape") hideSearchFilterMenu();
+  });
+  document.addEventListener("click", (e) => {
+    if (!e.target.closest(".search-filter-wrap")) hideSearchFilterMenu();
+  });
   $("btn-bind-ssid").onclick = bindSsid;
   $("btn-save-overrides").onclick = saveOverrides;
   $("btn-gal-by-region").onclick = () => setGalleryGroupBy("region");
@@ -5576,20 +6018,33 @@
   };
   initMixCanvasEvents();
 
-  // 键盘上下方向键快速浏览列表（默认不自动播视频，按空格或点按钮播放）
+  // 键盘浏览列表：上下逐项、左右跳分组，并自动滚动到可见区域
   window.addEventListener("keydown", (e) => {
     if (state.page !== "gamelist" || !state.works.length) return;
     if (document.activeElement && ["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement.tagName)) return;
-    if (["fs-modal", "settings-modal", "lan-modal", "ss-config-modal", "raw-modal", "gf-modal", "scrape-work-modal", "asset-upload-modal", "mix-studio-modal"].some((id) => !$(id).classList.contains("hidden"))) return;
+    if (["fs-modal", "settings-modal", "lan-modal", "ss-config-modal", "raw-modal", "gf-modal", "scrape-work-modal", "platform-scrape-modal", "job-status-modal", "asset-upload-modal", "mix-studio-modal"].some((id) => !$(id)?.classList.contains("hidden"))) return;
     const idx = state.works.findIndex((w) => w.work_key === state.selectedWork?.work_key);
     if (e.key === "ArrowDown") {
       e.preventDefault();
       const next = state.works[Math.min(state.works.length - 1, idx + 1)];
-      if (next) selectWork(next);
+      if (next) selectWork(next, true);
     } else if (e.key === "ArrowUp") {
       e.preventDefault();
       const prev = state.works[Math.max(0, idx - 1)];
-      if (prev) selectWork(prev);
+      if (prev) selectWork(prev, true);
+    } else if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
+      e.preventDefault();
+      const groups = collectWorkGroups();
+      if (!groups.length) return;
+      const currentKey = state.selectedWork ? workGroupInfo(state.selectedWork).key : groups[0].key;
+      let gi = groups.findIndex((g) => g.key === currentKey);
+      if (gi < 0) gi = 0;
+      const target = groups[Math.max(0, Math.min(groups.length - 1, gi + (e.key === "ArrowRight" ? 1 : -1)))];
+      if (target) jumpToGroup(target.key);
+    } else if (e.key === "Home" || e.key === "End") {
+      e.preventDefault();
+      const target = e.key === "Home" ? state.works[0] : state.works[state.works.length - 1];
+      if (target) selectWork(target, true);
     } else if (e.key === "Enter" && state.selectedWork) {
       openDetail(state.selectedWork.work_key);
     }
