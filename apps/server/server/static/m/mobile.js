@@ -443,6 +443,40 @@
       </div>
     `).join("") || `<div class="m-muted">暂无关联 ROM</div>`;
 
+    // 存档
+    const saves = w.saves || [];
+    const savesBox = $("m-detail-saves");
+    if (savesBox) {
+      savesBox.innerHTML = saves.map((s) => `
+        <div class="m-rel-row">
+          <div class="m-rel-info">
+            <div class="m-rel-name">${escHtml(s.file_name || s.save_key || "存档")}</div>
+            <div class="m-muted">${escHtml(s.device_id || "")} · ${fmtBytes(s.size_bytes || 0)} · ${escHtml(fmtDate(s.updated_at) || "")}</div>
+          </div>
+          <a class="m-btn m-btn-ghost m-btn-sm" href="${escHtml(withTokenParam(`/api/v2/saves/${encodeURIComponent(s.save_key)}/download?name=${encodeURIComponent(s.file_name || "save.sav")}`))}">⬇ 下载</a>
+        </div>`).join("") || '<div class="m-muted">暂无存档</div>';
+    }
+    const saveUp = $("m-save-upload");
+    if (saveUp) {
+      saveUp.onchange = async (ev) => {
+        const file = ev.target.files && ev.target.files[0];
+        ev.target.value = "";
+        if (!file) return;
+        const relId = (w.releases && w.releases[0] && w.releases[0].id) || "";
+        try {
+          await api(`/api/v2/works/${encodeURIComponent(w.work_key)}/saves/import?release_id=${encodeURIComponent(relId)}&filename=${encodeURIComponent(file.name)}`, {
+            method: "POST",
+            headers: { "Content-Type": "application/octet-stream" },
+            body: file,
+          });
+          toast("存档已上传");
+          setTimeout(() => openDetail(w.work_key), 400);
+        } catch (err) {
+          toast(`上传失败: ${err.message}`);
+        }
+      };
+    }
+
     renderDetailGallery();
     renderDetailGf();
   }

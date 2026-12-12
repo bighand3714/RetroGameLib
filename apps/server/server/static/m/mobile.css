@@ -762,3 +762,6 @@ html, body {
 .m-batch-row input { width: 18px; height: 18px; accent-color: var(--accent); }
 .m-batch-row .nm { flex: 1; min-width: 0; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .m-batch-row .ct { font-size: 11px; color: var(--muted); }
+
+/* 存档 */
+.m-saves-list { display: flex; flex-direction: column; gap: 8px; }
