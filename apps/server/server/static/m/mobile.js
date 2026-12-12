@@ -21,6 +21,9 @@
     toastTimer: null,
   };
 
+  let tasksTab = "jobs"; // jobs | logs
+  let tasksTimer = null;
+
   function getToken() {
     return (localStorage.getItem("retro_api_token") || "").trim();
   }
@@ -134,11 +137,11 @@
   // 视图切换与顶部/底部栏状态同步
   function showView(viewName) {
     state.view = viewName;
-    ["platforms", "gamelist", "detail", "search", "files"].forEach((v) => {
+    ["platforms", "gamelist", "detail", "search", "files", "tasks"].forEach((v) => {
       $(`m-view-${v}`).classList.toggle("hidden", v !== viewName);
     });
 
-    const isRootTab = viewName === "platforms" || viewName === "search" || viewName === "files";
+    const isRootTab = viewName === "platforms" || viewName === "search" || viewName === "files" || viewName === "tasks";
     if (isRootTab) state.prevTab = viewName;
 
     $("m-btn-back").classList.toggle("hidden", isRootTab);
@@ -173,6 +176,9 @@
     } else if (state.view === "files") {
       titleEl.textContent = "文件管理";
       subEl.textContent = state.fsRoot === "roms" ? "ROMs 目录" : "RetroGameLib 数据目录";
+    } else if (state.view === "tasks") {
+      titleEl.textContent = "任务中心";
+      subEl.textContent = tasksTab === "jobs" ? "运行中与最近的任务" : "服务端运行日志";
     }
   }
 
@@ -1020,6 +1026,29 @@
     toast("连接设置已保存");
   };
 
+  $("m-btn-cache-refresh").onclick = refreshCache;
+  $("m-btn-open-tasks").onclick = () => {
+    closeSheet("m-sheet-settings");
+    showView("tasks");
+    loadTasks();
+  };
+
+  $("m-btn-tasks-refresh").onclick = () => loadTasks();
+  $("m-btn-logs-refresh").onclick = () => loadLogs();
+  $("m-btn-logs-clear").onclick = clearLogs;
+  $("m-log-level").onchange = () => loadLogs();
+  document.querySelectorAll("#m-tasks-tabs .m-pill").forEach((b) => {
+    b.onclick = () => {
+      tasksTab = b.dataset.ttab;
+      document.querySelectorAll("#m-tasks-tabs .m-pill").forEach((x) => x.classList.toggle("active", x === b));
+      $("m-jobs-panel").classList.toggle("hidden", tasksTab !== "jobs");
+      $("m-logs-panel").classList.toggle("hidden", tasksTab !== "logs");
+      clearTimeout(tasksTimer);
+      updateHeader();
+      loadTasks();
+    };
+  });
+
   document.querySelectorAll("[data-close]").forEach((el) => {
     el.onclick = () => closeSheet(el.dataset.close);
   });
@@ -1130,12 +1159,135 @@
     toast("上传完成");
   };
 
+  // ---------------- 任务中心 / 日志 / 缓存 ----------------
+  async function loadTasks() {
+    if (tasksTab === "jobs") return loadJobs();
+    return loadLogs();
+  }
+
+  async function loadJobs() {
+    const box = $("m-jobs-list");
+    if (!box) return;
+    try {
+      const res = await api("/api/v2/jobs");
+      renderJobs(res.jobs || []);
+    } catch (err) {
+      box.innerHTML = `<div class="m-empty-tip">加载失败: ${escHtml(err.message)}</div>`;
+    }
+    scheduleTasksRefresh();
+  }
+
+  function renderJobs(jobs) {
+    const box = $("m-jobs-list");
+    const list = (jobs || []).slice(0, 40);
+    if (!list.length) {
+      box.innerHTML = '<div class="m-empty-tip">暂无任务</div>';
+      return;
+    }
+    const kindLabel = {
+      scan: "扫描", scrape_platform: "平台刮削", scrape_platforms: "批量刮削",
+      scrape_global: "全局刮削", scrape_work: "单作品刮削", scrape_first_per_platform: "每平台首个",
+    };
+    const stateLabel = { running: "运行中", done: "完成", error: "失败", cancelled: "已停止" };
+    box.innerHTML = list.map((j) => {
+      const cur = Number(j.current || 0);
+      const tot = Number(j.total || 0);
+      const pct = tot > 0 ? Math.min(100, Math.round((cur / tot) * 100)) : (j.state === "done" ? 100 : 0);
+      const st = j.state || "running";
+      const canStop = st === "running";
+      return `<div class="m-job-card">
+        <div class="m-job-top">
+          <span class="m-job-kind">${escHtml(kindLabel[j.kind] || j.kind || "任务")}</span>
+          <span class="m-job-title">${escHtml(j.platform_id || "")}</span>
+          <span class="m-job-badge ${escHtml(st)}">${escHtml(stateLabel[st] || st)}</span>
+        </div>
+        <div class="m-job-label">${escHtml(j.label || "")}${j.error ? " · " + escHtml(j.error) : ""}</div>
+        <div class="m-job-bar"><i style="width:${pct}%"></i></div>
+        <div class="m-job-foot">
+          <span class="m-job-pct">${cur} / ${tot} (${pct}%)</span>
+          ${canStop ? `<button class="m-job-stop" type="button" data-stop="${escHtml(j.job_id || "")}">停止</button>` : ""}
+        </div>
+      </div>`;
+    }).join("");
+    box.querySelectorAll("[data-stop]").forEach((btn) => {
+      btn.onclick = () => stopJob(btn.dataset.stop);
+    });
+  }
+
+  async function stopJob(jobId) {
+    if (!jobId) return;
+    try {
+      await api(`/api/v2/jobs/${encodeURIComponent(jobId)}/cancel`, { method: "POST" });
+      toast("已请求停止");
+      setTimeout(loadJobs, 800);
+    } catch (err) {
+      toast(`停止失败: ${err.message}`);
+    }
+  }
+
+  function scheduleTasksRefresh() {
+    clearTimeout(tasksTimer);
+    if (state.view === "tasks" && tasksTab === "jobs") {
+      tasksTimer = setTimeout(loadTasks, 4000);
+    }
+  }
+
+  async function loadLogs() {
+    const box = $("m-logs-list");
+    if (!box) return;
+    const lv = $("m-log-level") ? $("m-log-level").value : "";
+    box.innerHTML = '<div class="m-empty-tip">加载中…</div>';
+    try {
+      const res = await api(`/api/v2/logs?limit=200${lv ? `&level=${encodeURIComponent(lv)}` : ""}`);
+      const logs = res.logs || [];
+      if (!logs.length) {
+        box.innerHTML = '<div class="m-empty-tip">暂无日志</div>';
+        return;
+      }
+      box.innerHTML = logs.slice().reverse().map((e) => `
+        <div class="m-log-row">
+          <span class="t">${escHtml(String(e.ts || "").slice(5, 19))}</span>
+          <span class="lv ${escHtml(e.level || "info")}">${escHtml(e.level || "info")}</span>
+          <span class="msg">${escHtml(e.message || "")}</span>
+        </div>`).join("");
+    } catch (err) {
+      box.innerHTML = `<div class="m-empty-tip">加载失败: ${escHtml(err.message)}</div>`;
+    }
+  }
+
+  async function clearLogs() {
+    if (!confirm("清空服务端运行日志？")) return;
+    try {
+      await api("/api/v2/logs/clear", { method: "POST" });
+      toast("已清空");
+      loadLogs();
+    } catch (err) {
+      toast(`清空失败: ${err.message}`);
+    }
+  }
+
+  async function refreshCache() {
+    try {
+      await api("/api/v2/cache/refresh", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({}),
+      });
+      state.cacheBust = Date.now();
+      toast("缓存已刷新");
+    } catch (err) {
+      toast(`刷新失败: ${err.message}`);
+    }
+  }
+
   document.querySelectorAll("#m-bottom-nav .m-nav-item").forEach((b) => {
     b.onclick = () => {
       const tab = b.dataset.tab;
       stopDetailVideo();
+      if (tab !== "tasks") clearTimeout(tasksTimer);
       showView(tab);
       if (tab === "files") loadFsDir();
+      if (tab === "tasks") loadTasks();
     };
   });
 

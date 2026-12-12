@@ -559,10 +559,11 @@ html, body {
   background: rgba(20, 18, 17, 0.96);
   backdrop-filter: blur(12px);
   border-top: 1px solid var(--border);
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  display: flex;
 }
 .m-nav-item {
+  flex: 1 1 0;
+  min-width: 0;
   border: none;
   background: transparent;
   color: var(--muted);
@@ -723,3 +724,33 @@ html, body {
   text-align: center;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
 }
+
+/* 任务中心 */
+.m-jobs-list { display: flex; flex-direction: column; gap: 10px; padding: 4px 0 12px; }
+.m-job-card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 12px; }
+.m-job-top { display: flex; align-items: center; gap: 8px; }
+.m-job-kind { font-size: 12px; color: var(--muted); }
+.m-job-title { flex: 1; min-width: 0; font-size: 14px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.m-job-badge { font-size: 11px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--border); color: var(--muted); flex: 0 0 auto; }
+.m-job-badge.running { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 45%, transparent); }
+.m-job-badge.done { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 45%, transparent); }
+.m-job-badge.error { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 45%, transparent); }
+.m-job-badge.cancelled { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 45%, transparent); }
+.m-job-label { font-size: 12px; color: var(--muted); margin-top: 6px; word-break: break-all; }
+.m-job-bar { height: 6px; border-radius: 999px; background: var(--surface-2); margin-top: 8px; overflow: hidden; }
+.m-job-bar > i { display: block; height: 100%; background: linear-gradient(90deg, var(--accent), var(--accent-2)); width: 0; transition: width .3s; }
+.m-job-foot { display: flex; align-items: center; justify-content: space-between; margin-top: 8px; gap: 8px; }
+.m-job-pct { font-size: 11px; color: var(--muted); }
+.m-job-stop { border: 1px solid color-mix(in srgb, var(--danger) 45%, transparent); color: var(--danger); background: transparent; border-radius: 8px; padding: 5px 12px; font-size: 12px; }
+.m-job-stop:active { background: color-mix(in srgb, var(--danger) 15%, transparent); }
+
+/* 运行日志 */
+.m-logs-list { display: flex; flex-direction: column; gap: 4px; padding-bottom: 12px; }
+.m-log-row { display: flex; gap: 8px; font-size: 11px; padding: 6px 8px; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; }
+.m-log-row .t { color: var(--muted); flex: 0 0 auto; }
+.m-log-row .lv { flex: 0 0 40px; font-weight: 700; }
+.m-log-row .lv.info { color: var(--ok); }
+.m-log-row .lv.warn { color: var(--warn); }
+.m-log-row .lv.error { color: var(--danger); }
+.m-log-row .msg { flex: 1; min-width: 0; word-break: break-all; }
+.m-empty-tip { text-align: center; color: var(--muted); font-size: 13px; padding: 32px 12px; }
