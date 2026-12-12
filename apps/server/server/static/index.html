@@ -689,18 +689,23 @@
       </div>
       <div class="modal-body">
         <p id="ps-hint" class="muted" style="font-size:12px; margin-top:0;">
-          快速刮削先拿到标题、日期、封面、截图与 Logo；全量刮削会额外下载视频、说明书、盒纹理等大媒体。
+          快速刮削只取列表与 Artbook 实际使用的图片（3D 盒、2D 正面、Logo/标题画面、截图、模糊背景、卡带），区域按日版 → 英文版优先；全量刮削会额外下载视频、说明书、盒纹理等大媒体。
         </p>
         <div class="scrape-mode-grid">
           <button id="btn-ps-quick" class="scrape-mode-card" type="button">
             <span class="scrape-mode-icon">⚡</span>
             <span class="scrape-mode-title">快速刮削</span>
-            <span class="scrape-mode-desc">元数据 + 核心图片（日版/世界版，跳过视频、说明书、盒纹理）</span>
+            <span class="scrape-mode-desc">元数据 + 展示图片（jp → en，跳过视频、说明书、盒纹理）</span>
           </button>
           <button id="btn-ps-full" class="scrape-mode-card" type="button">
             <span class="scrape-mode-icon">📦</span>
             <span class="scrape-mode-title">全量刮削</span>
             <span class="scrape-mode-desc">全部区域、全部媒体（含视频、说明书、盒纹理），耗时更长</span>
+          </button>
+          <button id="btn-ps-fill" class="scrape-mode-card" type="button">
+            <span class="scrape-mode-icon">🧩</span>
+            <span class="scrape-mode-title">补全图片</span>
+            <span class="scrape-mode-desc">只处理已绑定作品，跳过已有文件，补下缺失的展示图片</span>
           </button>
         </div>
         <div id="ps-status" class="muted" style="font-size:12px;"></div>
@@ -720,13 +725,34 @@
         <button id="btn-job-close" class="btn btn-ghost" type="button">关闭</button>
       </div>
       <div class="modal-body">
+        <div class="job-dash">
+          <div id="job-status-ring" class="job-ring">
+            <div class="job-ring-inner">
+              <b id="job-status-ring-pct">0%</b>
+              <span>总进度</span>
+            </div>
+          </div>
+          <div class="job-facts">
+            <div class="job-fact"><span>当前作品</span><b id="job-status-current-title">—</b></div>
+            <div class="job-fact"><span>当前阶段</span><b id="job-status-stage">—</b></div>
+            <div class="job-fact"><span>已匹配</span><b id="job-status-matched">0</b></div>
+            <div class="job-fact"><span>当前文件</span><b id="job-status-file">—</b></div>
+          </div>
+          <span id="job-status-state" class="job-state-badge running">运行中</span>
+        </div>
+        <div id="job-status-steps" class="job-steps">
+          <div class="job-step" data-step="0"><span class="job-step-dot">1</span><span>匹配资料</span></div>
+          <div class="job-step" data-step="1"><span class="job-step-dot">2</span><span>下载媒体</span></div>
+          <div class="job-step" data-step="2"><span class="job-step-dot">3</span><span>整理媒体</span></div>
+          <div class="job-step" data-step="3"><span class="job-step-dot">4</span><span>合成完成</span></div>
+        </div>
         <div id="job-status-text" class="job-status-text">等待任务...</div>
         <div class="progress-track" style="margin-top:10px;">
           <div id="job-status-bar" class="progress-bar" style="width:0%"></div>
         </div>
         <div class="inline-row" style="justify-content:space-between; margin-top:6px;">
           <span id="job-status-pct" class="muted">0%</span>
-          <span id="job-status-stage" class="muted"></span>
+          <span class="muted">任务日志</span>
         </div>
         <div id="job-status-logs" class="sw-progress-logs"></div>
         <div class="inline-row" style="justify-content:flex-end; gap:8px; margin-top:10px;">

@@ -103,13 +103,15 @@ MIXIMAGE_NAME_RE = re.compile(r"^miximage_([a-z0-9_-]+)\.webp$", re.IGNORECASE)
 
 # 快速平台刮削：只取元数据 + 核心图片，跳过视频/说明书/盒纹理等大媒体
 QUICK_SCRAPE_MEDIA_TYPES = (
+    "box3d",
     "box2dfront",
-    "box2dback",
-    "box2dside",
-    "screenshot",
     "wheel",
+    "screenshottitle",
+    "screenshot",
+    "fanart",
+    "support",
 )
-QUICK_SCRAPE_REGIONS = ("jp", "wor")
+QUICK_SCRAPE_REGIONS = ("jp", "en", "us", "eu", "wor")
 
 
 class RetroThreadingHTTPServer(ThreadingHTTPServer):
@@ -318,12 +320,20 @@ class ServerContext:
         return job
 
     def start_platform_scrape_job(self, platform_id: str, mode: str = "full") -> Dict[str, Any]:
-        mode = "quick" if str(mode or "").strip().lower() == "quick" else "full"
+        raw_mode = str(mode or "").strip().lower()
+        mode = raw_mode if raw_mode in ("quick", "full", "fill") else "full"
+        include_bound = mode == "fill"
         works = self.db.list_works(platform_id)
-        unbound_cnt = sum(1 for w in works if w.get("bind_status") != "bound" or not w.get("ss_game_id"))
-        media_types = list(QUICK_SCRAPE_MEDIA_TYPES) if mode == "quick" else None
-        target_regions = list(QUICK_SCRAPE_REGIONS) if mode == "quick" else None
-        mode_label = "快速刮削" if mode == "quick" else "全量刮削"
+        if include_bound:
+            target_cnt = sum(1 for w in works if w.get("bind_status") == "bound" and w.get("ss_game_id"))
+        else:
+            target_cnt = sum(1 for w in works if w.get("bind_status") != "bound" or not w.get("ss_game_id"))
+        quick_like = mode in ("quick", "fill")
+        media_types = list(QUICK_SCRAPE_MEDIA_TYPES) if quick_like else None
+        target_regions = list(QUICK_SCRAPE_REGIONS) if quick_like else None
+        region_priority = list(QUICK_SCRAPE_REGIONS) if quick_like else None
+        mode_label = {"quick": "快速刮削", "full": "全量刮削", "fill": "补全图片"}[mode]
+        scope_label = "已绑定作品" if include_bound else "未绑定作品"
         job_id = uuid.uuid4().hex[:12]
         t0 = time.time()
         job = {
@@ -338,9 +348,9 @@ class ServerContext:
             "file_total": 0,
             "state": "running",
             "current": 0,
-            "total": unbound_cnt,
+            "total": target_cnt,
             "matched": 0,
-            "label": f"准备{mode_label} {platform_id} 未绑定作品（{unbound_cnt} 款）...",
+            "label": f"准备{mode_label} {platform_id} {scope_label}（{target_cnt} 款）...",
             "result": None,
             "error": "",
             "started_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
@@ -353,7 +363,7 @@ class ServerContext:
             self._update_job(
                 job_id,
                 current=int(p.get("current") or 0),
-                total=max(1, int(p.get("total") or unbound_cnt or 1)),
+                total=max(1, int(p.get("total") or target_cnt or 1)),
                 matched=int(p.get("matched") or 0),
                 title=str(p.get("title") or ""),
                 stage=str(p.get("stage") or ""),
@@ -374,6 +384,9 @@ class ServerContext:
                         progress_cb=_progress_cb,
                         media_types=media_types,
                         target_regions=target_regions,
+                        region_priority=region_priority,
+                        include_bound=include_bound,
+                        refresh_index=not include_bound,
                     )
                 if not summary.get("ok"):
                     self._update_job(job_id, state="error", error=summary.get("error") or "Scrape failed", result=summary)
@@ -383,7 +396,7 @@ class ServerContext:
                     self._update_job(
                         job_id,
                         state="done",
-                        current=summary.get("total", unbound_cnt),
+                        current=summary.get("total", target_cnt),
                         matched=summary.get("matched", 0),
                         stage="完成",
                         filename="",

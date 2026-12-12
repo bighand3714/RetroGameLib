@@ -691,6 +691,7 @@ class ScreenScraperService:
         *,
         jeu: Optional[Dict[str, Any]] = None,
         media_types: Optional[Iterable[str]] = None,
+        region_priority: Optional[Iterable[str]] = None,
         overwrite: bool = False,
         progress_cb: Optional[Callable[[Dict[str, Any]], None]] = None,
         logger: Optional[Callable[[str], None]] = None,
@@ -714,20 +715,35 @@ class ScreenScraperService:
                 return 0
             fresh = self.save_raw_and_metadata(platform_id, fetched)
 
-        planned: List[Dict[str, Any]] = []
+        candidates: List[Dict[str, Any]] = []
         for item in fresh.get("media_inventory") or []:
-            if item.get("region") not in regions_set:
+            if normalize_region(item.get("region")) not in regions_set:
                 continue
             if types_set is not None and str(item.get("type") or "").lower() not in types_set:
                 continue
-            src_url = item.get("source_url")
-            dst = meta_dir / item["filename"]
-            if not src_url:
+            if not item.get("source_url"):
                 continue
+            candidates.append(item)
+
+        priority = [normalize_region(r) for r in (region_priority or []) if str(r).strip()]
+        if priority and candidates:
+            # 快速/补全模式：每种媒体只取优先级最高的一张，jp 优先、en 兜底
+            best_by_type: Dict[str, tuple[int, int, Dict[str, Any]]] = {}
+            for idx, item in enumerate(candidates):
+                region = normalize_region(item.get("region"))
+                rank = priority.index(region) if region in priority else len(priority)
+                mtype = str(item.get("type") or "")
+                prev = best_by_type.get(mtype)
+                if prev is None or rank < prev[0]:
+                    best_by_type[mtype] = (rank, idx, item)
+            candidates = [entry[2] for entry in sorted(best_by_type.values(), key=lambda entry: entry[1])]
+
+        planned: List[Dict[str, Any]] = []
+        for item in candidates:
+            dst = meta_dir / item["filename"]
             if not overwrite and dst.exists() and dst.stat().st_size > 0:
                 continue
             planned.append(item)
-
         total_planned = len(planned)
         if progress_cb:
             progress_cb({"current": 0, "total": total_planned, "label": f"待下载 {total_planned} 个媒体文件"})

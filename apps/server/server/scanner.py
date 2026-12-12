@@ -1068,8 +1068,10 @@ def scrape_single_work(
     manual_ss_id: str = "",
     target_regions: Optional[Iterable[str]] = None,
     media_types: Optional[Iterable[str]] = None,
+    region_priority: Optional[Iterable[str]] = None,
     overwrite: bool = False,
     build_miximage: bool = True,
+    refresh_index: bool = True,
     ss_service: Optional[ScreenScraperService] = None,
     progress_cb: Optional[Callable[[Dict[str, Any]], None]] = None,
     logger: Optional[Callable[[str], None]] = None,
@@ -1186,6 +1188,8 @@ def scrape_single_work(
     dl_kwargs: Dict[str, Any] = {"jeu": jeu, "logger": logger}
     if media_types is not None:
         dl_kwargs["media_types"] = media_types
+    if region_priority is not None:
+        dl_kwargs["region_priority"] = region_priority
     if overwrite:
         dl_kwargs["overwrite"] = True
     if progress_cb is not None:
@@ -1198,27 +1202,32 @@ def scrape_single_work(
         **dl_kwargs,
     )
 
-    _emit(93, 100, "正在更新 bindings.json 并刷新索引...", stage="写入索引", title=disp_title, ss_id=ss_id, filename="", file_current=0, file_total=0)
-    # 持久化绑定到 bindings.json，确保重扫自动合并
-    bindings = load_bindings(paths)
-    for r in rels:
-        rec = {
-            "platform_id": pid,
-            "ss_game_id": ss_id,
-            "bind_status": bind_status,
-            "updated_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
-        }
-        bindings["by_rel_path"][r["rel_path"]] = rec
-        if r.get("sha1"):
-            bindings["by_sha1"][r["sha1"].lower()] = rec
-        if r.get("crc32"):
-            bindings["by_crc32"][r["crc32"].lower()] = rec
-    save_bindings(paths, bindings)
+    if refresh_index:
+        _emit(93, 100, "正在更新 bindings.json 并刷新索引...", stage="写入索引", title=disp_title, ss_id=ss_id, filename="", file_current=0, file_total=0)
+        # 持久化绑定到 bindings.json，确保重扫自动合并
+        bindings = load_bindings(paths)
+        for r in rels:
+            rec = {
+                "platform_id": pid,
+                "ss_game_id": ss_id,
+                "bind_status": bind_status,
+                "updated_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+            }
+            bindings["by_rel_path"][r["rel_path"]] = rec
+            if r.get("sha1"):
+                bindings["by_sha1"][r["sha1"].lower()] = rec
+            if r.get("crc32"):
+                bindings["by_crc32"][r["crc32"].lower()] = rec
+        save_bindings(paths, bindings)
 
-    # 刷新本平台索引，实现同 ss_id 自动合并
-    scan_platform(paths, db, pid, enable_scrape=False, ss_service=ss)
-    new_work_key = f"ss::{pid}::{ss_id}"
-    updated_work = db.get_work(new_work_key)
+        # 刷新本平台索引，实现同 ss_id 自动合并
+        scan_platform(paths, db, pid, enable_scrape=False, ss_service=ss)
+        new_work_key = f"ss::{pid}::{ss_id}"
+        updated_work = db.get_work(new_work_key)
+    else:
+        _emit(93, 100, "已绑定作品，跳过索引重建，准备合成图片...", stage="整理媒体", title=disp_title, ss_id=ss_id, filename="", file_current=0, file_total=0)
+        new_work_key = work_key
+        updated_work = work
     def_reg = (updated_work or {}).get("default_region") or rom_reg
     mix_path = None
     if build_miximage:
@@ -1321,9 +1330,12 @@ def scrape_platform_unbound(
     progress_cb: Optional[Callable[[Dict[str, Any]], None]] = None,
     media_types: Optional[Iterable[str]] = None,
     target_regions: Optional[Iterable[str]] = None,
+    region_priority: Optional[Iterable[str]] = None,
     overwrite: bool = False,
+    include_bound: bool = False,
+    refresh_index: bool = True,
 ) -> Dict[str, Any]:
-    """仅刮削指定平台下尚未绑定 ss_id 的作品（跳过已绑定作品，支持进度回调）。"""
+    """刮削指定平台作品；默认只处理未绑定作品，include_bound 时改为补全已绑定作品。"""
     ss = ss_service or ScreenScraperService(paths)
     if not ss.is_configured():
         return {"ok": False, "error": "ScreenScraper credentials not configured in _server/.env"}
@@ -1331,9 +1343,13 @@ def scrape_platform_unbound(
         return {"ok": False, "error": f"平台 {platform_id} 暂无 ScreenScraper system_id"}
 
     works = db.list_works(platform_id)
-    targets = [w for w in works if w.get("bind_status") != "bound" or not w.get("ss_game_id")]
+    if include_bound:
+        targets = [w for w in works if w.get("bind_status") == "bound" and w.get("ss_game_id")]
+    else:
+        targets = [w for w in works if w.get("bind_status") != "bound" or not w.get("ss_game_id")]
     matched = 0
     items: List[Dict[str, Any]] = []
+    verb = "补全" if include_bound else "刮削"
 
     for idx, w in enumerate(targets, start=1):
         title = w.get("title_zh") or w.get("title_en") or w["work_key"]
@@ -1347,7 +1363,7 @@ def scrape_platform_unbound(
                 "filename": "",
                 "file_current": 0,
                 "file_total": 0,
-                "label": f"正在刮削 {title}...",
+                "label": f"正在{verb} {title}...",
             })
 
         def _on_single(p: Dict[str, Any], _title: str = title, _idx: int = idx) -> None:
@@ -1374,7 +1390,9 @@ def scrape_platform_unbound(
                 progress_cb=_on_single,
                 media_types=media_types,
                 target_regions=target_regions,
+                region_priority=region_priority,
                 overwrite=overwrite,
+                refresh_index=refresh_index,
             )
         except Exception as exc:
             res = {"ok": False, "work_key": w["work_key"], "title": title, "status": "error", "error": redact_secrets(str(exc))}

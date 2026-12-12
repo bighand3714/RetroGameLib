@@ -2146,7 +2146,7 @@ html, body {
 
 .scrape-mode-grid {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 12px;
   margin: 12px 0;
 }
@@ -2167,6 +2167,14 @@ html, body {
   border-color: var(--accent);
   background: rgba(217, 119, 87, 0.08);
 }
+.scrape-mode-card:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.scrape-mode-card:disabled:hover {
+  border-color: var(--border);
+  background: var(--surface);
+}
 .scrape-mode-icon {
   font-size: 20px;
 }
@@ -2183,8 +2191,155 @@ html, body {
   font-size: 13px;
   line-height: 1.5;
 }
+#job-status-modal .modal-card {
+  height: auto;
+  max-height: 90vh;
+}
+.job-dash {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  margin: 4px 0 12px;
+}
+.job-ring {
+  --job-pct: 0;
+  width: 112px;
+  height: 112px;
+  flex: 0 0 112px;
+  border-radius: 50%;
+  background: conic-gradient(var(--accent) calc(var(--job-pct) * 1%), var(--surface-2) 0);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.04);
+}
+.job-ring-inner {
+  width: 88px;
+  height: 88px;
+  border-radius: 50%;
+  background: var(--surface);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--border);
+}
+.job-ring-inner b {
+  font-size: 23px;
+  line-height: 1.1;
+}
+.job-ring-inner span {
+  margin-top: 2px;
+  font-size: 10px;
+  color: var(--muted);
+}
+.job-facts {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.job-fact {
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-2);
+}
+.job-fact span {
+  display: block;
+  color: var(--muted);
+  font-size: 10px;
+  margin-bottom: 3px;
+}
+.job-fact b {
+  display: block;
+  font-size: 12px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.job-state-badge {
+  align-self: flex-start;
+  flex: 0 0 auto;
+  padding: 4px 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--muted);
+}
+.job-state-badge.running {
+  color: #ffd9c9;
+  border-color: rgba(217, 119, 87, 0.55);
+  background: rgba(217, 119, 87, 0.16);
+}
+.job-state-badge.done {
+  color: #86efac;
+  border-color: rgba(74, 222, 128, 0.4);
+  background: rgba(74, 222, 128, 0.1);
+}
+.job-state-badge.error {
+  color: #fca5a5;
+  border-color: rgba(248, 113, 113, 0.4);
+  background: rgba(248, 113, 113, 0.1);
+}
+.job-steps {
+  display: flex;
+  gap: 6px;
+  margin: 0 0 10px;
+}
+.job-step {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  color: var(--muted);
+  font-size: 11px;
+  background: rgba(255, 255, 255, 0.015);
+}
+.job-step-dot {
+  width: 18px;
+  height: 18px;
+  flex: 0 0 18px;
+  border-radius: 50%;
+  border: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 10px;
+}
+.job-step.active {
+  color: var(--text);
+  border-color: rgba(217, 119, 87, 0.55);
+  background: rgba(217, 119, 87, 0.12);
+}
+.job-step.active .job-step-dot {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: #160f0c;
+  font-weight: 700;
+}
+.job-step.done {
+  color: #86efac;
+  border-color: rgba(74, 222, 128, 0.25);
+}
+.job-step.done .job-step-dot {
+  color: #86efac;
+  border-color: rgba(74, 222, 128, 0.45);
+}
+.job-step.error {
+  color: #fca5a5;
+  border-color: rgba(248, 113, 113, 0.35);
+}
 #job-status-logs {
-  max-height: 220px;
+  max-height: 180px;
   margin-top: 8px;
 }
 
@@ -2216,6 +2371,23 @@ html, body {
   }
   .scrape-mode-grid {
     grid-template-columns: 1fr;
+  }
+  .job-dash {
+    flex-wrap: wrap;
+    gap: 12px;
+  }
+  .job-facts {
+    flex-basis: 100%;
+    order: 3;
+  }
+  .job-state-badge {
+    order: 2;
+  }
+  .job-steps {
+    flex-wrap: wrap;
+  }
+  .job-step {
+    flex: 1 1 46%;
   }
 
   .topbar {

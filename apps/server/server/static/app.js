@@ -2116,7 +2116,7 @@
     if (fileTotal > 0) count = `（${fileCur}/${fileTotal}）`;
     else if (total > 1 && total !== 100) count = `（${cur}/${total}）`;
     else if (total === 100) count = `（${Math.round((cur / Math.max(1, total)) * 100)}%）`;
-    const prefix = st?.state === "done" ? "已完成" : st?.state === "error" ? "失败" : "正在刮削";
+    const prefix = st?.state === "done" ? "已完成" : st?.state === "error" ? "失败" : st?.mode === "fill" ? "正在补全" : "正在刮削";
     if (title) {
       const detail = [stage, file].filter(Boolean).join(" · ");
       return `${prefix} ${title}${detail ? ` · ${detail}` : ""}${count}`;
@@ -2140,10 +2140,14 @@
     $("job-banner-bar").style.width = `${pct}%`;
   }
 
+  function jobModeLabel(mode) {
+    return { quick: "快速刮削", full: "全量刮削", fill: "补全图片" }[mode] || "刮削";
+  }
+
   function jobOriginText(meta) {
     if (!meta) return "";
     if (meta.kind === "scrape_platform") {
-      return `平台：${meta.title || meta.platformId || "-"} · ${meta.mode === "quick" ? "快速刮削" : "全量刮削"}`;
+      return `平台：${meta.title || meta.platformId || "-"} · ${jobModeLabel(meta.mode)}`;
     }
     if (meta.kind === "scrape_work") return `作品：${meta.title || meta.workKey || "-"}`;
     if (meta.kind === "scan") return `扫描：${meta.platformId || "全部平台"}`;
@@ -2156,6 +2160,19 @@
     return "返回当前页";
   }
 
+  function updateJobSteps(stage, jobState) {
+    const s = String(stage || "");
+    let active = 0;
+    if (/下载/.test(s)) active = 1;
+    else if (/写入|整理|合成/.test(s)) active = 2;
+    else if (/完成/.test(s)) active = 3;
+    document.querySelectorAll("#job-status-steps .job-step").forEach((el, idx) => {
+      el.classList.toggle("done", jobState === "done" || idx < active);
+      el.classList.toggle("active", jobState !== "done" && idx === active);
+      el.classList.toggle("error", jobState === "error" && idx === active);
+    });
+  }
+
   function updateJobStatusModal(st) {
     const modal = $("job-status-modal");
     if (!modal || modal.classList.contains("hidden") || !st) return;
@@ -2163,7 +2180,30 @@
     $("job-status-text").textContent = formatJobText(st);
     $("job-status-bar").style.width = `${pct}%`;
     $("job-status-pct").textContent = `${cur} / ${total} (${pct}%)`;
-    $("job-status-stage").textContent = st.stage || st.label || "";
+    const ring = $("job-status-ring");
+    if (ring) ring.style.setProperty("--job-pct", String(pct));
+    $("job-status-ring-pct").textContent = `${pct}%`;
+    $("job-status-current-title").textContent = st.title || "—";
+    $("job-status-current-title").title = st.title || "";
+    $("job-status-stage").textContent = st.stage || st.label || "—";
+    $("job-status-matched").textContent = Number(st.matched || 0).toLocaleString();
+    const fileTotal = Number(st.file_total || 0);
+    const fileCur = Number(st.file_current || 0);
+    const fileLabel = st.filename ? mediaLabel(st.filename) : "";
+    const fileText = fileTotal > 0
+      ? `${fileLabel || "媒体"} · ${fileCur}/${fileTotal}`
+      : st.filename
+        ? mediaLabel(st.filename)
+        : "—";
+    $("job-status-file").textContent = fileText;
+    $("job-status-file").title = st.filename || "";
+    const jobState = st.state === "done" ? "done" : st.state === "error" ? "error" : "running";
+    const stateEl = $("job-status-state");
+    if (stateEl) {
+      stateEl.className = `job-state-badge ${jobState}`;
+      stateEl.textContent = jobState === "done" ? "已完成" : jobState === "error" ? "失败" : "运行中";
+    }
+    updateJobSteps(st.stage, jobState);
     const logs = Array.isArray(st.logs) ? st.logs : [];
     const logsEl = $("job-status-logs");
     if (logs.length) {
@@ -2185,6 +2225,15 @@
     $("job-status-title").textContent = job.kind === "scrape_platform" ? "平台刮削任务" : job.kind === "scrape_work" ? "游戏刮削任务" : "任务进度";
     $("job-status-origin").textContent = jobOriginText(job);
     $("btn-job-go-page").textContent = jobReturnLabel(job);
+    $("job-status-ring-pct").textContent = "0%";
+    $("job-status-ring").style.setProperty("--job-pct", "0");
+    $("job-status-current-title").textContent = "—";
+    $("job-status-stage").textContent = "—";
+    $("job-status-matched").textContent = "0";
+    $("job-status-file").textContent = "—";
+    $("job-status-state").className = "job-state-badge running";
+    $("job-status-state").textContent = "运行中";
+    updateJobSteps("", "running");
     if (job.status) updateJobStatusModal(job.status);
     else {
       $("job-status-text").textContent = "正在获取任务状态...";
@@ -2270,11 +2319,17 @@
     if (!state.currentPlatform) return;
     const works = state.allWorks || [];
     const unbound = works.filter((w) => (w.bind_status || "unbound") !== "bound" || !w.ss_game_id).length;
-    $("ps-platform-name").textContent = `${state.currentPlatform.name} · ${unbound} 款未绑定 / 共 ${works.length} 款`;
+    const bound = works.filter((w) => w.bind_status === "bound" && w.ss_game_id).length;
+    $("ps-platform-name").textContent = `${state.currentPlatform.name} · ${unbound} 未绑定 / ${bound} 已绑定 / 共 ${works.length} 款`;
+    const fillBtn = $("btn-ps-fill");
+    if (fillBtn) {
+      fillBtn.disabled = bound === 0;
+      fillBtn.title = bound === 0 ? "当前平台还没有已绑定作品" : "仅补下缺失的展示图片";
+    }
     const running = state.activeJob?.status?.state === "running";
     $("ps-status").textContent = running
       ? "已有任务运行中；新任务会在当前任务结束后排队执行。"
-      : "快速档只取核心图片，适合先把列表补完整；全量档包含视频与说明书，建议空闲时跑。";
+      : "快速档只取展示图片并按 jp → en 优先；补全档跳过已有文件，只补缺失项；全量档包含视频与说明书，建议空闲时跑。";
     $("platform-scrape-modal").classList.remove("hidden");
   }
 
@@ -5636,6 +5691,7 @@
   $("platform-scrape-modal-backdrop").onclick = () => $("platform-scrape-modal").classList.add("hidden");
   $("btn-ps-quick").onclick = () => startPlatformScrape("quick");
   $("btn-ps-full").onclick = () => startPlatformScrape("full");
+  $("btn-ps-fill").onclick = () => startPlatformScrape("fill");
   $("btn-job-close").onclick = () => $("job-status-modal").classList.add("hidden");
   $("job-status-modal-backdrop").onclick = () => $("job-status-modal").classList.add("hidden");
   $("btn-job-go-page").onclick = goToJobPage;
