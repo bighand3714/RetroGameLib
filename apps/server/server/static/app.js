@@ -10,9 +10,9 @@
     selectedReleaseId: null,
     detailWork: null,
     activeIndexKey: "",
-    sortPrimary: "date",
-    sortSecondary: "alpha",
-    sortDateDir: "desc",
+    sortPreset: "vendor_date",
+    sortPrimary: "developer",
+    sortSecondary: "date",
     filters: { status: "", regions: [], genres: [], developer: "", save: "" },
     collapsedGroups: new Set(),
     activeJob: null,
@@ -233,11 +233,21 @@
     await fetchPlatformWorks();
   }
 
-  const SORT_RULE_LABELS = { date: "时间", alpha: "字母", developer: "厂商" };
-  const SORT_RULES = ["date", "alpha", "developer"];
+  const SORT_PRESETS = {
+    vendor_date: { primary: "developer", secondary: "date", label: "厂商 - 发售日" },
+    date_alpha: { primary: "date", secondary: "alpha", label: "发售日 - 名称" },
+    alpha_date: { primary: "alpha", secondary: "date", label: "名称 - 发售日" },
+    vendor_alpha: { primary: "developer", secondary: "alpha", label: "厂商 - 名称" },
+  };
+  const SORT_OPTIONS = [
+    { key: "date_alpha", title: "按时间排序", desc: "发售日 - 名称" },
+    { key: "alpha_date", title: "按名称排序", desc: "名称 - 发售日" },
+    { key: "vendor_date", title: "按厂商排序", desc: "厂商 - 发售日（显示分组）" },
+    { key: "vendor_alpha", title: "按厂商 + 名称", desc: "厂商 - 名称（显示分组）" },
+  ];
 
   function sortRuleValue(rule) {
-    if (rule === "date") return state.sortDateDir === "asc" ? "date_asc" : "date_desc";
+    if (rule === "date") return "date_desc";
     return rule;
   }
 
@@ -250,88 +260,60 @@
 
   function saveSortPrefs() {
     try {
-      localStorage.setItem("retro_sort_primary", state.sortPrimary);
-      localStorage.setItem("retro_sort_secondary", state.sortSecondary);
-      localStorage.setItem("retro_sort_date_dir", state.sortDateDir);
+      localStorage.setItem("retro_sort_preset", state.sortPreset);
     } catch {}
   }
 
-  function renderSortBar() {
-    const el = $("sort-inline");
-    if (!el) return;
-    const p = state.sortPrimary;
-    const s = state.sortSecondary;
-    const label = (r) => SORT_RULE_LABELS[r] || r;
-    const dirBtn = `<button class="sort-dir" data-dir="1" type="button" title="切换时间升/降序">${state.sortDateDir === "asc" ? "↑" : "↓"}</button>`;
-    const menu = SORT_RULES.map((r) => `<button type="button" data-more-sort="${r}" class="${r === p ? "active" : ""}">${label(r)}${r === p ? " · 当前" : ""}</button>`).join("");
-    el.innerHTML = `
-      <span class="sort-prefix">排序：</span>
-      <button class="sort-chip is-primary" data-sort="${p}" type="button" title="点击与二级排序互换">${label(p)}</button>${p === "date" ? dirBtn : ""}
-      <span class="sort-sep">-</span>
-      <button class="sort-chip is-secondary" data-sort="${s}" type="button" title="点击与一级排序互换">${label(s)}</button>${s === "date" ? dirBtn : ""}
-      <details class="sort-more">
-        <summary title="更多排序规则">⋯</summary>
-        <div class="sort-menu">${menu}</div>
-      </details>
-    `;
-    el.querySelectorAll("[data-sort]").forEach((btn) => {
-      btn.onclick = () => handleSortChip(btn.dataset.sort);
-    });
-    el.querySelectorAll("[data-dir]").forEach((btn) => {
-      btn.onclick = () => {
-        state.sortDateDir = state.sortDateDir === "asc" ? "desc" : "asc";
-        saveSortPrefs();
-        renderSortBar();
-        applyWorksSortAndRender(true);
-      };
-    });
-    el.querySelectorAll("[data-more-sort]").forEach((btn) => {
-      btn.onclick = () => {
-        const rule = btn.dataset.moreSort;
-        el.querySelector(".sort-more")?.removeAttribute("open");
-        if (rule === state.sortPrimary || rule === state.sortSecondary) {
-          handleSortChip(rule);
-        } else {
-          state.sortSecondary = state.sortPrimary;
-          state.sortPrimary = rule;
-          saveSortPrefs();
-          renderSortBar();
-          applyWorksSortAndRender(true);
-        }
-      };
-    });
-  }
-
-  function handleSortChip(rule) {
-    if (!SORT_RULE_LABELS[rule]) return;
-    const p = state.sortPrimary;
-    const s = state.sortSecondary;
-    if (rule === p || rule === s) {
-      state.sortPrimary = s;
-      state.sortSecondary = p;
-    } else {
-      state.sortSecondary = p;
-      state.sortPrimary = rule;
-    }
+  function applySortPreset(key) {
+    const preset = SORT_PRESETS[key];
+    if (!preset) return;
+    state.sortPreset = key;
+    state.sortPrimary = preset.primary;
+    state.sortSecondary = preset.secondary;
     saveSortPrefs();
     renderSortBar();
     applyWorksSortAndRender(true);
   }
 
-  function initSortState() {
-    const normalize = (val, fallback) => {
-      const v = String(val || "").toLowerCase();
-      if (v.startsWith("date")) return "date";
-      if (v === "alpha") return "alpha";
-      if (v === "developer") return "developer";
-      return fallback;
+  function renderSortBar() {
+    const el = $("sort-inline");
+    if (!el) return;
+    const preset = SORT_PRESETS[state.sortPreset] || SORT_PRESETS.vendor_date;
+    const options = SORT_OPTIONS.map((opt) => `
+      <button class="sort-option ${opt.key === state.sortPreset ? "active" : ""}" type="button" data-preset="${opt.key}">
+        <b>${opt.title}</b>
+        <small>${opt.desc}</small>
+      </button>
+    `).join("");
+    el.innerHTML = `
+      <button id="sort-trigger" class="sort-trigger" type="button" title="点击选择排序方式">
+        排序：${preset.label}<span class="sort-caret">▾</span>
+      </button>
+      <div class="sort-dropdown">${options}</div>
+    `;
+    const trigger = el.querySelector("#sort-trigger");
+    trigger.onclick = (e) => {
+      e.stopPropagation();
+      el.classList.toggle("open");
     };
+    el.querySelectorAll("[data-preset]").forEach((btn) => {
+      btn.onclick = () => {
+        el.classList.remove("open");
+        applySortPreset(btn.dataset.preset);
+      };
+    });
+  }
+
+  function initSortState() {
+    let key = "vendor_date";
     try {
-      state.sortPrimary = normalize(localStorage.getItem("retro_sort_primary") || localStorage.getItem("retro_works_sort_primary"), "date");
-      state.sortSecondary = normalize(localStorage.getItem("retro_sort_secondary") || localStorage.getItem("retro_works_sort_secondary"), "alpha");
-      state.sortDateDir = (localStorage.getItem("retro_sort_date_dir") || localStorage.getItem("retro_works_sort_primary") || "").includes("asc") ? "asc" : "desc";
+      const saved = localStorage.getItem("retro_sort_preset");
+      if (saved && SORT_PRESETS[saved]) key = saved;
     } catch {}
-    if (state.sortPrimary === state.sortSecondary) state.sortSecondary = state.sortPrimary === "alpha" ? "date" : "alpha";
+    const preset = SORT_PRESETS[key];
+    state.sortPreset = key;
+    state.sortPrimary = preset.primary;
+    state.sortSecondary = preset.secondary;
     renderSortBar();
   }
 
@@ -381,10 +363,11 @@
     renderWorksList();
     const list = $("works-list");
     const header = Array.from(list.querySelectorAll(".works-group-head")).find((el) => el.dataset.groupKey === key);
-    if (header && list) {
+    const target = header || Array.from(list.querySelectorAll(".work-row")).find((el) => el.dataset.groupKey === key);
+    if (target && list) {
       const lr = list.getBoundingClientRect();
-      const hr = header.getBoundingClientRect();
-      list.scrollTop += hr.top - lr.top - 4;
+      const tr = target.getBoundingClientRect();
+      list.scrollTop += tr.top - lr.top - 4;
     }
     const first = state.works.find((w) => workGroupInfo(w, primary).key === key);
     if (first) selectWork(first, false);
@@ -512,8 +495,10 @@
     if (!list || !row) return;
     const lr = list.getBoundingClientRect();
     const rr = row.getBoundingClientRect();
+    const rowH = rr.height || 38;
+    const buffer = Math.min(rowH * 4, Math.max(0, lr.height - rowH));
     if (rr.top < lr.top) list.scrollTop -= lr.top - rr.top;
-    else if (rr.bottom > lr.bottom) list.scrollTop += rr.bottom - lr.bottom;
+    else if (rr.bottom > lr.bottom - buffer) list.scrollTop += rr.bottom - (lr.bottom - buffer);
   }
 
   function clearWorksPreview() {
@@ -755,30 +740,31 @@
     const list = $("works-list");
     list.innerHTML = "";
     const primaryRule = state.sortPrimary;
+    const showGroups = primaryRule === "developer";
     const groups = collectWorkGroups();
     const groupCounts = new Map(groups.map((g) => [g.key, g.count]));
     let lastGroup = null;
     state.works.forEach((w) => {
       const group = workGroupInfo(w, primaryRule);
-      if (group.key !== lastGroup) {
+      if (showGroups && group.key !== lastGroup) {
         lastGroup = group.key;
         const collapsed = state.collapsedGroups.has(group.key);
         const hdr = document.createElement("div");
-        hdr.className = `works-group-head ${primaryRule === "alpha" ? "" : "collapsible"}`;
+        hdr.className = "works-group-head collapsible";
         hdr.dataset.groupKey = group.key;
-        const chevron = primaryRule === "alpha" ? "" : `<span class="works-group-chevron">${collapsed ? "▸" : "▾"}</span>`;
         hdr.innerHTML = `
-          <span class="works-group-title">${chevron}${escHtml(group.label)}</span>
+          <span class="works-group-title"><span class="works-group-chevron">${collapsed ? "▸" : "▾"}</span>${escHtml(group.label)}</span>
           <span class="works-group-count">${groupCounts.get(group.key) || 0} 款</span>
         `;
-        if (primaryRule !== "alpha") hdr.onclick = () => toggleGroup(group.key);
+        hdr.onclick = () => toggleGroup(group.key);
         list.appendChild(hdr);
       }
-      if (state.collapsedGroups.has(group.key)) return;
+      if (showGroups && state.collapsedGroups.has(group.key)) return;
 
       const row = document.createElement("div");
       row.className = `work-row ${state.selectedWork?.work_key === w.work_key ? "active" : ""}`;
       row.dataset.key = w.work_key;
+      row.dataset.groupKey = group.key;
       const relInfo = classifyWorkReleases(w.releases || []);
       const dateText = extractWorkSortDate(w).shortDate || (w.year ? String(w.year) : "—");
       const tags = [];
@@ -5660,6 +5646,7 @@
   });
   document.addEventListener("click", (e) => {
     if (!e.target.closest(".search-filter-wrap")) hideSearchFilterMenu();
+    if (!e.target.closest(".sort-inline")) $("sort-inline")?.classList.remove("open");
   });
   $("btn-bind-ssid").onclick = bindSsid;
   $("btn-save-overrides").onclick = saveOverrides;
