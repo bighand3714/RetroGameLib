@@ -1414,6 +1414,21 @@ def scrape_platform_unbound(
             })
         time.sleep(0.25)
 
+    if include_bound and targets:
+        if progress_cb:
+            progress_cb({
+                "current": len(targets),
+                "total": len(targets),
+                "matched": matched,
+                "stage": "整理媒体",
+                "title": "",
+                "filename": "",
+                "file_current": 0,
+                "file_total": 0,
+                "label": "正在刷新平台媒体索引（更新 fanart / 背景图缓存）...",
+            })
+        scan_platform(paths, db, platform_id, enable_scrape=False, ss_service=ss)
+
     return {
         "ok": True,
         "platform_id": platform_id,
