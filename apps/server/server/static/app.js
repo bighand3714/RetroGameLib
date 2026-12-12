@@ -10,9 +10,11 @@
     selectedReleaseId: null,
     detailWork: null,
     activeIndexKey: "",
-    sortPreset: "vendor_date",
-    sortPrimary: "developer",
-    sortSecondary: "date",
+    sortPreset: "date_alpha",
+    sortPrimary: "date",
+    sortSecondary: "alpha",
+    sortTertiary: "",
+    sortDir: "asc",
     filters: { status: "", regions: [], genres: [], developer: "", save: "" },
     collapsedGroups: new Set(),
     activeJob: null,
@@ -234,33 +236,39 @@
   }
 
   const SORT_PRESETS = {
-    vendor_date: { primary: "developer", secondary: "date", label: "厂商 - 发售日" },
-    date_alpha: { primary: "date", secondary: "alpha", label: "发售日 - 名称" },
-    alpha_date: { primary: "alpha", secondary: "date", label: "名称 - 发售日" },
-    vendor_alpha: { primary: "developer", secondary: "alpha", label: "厂商 - 名称" },
+    date_alpha: { primary: "date", secondary: "alpha", tertiary: "", label: "发售日 - 名称" },
+    alpha_date: { primary: "alpha", secondary: "date", tertiary: "", label: "名称 - 发售日" },
+    publisher_date: { primary: "publisher", secondary: "date", tertiary: "", label: "发行商 - 发售日" },
+    publisher_developer_date: { primary: "publisher", secondary: "developer", tertiary: "date", label: "发行商 - 开发商 - 发售日" },
   };
   const SORT_OPTIONS = [
-    { key: "date_alpha", title: "按时间排序", desc: "发售日 - 名称" },
+    { key: "date_alpha", title: "按发售日排序", desc: "发售日 - 名称（正序）" },
     { key: "alpha_date", title: "按名称排序", desc: "名称 - 发售日" },
-    { key: "vendor_date", title: "按厂商排序", desc: "厂商 - 发售日（显示分组）" },
-    { key: "vendor_alpha", title: "按厂商 + 名称", desc: "厂商 - 名称（显示分组）" },
+    { key: "publisher_date", title: "按发行商排序", desc: "发行商 - 发售日（显示分组）" },
+    { key: "publisher_developer_date", title: "按发行商 + 开发商 + 发售日", desc: "发行商 - 开发商 - 发售日（显示分组）" },
   ];
 
-  function sortRuleValue(rule) {
-    if (rule === "date") return "date_desc";
+  function sortRuleValue(rule, dir = "asc") {
+    const desc = dir === "desc";
+    if (rule === "date") return desc ? "date_desc" : "date_asc";
+    if (rule === "alpha") return desc ? "alpha_desc" : "alpha";
+    if (rule === "publisher") return desc ? "publisher_desc" : "publisher";
+    if (rule === "developer") return desc ? "developer_desc" : "developer";
     return rule;
   }
 
   function getWorksSortConfig() {
     return {
-      primary: sortRuleValue(state.sortPrimary),
-      secondary: sortRuleValue(state.sortSecondary),
+      primary: sortRuleValue(state.sortPrimary, state.sortDir),
+      secondary: state.sortSecondary ? sortRuleValue(state.sortSecondary, "asc") : "",
+      tertiary: state.sortTertiary ? sortRuleValue(state.sortTertiary, "asc") : "",
     };
   }
 
   function saveSortPrefs() {
     try {
-      localStorage.setItem("retro_sort_preset", state.sortPreset);
+      localStorage.setItem("retro_sort_preset_v2", state.sortPreset);
+      localStorage.setItem("retro_sort_dir_v2", state.sortDir);
     } catch {}
   }
 
@@ -270,15 +278,19 @@
     state.sortPreset = key;
     state.sortPrimary = preset.primary;
     state.sortSecondary = preset.secondary;
+    state.sortTertiary = preset.tertiary || "";
+    state.sortDir = "asc";
     saveSortPrefs();
     renderSortBar();
-    applyWorksSortAndRender(true);
+    applyWorksSortAndRender(false);
+    const list = $("works-list");
+    if (list) list.scrollTop = 0;
   }
 
   function renderSortBar() {
     const el = $("sort-inline");
     if (!el) return;
-    const preset = SORT_PRESETS[state.sortPreset] || SORT_PRESETS.vendor_date;
+    const preset = SORT_PRESETS[state.sortPreset] || SORT_PRESETS.date_alpha;
     const options = SORT_OPTIONS.map((opt) => `
       <button class="sort-option ${opt.key === state.sortPreset ? "active" : ""}" type="button" data-preset="${opt.key}">
         <b>${opt.title}</b>
@@ -305,15 +317,19 @@
   }
 
   function initSortState() {
-    let key = "vendor_date";
+    let key = "date_alpha";
+    let dir = "asc";
     try {
-      const saved = localStorage.getItem("retro_sort_preset");
+      const saved = localStorage.getItem("retro_sort_preset_v2");
       if (saved && SORT_PRESETS[saved]) key = saved;
+      dir = localStorage.getItem("retro_sort_dir_v2") === "desc" ? "desc" : "asc";
     } catch {}
     const preset = SORT_PRESETS[key];
     state.sortPreset = key;
     state.sortPrimary = preset.primary;
     state.sortSecondary = preset.secondary;
+    state.sortTertiary = preset.tertiary || "";
+    state.sortDir = dir;
     renderSortBar();
   }
 
@@ -324,8 +340,14 @@
       const two = /^\d{4}$/.test(raw) ? raw.slice(-2) : "??";
       return { key: `date:${raw}`, label: raw, indexLabel: two, indexTitle: raw };
     }
+    if (rule === "publisher") {
+      const pub = String(w?.publisher || "").trim() || "未标注发行商";
+      const latin = pub.replace(/[^A-Za-z]/g, "").slice(0, 2).toUpperCase();
+      const letters = latin || pub.replace(/\s+/g, "").slice(0, 2) || "#";
+      return { key: `pub:${pub}`, label: pub, indexLabel: letters, indexTitle: pub };
+    }
     if (rule === "developer") {
-      const dev = String(w?.developer || "").trim() || "未标注厂商";
+      const dev = String(w?.developer || "").trim() || "未标注开发商";
       const latin = dev.replace(/[^A-Za-z]/g, "").slice(0, 2).toUpperCase();
       const letters = latin || dev.replace(/\s+/g, "").slice(0, 2) || "#";
       return { key: `dev:${dev}`, label: dev, indexLabel: letters, indexTitle: dev };
@@ -348,7 +370,7 @@
   function updateIndexActive() {
     const selected = state.selectedWork ? workGroupInfo(state.selectedWork) : null;
     document.querySelectorAll(".alpha-btn[data-group-key]").forEach((btn) => {
-      const active = state.sortPrimary === "developer"
+      const active = state.sortPrimary === "publisher"
         ? Boolean(selected && btn.dataset.indexLabel === selected.indexLabel)
         : btn.dataset.groupKey === state.activeIndexKey;
       btn.classList.toggle("active", active);
@@ -379,13 +401,27 @@
     if (!bar) return;
     bar.innerHTML = "";
     const primary = state.sortPrimary;
+    const dirBtn = document.createElement("button");
+    dirBtn.type = "button";
+    dirBtn.className = "alpha-btn alpha-dir-btn";
+    dirBtn.textContent = state.sortDir === "asc" ? "↑" : "↓";
+    dirBtn.title = state.sortDir === "asc" ? "第一排序：正序（点击改为倒序）" : "第一排序：倒序（点击改为正序）";
+    dirBtn.onclick = () => {
+      state.sortDir = state.sortDir === "asc" ? "desc" : "asc";
+      saveSortPrefs();
+      renderSortBar();
+      applyWorksSortAndRender(false);
+      const list = $("works-list");
+      if (list) list.scrollTop = 0;
+    };
+    bar.appendChild(dirBtn);
     let entries;
     if (primary === "alpha") {
       entries = [..."ABCDEFGHIJKLMNOPQRSTUVWXYZ#"].map((letter) => {
         const found = groups.find((g) => g.indexLabel === letter);
         return found || { key: `alpha:${letter}`, label: letter, indexLabel: letter, indexTitle: letter, count: 0, disabled: true };
       });
-    } else if (primary === "developer") {
+    } else if (primary === "publisher") {
       const seen = new Set();
       entries = groups.filter((g) => {
         if (seen.has(g.indexLabel)) return false;
@@ -444,6 +480,16 @@
     };
   }
 
+  function compareTextRule(a, b, getter, desc) {
+    const va = String(getter(a) || "").trim();
+    const vb = String(getter(b) || "").trim();
+    const emptyCmp = (va ? 0 : 1) - (vb ? 0 : 1);
+    if (emptyCmp !== 0) return emptyCmp;
+    if (!va && !vb) return 0;
+    const cmp = va.localeCompare(vb, "zh-CN", { sensitivity: "base" });
+    return desc ? -cmp : cmp;
+  }
+
   function compareWorksByRule(a, b, rule) {
     if (rule === "date_asc" || rule === "date_desc") {
       const da = extractWorkSortDate(a);
@@ -455,34 +501,36 @@
         ? da.ascKey.localeCompare(db.ascKey)
         : db.descKey.localeCompare(da.descKey);
     }
-    if (rule === "developer") {
-      const devA = String(a?.developer || "").trim();
-      const devB = String(b?.developer || "").trim();
-      const hasCmp = (devA ? 0 : 1) - (devB ? 0 : 1);
-      if (hasCmp !== 0) return hasCmp;
-      if (!devA && !devB) return 0;
-      return devA.localeCompare(devB, "zh-CN", { sensitivity: "base" });
+    if (rule === "publisher" || rule === "publisher_desc") {
+      return compareTextRule(a, b, (w) => w?.publisher, rule.endsWith("_desc"));
+    }
+    if (rule === "developer" || rule === "developer_desc") {
+      return compareTextRule(a, b, (w) => w?.developer, rule.endsWith("_desc"));
     }
     // alpha: 按拼音/英文首字母 (A-Z 在前，# 在后) + 排序标题
+    const desc = rule === "alpha_desc";
     const pa = String(a?.pinyin_initial || "#").trim().toUpperCase();
     const pb = String(b?.pinyin_initial || "#").trim().toUpperCase();
     const ia = /^[A-Z]$/.test(pa) ? pa : "~";
     const ib = /^[A-Z]$/.test(pb) ? pb : "~";
-    if (ia !== ib) return ia.localeCompare(ib);
+    if (ia !== ib) {
+      const cmp = ia.localeCompare(ib);
+      return desc ? -cmp : cmp;
+    }
     const ta = String(a?.sort_title || displayTitle(a) || "").trim();
     const tb = String(b?.sort_title || displayTitle(b) || "").trim();
-    return ta.localeCompare(tb, "zh-CN", { sensitivity: "base" });
+    const cmp = ta.localeCompare(tb, "zh-CN", { sensitivity: "base" });
+    return desc ? -cmp : cmp;
   }
 
-  function sortWorksList(items, primary, secondary) {
+  function sortWorksList(items, primary, secondary, tertiary = "") {
+    const rules = [primary, secondary, tertiary].filter(Boolean);
     return [...(items || [])].sort((a, b) => {
-      const c1 = compareWorksByRule(a, b, primary);
-      if (c1 !== 0) return c1;
-      if (secondary && secondary !== primary) {
-        const c2 = compareWorksByRule(a, b, secondary);
-        if (c2 !== 0) return c2;
+      for (const rule of rules) {
+        const cmp = compareWorksByRule(a, b, rule);
+        if (cmp !== 0) return cmp;
       }
-      if (primary !== "alpha" && secondary !== "alpha") {
+      if (!rules.some((r) => r.startsWith("alpha"))) {
         const ca = compareWorksByRule(a, b, "alpha");
         if (ca !== 0) return ca;
       }
@@ -545,8 +593,8 @@
 
   function refreshWorksView(keepSelection = true) {
     const query = $("search-input")?.value || "";
-    const { primary, secondary } = getWorksSortConfig();
-    state.works = sortWorksList((state.allWorks || []).filter((w) => matchesWorksFilter(w, query)), primary, secondary);
+    const { primary, secondary, tertiary } = getWorksSortConfig();
+    state.works = sortWorksList((state.allWorks || []).filter((w) => matchesWorksFilter(w, query)), primary, secondary, tertiary);
     renderWorksList();
     if (!state.works.length) {
       clearWorksPreview();
@@ -613,7 +661,7 @@
       </div>` : "";
     const devSection = developers.length ? `
       <div class="sff-section">
-        <div class="sff-title">厂商 / 开发团队</div>
+        <div class="sff-title">开发商</div>
         <div class="sff-chips">${developers.map((d) => chip("developer", d, d, f.developer === d)).join("")}</div>
       </div>` : "";
     const saveSection = `
@@ -740,7 +788,7 @@
     const list = $("works-list");
     list.innerHTML = "";
     const primaryRule = state.sortPrimary;
-    const showGroups = primaryRule === "developer";
+    const showGroups = primaryRule === "publisher";
     const groups = collectWorkGroups();
     const groupCounts = new Map(groups.map((g) => [g.key, g.count]));
     let lastGroup = null;

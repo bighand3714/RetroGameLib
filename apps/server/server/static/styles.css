@@ -482,6 +482,13 @@ html, body {
   color: #160f0c;
   font-weight: 700;
 }
+.alpha-dir-btn {
+  color: var(--accent-2);
+  border-color: rgba(217, 119, 87, 0.45);
+  background: rgba(217, 119, 87, 0.12);
+  font-size: 13px;
+  margin-bottom: 2px;
+}
 .works-list {
   flex: 1;
   min-width: 0;
