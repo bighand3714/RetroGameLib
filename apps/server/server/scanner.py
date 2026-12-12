@@ -787,8 +787,12 @@ def scan_platform(
     enable_scrape: bool = False,
     ss_service: Optional[ScreenScraperService] = None,
     logger: Optional[Callable[[str], None]] = None,
+    should_stop: Optional[Callable[[], bool]] = None,
 ) -> Dict[str, Any]:
     """扫描单个平台目录，完成四级 ss_id 绑定与同 ss_id 自动合并。"""
+    if should_stop and should_stop():
+        return {"platform_id": platform_id, "works": 0, "releases": 0, "merged_hits": 0,
+                "scraped": 0, "cancelled": True}
     paths.ensure_data_dirs()
     platform_dir = paths.roms_root / platform_id
     if not platform_dir.exists() or not platform_dir.is_dir():
@@ -993,14 +997,19 @@ def scan_all_platforms(
     platform_filter: Optional[str] = None,
     enable_scrape: bool = False,
     progress_cb: Optional[Callable[[Dict[str, Any]], None]] = None,
+    should_stop: Optional[Callable[[], bool]] = None,
 ) -> Dict[str, Any]:
     """扫描所有（或指定）平台，只读读取 paths.roms_root。"""
     paths.ensure_data_dirs()
     ss = ScreenScraperService(paths)
     targets = [platform_filter] if platform_filter else sorted(PLATFORM_CATALOG.keys())
-    summary = {"platforms_scanned": 0, "works": 0, "releases": 0, "merged_hits": 0, "scraped": 0, "details": []}
+    summary = {"platforms_scanned": 0, "works": 0, "releases": 0, "merged_hits": 0, "scraped": 0,
+               "details": [], "cancelled": False}
 
     for idx, pid in enumerate(targets, start=1):
+        if should_stop and should_stop():
+            summary["cancelled"] = True
+            break
         if pid not in PLATFORM_CATALOG:
             continue
         if progress_cb:
@@ -1075,9 +1084,13 @@ def scrape_single_work(
     ss_service: Optional[ScreenScraperService] = None,
     progress_cb: Optional[Callable[[Dict[str, Any]], None]] = None,
     logger: Optional[Callable[[str], None]] = None,
+    should_stop: Optional[Callable[[], bool]] = None,
 ) -> Dict[str, Any]:
     """针对单款作品触发 ScreenScraper 刮削并落盘绑定（支持选定候选、区域/媒体过滤与阶段进度回调）。"""
     from server.miximage import ensure_miximage
+
+    if should_stop and should_stop():
+        return {"ok": False, "status": "cancelled", "error": "cancelled", "work_key": work_key}
 
     def _emit(cur: int, total: int, label: str, **extra: Any) -> None:
         if progress_cb:
@@ -1256,6 +1269,7 @@ def scrape_first_per_platform(
     ss_service: Optional[ScreenScraperService] = None,
     progress_cb: Optional[Callable[[Dict[str, Any]], None]] = None,
     skip_existing: bool = True,
+    should_stop: Optional[Callable[[], bool]] = None,
 ) -> Dict[str, Any]:
     """按当前已扫描到的活跃平台，仅刮削每个平台的第一款作品（单平台出错不中断整批）。"""
     from server.miximage import ensure_miximage
@@ -1268,8 +1282,12 @@ def scrape_first_per_platform(
     active_pids = [pid for pid in PLATFORM_CATALOG if int(counts.get(pid, {}).get("work_count") or 0) > 0]
     items: List[Dict[str, Any]] = []
     matched = 0
+    cancelled = False
 
     for idx, pid in enumerate(active_pids, start=1):
+        if should_stop and should_stop():
+            cancelled = True
+            break
         works = db.list_works(pid)
         if not works:
             continue
@@ -1318,6 +1336,7 @@ def scrape_first_per_platform(
         "platforms_total": len(active_pids),
         "matched": matched,
         "items": items,
+        "cancelled": cancelled,
     }
 
 
@@ -1334,6 +1353,7 @@ def scrape_platform_unbound(
     overwrite: bool = False,
     include_bound: bool = False,
     refresh_index: bool = True,
+    should_stop: Optional[Callable[[], bool]] = None,
 ) -> Dict[str, Any]:
     """刮削指定平台作品；默认只处理未绑定作品，include_bound 时改为补全已绑定作品。"""
     ss = ss_service or ScreenScraperService(paths)
@@ -1348,10 +1368,14 @@ def scrape_platform_unbound(
     else:
         targets = [w for w in works if w.get("bind_status") != "bound" or not w.get("ss_game_id")]
     matched = 0
+    cancelled = False
     items: List[Dict[str, Any]] = []
     verb = "补全" if include_bound else "刮削"
 
     for idx, w in enumerate(targets, start=1):
+        if should_stop and should_stop():
+            cancelled = True
+            break
         title = w.get("title_zh") or w.get("title_en") or w["work_key"]
         if progress_cb:
             progress_cb({
@@ -1435,6 +1459,7 @@ def scrape_platform_unbound(
         "total": len(targets),
         "matched": matched,
         "items": items,
+        "cancelled": cancelled,
     }
 
 
@@ -1448,6 +1473,8 @@ def scrape_all_platforms(
     media_types: Optional[Iterable[str]] = None,
     target_regions: Optional[Iterable[str]] = None,
     region_priority: Optional[Iterable[str]] = None,
+    should_stop: Optional[Callable[[], bool]] = None,
+    platform_ids: Optional[Iterable[str]] = None,
 ) -> Dict[str, Any]:
     """跨全部平台执行刮削/快速/补全；按平台复用单平台任务与进度。"""
     ss = ss_service or ScreenScraperService(paths)
@@ -1455,9 +1482,12 @@ def scrape_all_platforms(
         return {"ok": False, "error": "ScreenScraper credentials not configured in _server/.env"}
     include_bound = mode == "fill"
     counts = db.platform_counts()
+    only = set(platform_ids) if platform_ids is not None else None
     platform_plan: List[Tuple[str, int]] = []
     total = 0
     for pid in PLATFORM_CATALOG:
+        if only is not None and pid not in only:
+            continue
         if int(counts.get(pid, {}).get("work_count") or 0) <= 0:
             continue
         works = db.list_works(pid)
@@ -1487,9 +1517,13 @@ def scrape_all_platforms(
 
     offset = 0
     matched = 0
+    cancelled = False
     items: List[Dict[str, Any]] = []
     errors: List[Dict[str, Any]] = []
     for pid, _cnt in platform_plan:
+        if should_stop and should_stop():
+            cancelled = True
+            break
         base_matched = matched
 
         def _forward(p: Dict[str, Any], _offset: int = offset, _base: int = base_matched) -> None:
@@ -1520,6 +1554,7 @@ def scrape_all_platforms(
                 region_priority=region_priority,
                 include_bound=include_bound,
                 refresh_index=not include_bound,
+                should_stop=should_stop,
             )
         except Exception as exc:
             res = {"ok": False, "error": redact_secrets(str(exc)), "total": 0, "matched": 0, "items": []}
@@ -1549,4 +1584,5 @@ def scrape_all_platforms(
         "matched": matched,
         "items": items,
         "errors": errors,
+        "cancelled": cancelled,
     }

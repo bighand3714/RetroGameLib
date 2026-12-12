@@ -42,6 +42,7 @@ from server.config import (
     save_ss_credentials,
 )
 from server.db import LibraryDB
+from server.logstore import LogStore
 from server.file_manager import (
     FileManagerError,
     delete_entry,
@@ -135,6 +136,9 @@ class ServerContext:
         self.port = int(port)
         self.admin_token = os.getenv("RETRO_ADMIN_TOKEN", "").strip()
         self.read_token = os.getenv("RETRO_READ_TOKEN", "").strip()
+        self.logs = LogStore(self.paths.logs_dir)
+        self.logs.log("info", "server", "服务启动", bind=self.bind_host, port=self.port,
+                      roms_root=str(self.paths.roms_root))
 
     def register_preview_url(self, raw_url: str) -> str:
         if not raw_url:
@@ -207,6 +211,7 @@ class ServerContext:
                         overwrite=overwrite,
                         build_miximage=build_miximage,
                         ss_service=self.ss,
+                        should_stop=lambda: self.is_cancelled(job_id),
                         progress_cb=lambda p: self._update_job(
                             job_id,
                             current=int(p.get("current") or 0),
@@ -220,7 +225,15 @@ class ServerContext:
                         ),
                         logger=_append_log,
                     )
-                if not res.get("ok"):
+                if self.is_cancelled(job_id):
+                    self._update_job(
+                        job_id,
+                        state="cancelled",
+                        stage="已停止",
+                        label="已停止",
+                        result=res,
+                    )
+                elif not res.get("ok"):
                     self._update_job(
                         job_id,
                         state="error",
@@ -288,6 +301,7 @@ class ServerContext:
                             platform_id,
                             enable_scrape=enable_scrape,
                             ss_service=self.ss,
+                            should_stop=lambda: self.is_cancelled(job_id),
                         )
                         summary = {"platforms_scanned": 1, **res, "details": [res]}
                     else:
@@ -295,6 +309,7 @@ class ServerContext:
                             self.paths,
                             self.db,
                             enable_scrape=enable_scrape,
+                            should_stop=lambda: self.is_cancelled(job_id),
                             progress_cb=lambda p: self._update_job(
                                 job_id,
                                 current=p["current"],
@@ -305,6 +320,17 @@ class ServerContext:
                             ),
                         )
                 summary["elapsed_sec"] = round(time.time() - t0, 2)
+                if self.is_cancelled(job_id):
+                    self._update_job(
+                        job_id,
+                        state="cancelled",
+                        stage="已停止",
+                        label=f"扫描已停止（已处理 {summary.get('works', 0)} 款作品）",
+                        works=summary.get("works", 0),
+                        releases=summary.get("releases", 0),
+                        result=summary,
+                    )
+                    return
                 self._update_job(
                     job_id,
                     state="done",
@@ -388,8 +414,21 @@ class ServerContext:
                         region_priority=region_priority,
                         include_bound=include_bound,
                         refresh_index=not include_bound,
+                        should_stop=lambda: self.is_cancelled(job_id),
                     )
-                if not summary.get("ok"):
+                if self.is_cancelled(job_id):
+                    summary["elapsed_sec"] = round(time.time() - t0, 2)
+                    self._update_job(
+                        job_id,
+                        state="cancelled",
+                        stage="已停止",
+                        filename="",
+                        file_current=0,
+                        file_total=0,
+                        label=f"{platform_id} 刮削已停止：已成功 {summary.get('matched', 0)}/{summary.get('total', 0)}",
+                        result=summary,
+                    )
+                elif not summary.get("ok"):
                     self._update_job(job_id, state="error", error=summary.get("error") or "Scrape failed", result=summary)
                 else:
                     summary["elapsed_sec"] = round(time.time() - t0, 2)
@@ -484,8 +523,21 @@ class ServerContext:
                         media_types=media_types,
                         target_regions=target_regions,
                         region_priority=region_priority,
+                        should_stop=lambda: self.is_cancelled(job_id),
                     )
-                if not summary.get("ok"):
+                if self.is_cancelled(job_id):
+                    summary["elapsed_sec"] = round(time.time() - t0, 2)
+                    self._update_job(
+                        job_id,
+                        state="cancelled",
+                        stage="已停止",
+                        filename="",
+                        file_current=0,
+                        file_total=0,
+                        label=f"全局{mode_label}已停止：已成功 {summary.get('matched', 0)}/{summary.get('total', 0)}",
+                        result=summary,
+                    )
+                elif not summary.get("ok"):
                     self._update_job(job_id, state="error", error=summary.get("error") or "Scrape failed", result=summary)
                 else:
                     summary["elapsed_sec"] = round(time.time() - t0, 2)
@@ -500,6 +552,116 @@ class ServerContext:
                         file_current=0,
                         file_total=0,
                         label=f"全局{mode_label}完成：成功 {summary.get('matched', 0)}/{summary.get('total', 0)}",
+                        result=summary,
+                    )
+            except Exception as exc:
+                self._update_job(job_id, state="error", error=str(exc))
+
+        threading.Thread(target=_worker, daemon=True).start()
+        return job
+
+    def start_platforms_scrape_job(self, platform_ids: List[str], mode: str = "full") -> Dict[str, Any]:
+        raw_mode = str(mode or "").strip().lower()
+        mode = raw_mode if raw_mode in ("quick", "full", "fill") else "full"
+        ids = [p for p in dict.fromkeys(platform_ids) if p in PLATFORM_CATALOG]
+        include_bound = mode == "fill"
+        quick_like = mode in ("quick", "fill")
+        media_types = list(QUICK_SCRAPE_MEDIA_TYPES) if quick_like else None
+        target_regions = list(QUICK_SCRAPE_REGIONS) if quick_like else None
+        region_priority = list(QUICK_SCRAPE_REGIONS) if quick_like else None
+        mode_label = {"quick": "快速刮削", "full": "全量刮削", "fill": "补全图片"}[mode]
+
+        total = 0
+        for pid in ids:
+            for w in self.db.list_works(pid):
+                if include_bound:
+                    if w.get("bind_status") == "bound" and w.get("ss_game_id"):
+                        total += 1
+                elif w.get("bind_status") != "bound" or not w.get("ss_game_id"):
+                    total += 1
+
+        job_id = uuid.uuid4().hex[:12]
+        t0 = time.time()
+        job = {
+            "job_id": job_id,
+            "kind": "scrape_platforms",
+            "mode": mode,
+            "platform_id": ",".join(ids),
+            "platform_ids": ids,
+            "title": "",
+            "stage": "准备中",
+            "filename": "",
+            "file_current": 0,
+            "file_total": 0,
+            "state": "running",
+            "current": 0,
+            "total": total,
+            "matched": 0,
+            "label": f"准备{mode_label} {len(ids)} 个平台（{total} 款）...",
+            "result": None,
+            "error": "",
+            "started_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+            "updated_at": t0,
+        }
+        with self.jobs_lock:
+            self.jobs[job_id] = job
+
+        def _progress_cb(p: Dict[str, Any]) -> None:
+            self._update_job(
+                job_id,
+                current=int(p.get("current") or 0),
+                total=max(1, int(p.get("total") or total or 1)),
+                matched=int(p.get("matched") or 0),
+                title=str(p.get("title") or ""),
+                stage=str(p.get("stage") or ""),
+                filename=str(p.get("filename") or ""),
+                file_current=int(p.get("file_current") or 0),
+                file_total=int(p.get("file_total") or 0),
+                label=str(p.get("label") or ""),
+            )
+
+        def _worker() -> None:
+            try:
+                with self.scan_lock:
+                    summary = scrape_all_platforms(
+                        self.paths,
+                        self.db,
+                        mode=mode,
+                        ss_service=self.ss,
+                        progress_cb=_progress_cb,
+                        media_types=media_types,
+                        target_regions=target_regions,
+                        region_priority=region_priority,
+                        should_stop=lambda: self.is_cancelled(job_id),
+                        platform_ids=ids,
+                    )
+                if self.is_cancelled(job_id):
+                    summary["elapsed_sec"] = round(time.time() - t0, 2)
+                    self._update_job(
+                        job_id,
+                        state="cancelled",
+                        stage="已停止",
+                        filename="",
+                        file_current=0,
+                        file_total=0,
+                        label=f"{len(ids)} 个平台{mode_label}已停止：已成功 {summary.get('matched', 0)}/{summary.get('total', 0)}",
+                        result=summary,
+                    )
+                elif not summary.get("ok"):
+                    self._update_job(job_id, state="error", error=summary.get("error") or "Scrape failed", result=summary)
+                else:
+                    summary["elapsed_sec"] = round(time.time() - t0, 2)
+                    summary["mode"] = mode
+                    self._update_job(
+                        job_id,
+                        state="done",
+                        current=summary.get("total", total),
+                        matched=summary.get("matched", 0),
+                        stage="完成",
+                        filename="",
+                        file_current=0,
+                        file_total=0,
+                        label=f"{len(ids)} 个平台{mode_label}完成：成功 {summary.get('matched', 0)}/{summary.get('total', 0)}",
                         result=summary,
                     )
             except Exception as exc:
@@ -533,9 +695,12 @@ class ServerContext:
                         self.paths,
                         self.db,
                         ss_service=self.ss,
+                        should_stop=lambda: self.is_cancelled(job_id),
                         progress_cb=lambda p: self._update_job(job_id, current=p["current"], total=p["total"]),
                     )
-                if not summary.get("ok"):
+                if self.is_cancelled(job_id):
+                    self._update_job(job_id, state="cancelled", stage="已停止", label="已停止", result=summary)
+                elif not summary.get("ok"):
                     self._update_job(job_id, state="error", error=summary.get("error") or "Scrape failed", result=summary)
                 else:
                     self._update_job(job_id, state="done", current=job["total"], result=summary)
@@ -546,10 +711,48 @@ class ServerContext:
         return job
 
     def _update_job(self, job_id: str, **fields: Any) -> None:
+        job = None
         with self.jobs_lock:
             if job_id in self.jobs:
                 self.jobs[job_id].update(fields)
                 self.jobs[job_id]["updated_at"] = time.time()
+                job = dict(self.jobs[job_id])
+        state = fields.get("state")
+        if job and state in ("done", "error", "cancelled"):
+            level = "error" if state == "error" else "info"
+            self.logs.log(
+                level, "job",
+                f'{job.get("kind", "job")} {state}',
+                job_id=job_id,
+                platform=job.get("platform_id") or "",
+                label=job.get("label") or "",
+                error=job.get("error") or "",
+                current=job.get("current"),
+                total=job.get("total"),
+            )
+
+    def request_cancel(self, job_id: str) -> bool:
+        """请求停止一个正在运行的任务（协作式：worker 在下一个检查点退出）。"""
+        with self.jobs_lock:
+            job = self.jobs.get(job_id)
+            if not job or job.get("state") != "running":
+                return False
+            job["cancel_requested"] = True
+            job["label"] = "正在停止…"
+            job["updated_at"] = time.time()
+            return True
+
+    def is_cancelled(self, job_id: str) -> bool:
+        with self.jobs_lock:
+            job = self.jobs.get(job_id)
+            return bool(job and job.get("cancel_requested"))
+
+    def list_jobs(self) -> List[Dict[str, Any]]:
+        with self.jobs_lock:
+            jobs = [dict(j) for j in self.jobs.values()]
+        # 运行中的排前面，然后按开始时间倒序
+        jobs.sort(key=lambda j: (j.get("state") != "running", -float(j.get("updated_at") or 0)))
+        return jobs[:50]
 
 
 def _guess_mime(path: Path) -> str:
@@ -899,6 +1102,40 @@ def make_handler(ctx: ServerContext):
                     })
                 return self._send_json({"ok": True, "platforms": items})
 
+            if path == "/api/v2/search":
+                if not self._check_auth(False):
+                    return
+                q = (qs.get("q", [""])[0] or "").strip()
+                try:
+                    limit = int(qs.get("limit", ["60"])[0] or "60")
+                except Exception:
+                    limit = 60
+                limit = max(1, min(limit, 200))
+                if not q:
+                    return self._send_json({"ok": True, "total": 0, "works": []})
+                counts = ctx.db.platform_counts()
+                out: List[Dict[str, Any]] = []
+                for pid, c in counts.items():
+                    if int(c.get("work_count") or 0) <= 0:
+                        continue
+                    for w in ctx.db.list_works(pid, q=q):
+                        out.append({
+                            "work_key": w.get("work_key"),
+                            "platform_id": w.get("platform_id"),
+                            "title_zh": w.get("title_zh"),
+                            "title_en": w.get("title_en"),
+                            "title_jp": w.get("title_jp"),
+                            "year": w.get("year"),
+                            "developer": w.get("developer"),
+                            "bind_status": w.get("bind_status"),
+                            "media_summary": w.get("media_summary") or {},
+                        })
+                        if len(out) >= limit:
+                            break
+                    if len(out) >= limit:
+                        break
+                return self._send_json({"ok": True, "total": len(out), "works": out})
+
             if path.startswith("/api/v2/platforms/") and path.endswith("/works"):
                 if not self._check_auth(False):
                     return
@@ -1108,6 +1345,22 @@ def make_handler(ctx: ServerContext):
                 if not cov:
                     return self._send_error_json("Cover not found", 404)
                 return self._send_file_range(cov, cache_control="public, max-age=3600")
+
+            if path == "/api/v2/logs":
+                if not self._check_auth(False):
+                    return
+                try:
+                    limit = int((qs.get("limit", ["200"])[0] or "200"))
+                except Exception:
+                    limit = 200
+                limit = max(1, min(limit, 2000))
+                level = (qs.get("level", [""])[0] or "").strip().lower() or None
+                return self._send_json({"ok": True, "logs": ctx.logs.read(limit=limit, level=level)})
+
+            if path == "/api/v2/jobs" or path == "/api/v2/jobs/":
+                if not self._check_auth(False):
+                    return
+                return self._send_json({"ok": True, "jobs": ctx.list_jobs()})
 
             if path.startswith("/api/v2/jobs/"):
                 job_id = path[len("/api/v2/jobs/"):].strip("/")
@@ -1506,6 +1759,23 @@ def make_handler(ctx: ServerContext):
                         scan_res = scan_platform(ctx.paths, ctx.db, res["platform_id"], enable_scrape=False, ss_service=ctx.ss)
                 return self._send_json({"ok": True, **res, "scan": scan_res})
 
+            if path == "/api/v2/scrape/platforms":
+                if not self._check_auth(True):
+                    return
+                body = self._read_json_body()
+                if body is None:
+                    return
+                raw_ids = body.get("platforms") or []
+                if not isinstance(raw_ids, list) or not raw_ids:
+                    return self._send_error_json("platforms required", 400)
+                ids = [str(x).strip() for x in raw_ids if str(x).strip()]
+                bad = [p for p in ids if p not in PLATFORM_CATALOG]
+                if bad:
+                    return self._send_error_json(f"Unknown platform: {', '.join(bad[:5])}", 400)
+                mode = str(body.get("mode") or "full").strip().lower()
+                job = ctx.start_platforms_scrape_job(ids, mode)
+                return self._send_json({"ok": True, "job": job}, status=202)
+
             if path == "/api/v2/scrape/global":
                 if not self._check_auth(True):
                     return
@@ -1515,6 +1785,25 @@ def make_handler(ctx: ServerContext):
                 mode = str(body.get("mode") or "configured").strip().lower()
                 job = ctx.start_global_scrape_job(mode)
                 return self._send_json({"ok": True, "job": job}, status=202)
+
+            if path == "/api/v2/logs/clear":
+                if not self._check_auth(True):
+                    return
+                ctx.logs.clear()
+                ctx.logs.log("info", "log", "日志已清空")
+                return self._send_json({"ok": True})
+
+            if path.startswith("/api/v2/jobs/") and path.endswith("/cancel"):
+                if not self._check_auth(True):
+                    return
+                job_id = path[len("/api/v2/jobs/"):-len("/cancel")].strip("/")
+                if not job_id:
+                    return self._send_error_json("Job id required", 400)
+                if not ctx.request_cancel(job_id):
+                    return self._send_error_json("Job not running", 404)
+                with ctx.jobs_lock:
+                    job = dict(ctx.jobs.get(job_id) or {})
+                return self._send_json({"ok": True, "job": job})
 
             if path == "/api/v2/scan":
                 if not self._check_auth(True):

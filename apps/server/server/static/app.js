@@ -130,6 +130,57 @@
     } else if (name === "detail" && state.detailWork) {
       $("breadcrumb").textContent = `${state.currentPlatform?.short || ""} · ${displayTitle(state.detailWork)}`;
     }
+    syncHash();
+  }
+
+  // ---- 导航状态持久化（URL hash） ----
+  function buildHash() {
+    if (state.page === "detail" && state.detailWork) {
+      const pid = state.detailWork.platform_id || state.currentPlatform?.id || "";
+      return `#/work/${encodeURIComponent(pid)}/${encodeURIComponent(state.detailWork.work_key)}`;
+    }
+    if (state.page === "gamelist" && state.currentPlatform) {
+      return `#/platform/${encodeURIComponent(state.currentPlatform.id)}`;
+    }
+    return "#/systems";
+  }
+
+  function syncHash() {
+    const h = buildHash();
+    if (location.hash === h) return;
+    try {
+      history.replaceState(null, "", h);
+    } catch (e) {
+      location.hash = h;
+    }
+  }
+
+  function findPlatformById(pid) {
+    const list = [...(state.allPlatforms || []), ...(state.platforms || [])];
+    return list.find((p) => p.id === pid) || null;
+  }
+
+  async function restoreFromHash() {
+    const hash = location.hash || "";
+    const workMatch = hash.match(/^#\/work\/([^/]+)\/(.+)$/);
+    if (workMatch) {
+      const pid = decodeURIComponent(workMatch[1]);
+      const workKey = decodeURIComponent(workMatch[2]);
+      const pl = findPlatformById(pid);
+      if (pl) state.currentPlatform = pl;
+      try {
+        await openDetail(workKey);
+        return;
+      } catch (e) {
+        if (pl) { await openPlatform(pl); return; }
+      }
+    }
+    const platMatch = hash.match(/^#\/platform\/([^/]+)$/);
+    if (platMatch) {
+      const pl = findPlatformById(decodeURIComponent(platMatch[1]));
+      if (pl) { await openPlatform(pl); return; }
+    }
+    showPage("systems");
   }
 
   function escHtml(s) {
@@ -2270,6 +2321,7 @@
 
   async function runTrackedJob(jobId, onProgress = null, meta = {}) {
     state.activeJob = { ...meta, jobId, status: null };
+    try { localStorage.setItem("rgl_active_job", JSON.stringify({ jobId, meta, ts: Date.now() })); } catch (e) {}
     const banner = $("job-banner");
     banner.classList.remove("hidden");
     $("job-banner-bar").style.width = "0%";
@@ -2287,12 +2339,61 @@
       if (st.state === "done") {
         $("job-banner-bar").style.width = "100%";
         $("job-banner-pct").textContent = `${st.current ?? 0} / ${st.total ?? 0} (100%)`;
+        $("job-banner-text").textContent = "任务完成";
+        clearStoredJob();
+        setTimeout(() => {
+          if (!state.activeJob || state.activeJob.jobId === jobId) {
+            $("job-banner")?.classList.add("hidden");
+          }
+        }, 2500);
+        return st;
+      }
+      if (st.state === "cancelled") {
+        $("job-banner-text").textContent = "任务已停止";
+        $("job-banner-bar").style.width = "0%";
+        $("job-banner-pct").textContent = "";
+        clearStoredJob();
+        setTimeout(() => { const b = $("job-banner"); if (b) b.classList.add("hidden"); }, 2000);
         return st;
       }
       if (st.state === "error") {
         $("job-banner-text").textContent = `失败：${st.error || "任务失败"}`;
+        clearStoredJob();
+        setTimeout(() => { const b = $("job-banner"); if (b) b.classList.add("hidden"); }, 8000);
         throw new Error(st.error || "任务失败");
       }
+    }
+  }
+
+  function clearStoredJob() {
+    try { localStorage.removeItem("rgl_active_job"); } catch (e) {}
+  }
+
+  async function cancelActiveJob() {
+    const jobId = state.activeJob && state.activeJob.jobId;
+    if (!jobId) return;
+    const t = $("job-banner-text");
+    if (t) t.textContent = "正在停止…";
+    try {
+      await api(`/api/v2/jobs/${jobId}/cancel`, { method: "POST" });
+    } catch (err) {
+      if (t) t.textContent = `停止失败：${err.message}`;
+    }
+  }
+
+  async function resumeActiveJob() {
+    let saved = null;
+    try { saved = JSON.parse(localStorage.getItem("rgl_active_job") || "null"); } catch (e) {}
+    if (!saved || !saved.jobId) return;
+    try {
+      const st = (await api(`/api/v2/jobs/${saved.jobId}`)).job;
+      if (st && st.state === "running") {
+        runTrackedJob(saved.jobId, null, saved.meta || {}).catch(() => {});
+      } else {
+        clearStoredJob();
+      }
+    } catch (e) {
+      clearStoredJob();
     }
   }
 
@@ -2766,6 +2867,7 @@
   // -------------------------------------------------------------------------
   async function openSsConfigModal() {
     $("ss-config-modal").classList.remove("hidden");
+    renderScrapeMultiList();
     $("ss-cfg-msg").textContent = "";
     try {
       const [credsRes, regRes] = await Promise.all([
@@ -5695,7 +5797,70 @@
     }
   }
 
-  const openSettings = () => $("settings-modal")?.classList.remove("hidden");
+  // ---- 批量刮削：多选平台 ----
+  function scrapeMultiPlatforms() {
+    return (state.allPlatforms || state.platforms || [])
+      .filter((p) => Number(p.work_count || 0) > 0)
+      .sort((a, b) => String(a.name || a.id).localeCompare(String(b.name || b.id), "zh-CN"));
+  }
+
+  function renderScrapeMultiList() {
+    const box = $("scrape-multi-list");
+    if (!box) return;
+    const list = scrapeMultiPlatforms();
+    if (!list.length) {
+      box.innerHTML = '<span class="muted" style="font-size:12px;">暂无已扫描的平台</span>';
+      return;
+    }
+    box.innerHTML = list.map((p) => `
+      <label class="scrape-chip" title="${escHtml(p.name || p.id)}">
+        <input type="checkbox" value="${escHtml(p.id)}" />
+        <span>${escHtml(p.short || p.id)}</span>
+        <span class="cnt">${Number(p.work_count || 0)}</span>
+      </label>`).join("");
+  }
+
+  function setScrapeMultiChecked(on) {
+    document.querySelectorAll("#scrape-multi-list input[type=checkbox]").forEach((el) => { el.checked = on; });
+  }
+
+  async function startMultiPlatformScrape() {
+    const ids = [...document.querySelectorAll("#scrape-multi-list input[type=checkbox]:checked")].map((el) => el.value);
+    if (!ids.length) {
+      alert("请先勾选至少一个平台");
+      return;
+    }
+    const mode = $("scrape-multi-mode")?.value || "full";
+    const btn = $("btn-scrape-multi-start");
+    const orig = btn.innerHTML;
+    btn.disabled = true;
+    btn.textContent = "启动中…";
+    try {
+      const start = await api("/api/v2/scrape/platforms", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ platforms: ids, mode }),
+      });
+      $("ss-config-modal")?.classList.add("hidden");
+      await runTrackedJob(start.job.job_id, null, {
+        kind: "scrape_platforms",
+        platformIds: ids,
+        title: ids.map((i) => i.toUpperCase()).join(", "),
+        mode,
+      });
+      await loadPlatforms();
+      if (state.page === "gamelist" && state.currentPlatform) await fetchPlatformWorks();
+    } catch (err) {
+      alert(`刮削失败: ${err.message}`);
+    } finally {
+      btn.disabled = false;
+      btn.innerHTML = orig;
+    }
+  }
+
+  const openSettings = () => {
+    $("settings-modal")?.classList.remove("hidden");
+  };
   const closeSettings = () => $("settings-modal")?.classList.add("hidden");
   const returnToSettingsFrom = (modalId) => {
     $(modalId)?.classList.add("hidden");
@@ -5711,6 +5876,9 @@
   };
 
   $("btn-scan").onclick = triggerScan;
+  $("btn-scrape-multi-all").onclick = () => setScrapeMultiChecked(true);
+  $("btn-scrape-multi-none").onclick = () => setScrapeMultiChecked(false);
+  $("btn-scrape-multi-start").onclick = startMultiPlatformScrape;
   $("btn-lan").onclick = () => { closeSettings(); openLanModal(false); };
   $("btn-back-lan").onclick = () => returnToSettingsFrom("lan-modal");
   $("btn-close-lan").onclick = () => $("lan-modal").classList.add("hidden");
@@ -5854,8 +6022,67 @@
   $("btn-do-backfill-offline").onclick = () => runWorkBackfill(false);
   $("btn-do-backfill-download").onclick = () => runWorkBackfill(true);
 
-  $("btn-open-gf").onclick = () => { closeSettings(); openGfModal(); };
-  $("btn-back-gf").onclick = () => returnToSettingsFrom("gf-modal");
+  // ---- 运行日志 ----
+  function escapeHtml(s) {
+    return String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  }
+  let logsTimer = null;
+  function renderLogs(items) {
+    const box = $("logs-list");
+    if (!box) return;
+    if (!items || !items.length) {
+      box.innerHTML = '<div class="logs-empty">暂无日志</div>';
+      return;
+    }
+    box.innerHTML = items.map((e) => {
+      const lv = String(e.level || "info").toLowerCase();
+      const src = String(e.source || "");
+      const msg = String(e.message || "");
+      const fields = e.fields ? " " + JSON.stringify(e.fields) : "";
+      return `<div class="logs-row"><span class="t">${e.ts || ""}</span><span class="lv ${lv}">${lv}</span><span class="src">${src}</span><span class="msg">${escapeHtml(msg + fields)}</span></div>`;
+    }).join("");
+    box.scrollTop = box.scrollHeight;
+  }
+  async function loadLogs() {
+    const lv = $("logs-level")?.value || "";
+    const box = $("logs-list");
+    if (box && !box.innerHTML.trim()) box.textContent = "加载中…";
+    try {
+      const res = await api(`/api/v2/logs?limit=500${lv ? `&level=${encodeURIComponent(lv)}` : ""}`);
+      renderLogs(res.logs || []);
+    } catch (err) {
+      if (box) box.innerHTML = `<div class="logs-empty">读取失败：${escapeHtml(err.message)}</div>`;
+    }
+  }
+  function openLogsModal() {
+    $("logs-modal").classList.remove("hidden");
+    loadLogs();
+  }
+  function closeLogsModal() {
+    $("logs-modal").classList.add("hidden");
+    if (logsTimer) { clearInterval(logsTimer); logsTimer = null; }
+    const auto = $("logs-auto"); if (auto) auto.checked = false;
+  }
+  $("btn-open-logs").onclick = () => { closeSettings(); openLogsModal(); };
+  $("btn-close-logs").onclick = closeLogsModal;
+  $("logs-modal-backdrop").onclick = closeLogsModal;
+  $("btn-logs-refresh").onclick = loadLogs;
+  $("logs-level").onchange = loadLogs;
+  $("logs-auto").onchange = (e) => {
+    if (logsTimer) { clearInterval(logsTimer); logsTimer = null; }
+    if (e.target.checked) logsTimer = setInterval(loadLogs, 5000);
+  };
+  $("btn-logs-clear").onclick = async () => {
+    if (!confirm("清空服务端运行日志？此操作不可撤销。")) return;
+    try {
+      await api("/api/v2/logs/clear", { method: "POST" });
+      await loadLogs();
+    } catch (err) {
+      alert(`清空失败：${err.message}`);
+    }
+  };
+
+  $("btn-open-gf").onclick = () => { closeSettings(); openGfModal(); };  $("btn-back-gf").onclick = () => returnToSettingsFrom("gf-modal");
   $("btn-close-gf").onclick = () => $("gf-modal").classList.add("hidden");
   $("gf-modal-backdrop").onclick = () => $("gf-modal").classList.add("hidden");
   $("btn-gf-refresh").onclick = loadGfList;
@@ -6202,6 +6429,24 @@
     }
   });
 
-  loadHealth();
-  loadPlatforms();
+  $("btn-job-stop")?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    e.preventDefault();
+    cancelActiveJob();
+  });
+  $("btn-job-stop-modal")?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    cancelActiveJob();
+  });
+
+  (async () => {
+    loadHealth();
+    try {
+      await loadPlatforms();
+      await restoreFromHash();
+    } catch (e) {
+      showPage("systems");
+    }
+    resumeActiveJob();
+  })();
 })();

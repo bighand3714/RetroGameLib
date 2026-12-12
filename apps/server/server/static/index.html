@@ -34,7 +34,10 @@
     <div id="job-banner" class="job-banner hidden" role="button" tabindex="0" title="点击查看任务详情">
       <div class="job-banner-top">
         <span id="job-banner-text">任务运行中...</span>
-        <span id="job-banner-pct" class="muted">0%</span>
+        <span class="job-banner-right">
+          <span id="job-banner-pct" class="muted">0%</span>
+          <button id="btn-job-stop" class="job-stop-btn" type="button" title="停止当前任务">停止</button>
+        </span>
       </div>
       <div class="progress-track">
         <div id="job-banner-bar" class="progress-bar"></div>
@@ -331,6 +334,16 @@
               查看 Unraid / 本机局域网访问地址，配置或切换 API 访问 Token（CORS 与移动客户端接入）。
             </div>
           </button>
+
+          <button id="btn-open-logs" class="settings-item-card" type="button">
+            <div class="settings-item-head">
+              <span class="settings-item-title">📜 运行日志</span>
+              <span class="settings-item-arrow">进入 →</span>
+            </div>
+            <div class="muted" style="font-size:12px;line-height:1.5;">
+              查看服务端运行日志（任务开始/完成/停止、扫描与刮削异常），支持按级别过滤、刷新与清空。
+            </div>
+          </button>
         </div>
 
         <div class="settings-scan-card" style="border-color:rgba(56,189,248,0.35);background:rgba(56,189,248,0.06);">
@@ -474,6 +487,29 @@
             <button id="btn-global-quick" class="btn btn-accent" type="button">⚡ 快速刮削</button>
             <button id="btn-global-fill" class="btn btn-blue" type="button">🧩 补全数据</button>
           </div>
+        </div>
+
+        <div class="global-scrape-box">
+          <div class="inline-row" style="justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap;">
+            <div>
+              <div style="font-weight: 600;">批量刮削（指定平台，可多选）</div>
+              <div class="muted" style="font-size: 11px; margin-top: 3px;">
+                勾选多个平台后按顺序一起刮削；任务可在顶部横幅随时停止。
+              </div>
+            </div>
+            <span id="scrape-multi-msg" class="muted" style="font-size: 11px;"></span>
+          </div>
+          <div class="inline-row" style="flex-wrap:wrap;gap:10px;align-items:center; margin-top:8px;">
+            <select id="scrape-multi-mode" class="select" style="width:auto;">
+              <option value="full">全量刮削</option>
+              <option value="quick">快速刮削</option>
+              <option value="fill">补全图片（已绑定）</option>
+            </select>
+            <button id="btn-scrape-multi-all" class="btn btn-ghost btn-sm" type="button">全选</button>
+            <button id="btn-scrape-multi-none" class="btn btn-ghost btn-sm" type="button">清空</button>
+            <button id="btn-scrape-multi-start" class="btn btn-primary" type="button">开始刮削所选平台</button>
+          </div>
+          <div id="scrape-multi-list" class="scrape-multi-list" style="margin-top:8px;"></div>
         </div>
       </div>
     </div>
@@ -772,6 +808,7 @@
         </div>
         <div id="job-status-logs" class="sw-progress-logs"></div>
         <div class="inline-row" style="justify-content:flex-end; gap:8px; margin-top:10px;">
+          <button id="btn-job-stop-modal" class="btn btn-danger" type="button">停止任务</button>
           <button id="btn-job-go-page" class="btn btn-primary" type="button">返回列表页</button>
         </div>
       </div>
@@ -779,6 +816,34 @@
   </div>
 
   <!-- 媒体资产上传/替换弹窗 -->
+  <!-- 运行日志弹窗 -->
+  <div id="logs-modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-backdrop" id="logs-modal-backdrop"></div>
+    <div class="modal-card modal-wide">
+      <div class="modal-head">
+        <h3>📜 运行日志</h3>
+        <div class="inline-row" style="gap:8px;flex-wrap:wrap;">
+          <select id="logs-level" class="select" style="width:auto;">
+            <option value="">全部级别</option>
+            <option value="info">info</option>
+            <option value="warn">warn</option>
+            <option value="error">error</option>
+          </select>
+          <label class="toggle-inline" title="每 5 秒自动刷新">
+            <input id="logs-auto" type="checkbox" />
+            <span>自动刷新</span>
+          </label>
+          <button id="btn-logs-refresh" class="btn btn-ghost btn-sm" type="button">刷新</button>
+          <button id="btn-logs-clear" class="btn btn-danger btn-sm" type="button">清空</button>
+          <button id="btn-close-logs" class="btn btn-ghost" type="button">关闭</button>
+        </div>
+      </div>
+      <div class="modal-body">
+        <div id="logs-list" class="logs-list">加载中…</div>
+      </div>
+    </div>
+  </div>
+
   <div id="asset-upload-modal" class="modal hidden" role="dialog" aria-modal="true">
     <div class="modal-backdrop" id="asset-upload-modal-backdrop"></div>
     <div class="modal-card">

@@ -384,6 +384,10 @@ class ServerPaths:
         return self.data_root / "_server"
 
     @property
+    def logs_dir(self) -> Path:
+        return self.server_dir / "logs"
+
+    @property
     def db_file(self) -> Path:
         return self.server_dir / "library.db"
 
