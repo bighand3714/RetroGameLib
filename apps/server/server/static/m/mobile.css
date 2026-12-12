@@ -765,3 +765,19 @@ html, body {
 
 /* 存档 */
 .m-saves-list { display: flex; flex-direction: column; gap: 8px; }
+
+/* JSON 预览 */
+.m-pre {
+  margin: 0;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 10px;
+  font-size: 11px;
+  line-height: 1.5;
+  max-height: 52vh;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-all;
+  color: #d8d2ca;
+}

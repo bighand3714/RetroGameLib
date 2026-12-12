@@ -97,6 +97,8 @@
             <button id="m-btn-open-ss" class="m-btn m-btn-accent" type="button">🔍 绑定 / 刮削 SS</button>
             <button id="m-btn-open-edit" class="m-btn m-btn-ghost" type="button">✏️ 编辑资料</button>
             <button id="m-btn-open-merge" class="m-btn m-btn-ghost" type="button">🔀 版本管理</button>
+            <button id="m-btn-open-raw" class="m-btn m-btn-ghost" type="button">🗂 原始数据</button>
+            <button id="m-btn-detail-gf" class="m-btn m-btn-ghost" type="button">📘 GameFAQs</button>
           </div>
 
           <div id="m-detail-specs" class="m-specs-grid"></div>
@@ -440,6 +442,71 @@
     </div>
   </div>
 
+  <!-- 底部抽屉 4.7: ScreenScraper 档案管理 -->
+  <div id="m-sheet-ss-admin" class="m-sheet hidden">
+    <div class="m-sheet-backdrop" data-close="m-sheet-ss-admin"></div>
+    <div class="m-sheet-panel">
+      <div class="m-sheet-head">
+        <h3>ScreenScraper 档案</h3>
+        <button class="m-close-btn" type="button" data-close="m-sheet-ss-admin">关闭</button>
+      </div>
+      <div class="m-sheet-body">
+        <div id="m-ss-quota" class="m-card" style="padding:10px;font-size:12px;"></div>
+        <div class="m-inline-form" style="margin:8px 0;">
+          <input id="m-ss-q" class="m-input" type="search" placeholder="过滤标题 / SS ID..." />
+          <label class="m-btn m-btn-ghost" style="cursor:pointer;">导入
+            <input id="m-ss-import" type="file" accept=".json,application/json" class="hidden" />
+          </label>
+        </div>
+        <div id="m-ss-list" class="m-fs-list"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 底部抽屉 4.8: GameFAQs 档案管理 -->
+  <div id="m-sheet-gf" class="m-sheet hidden">
+    <div class="m-sheet-backdrop" data-close="m-sheet-gf"></div>
+    <div class="m-sheet-panel">
+      <div class="m-sheet-head">
+        <h3 id="m-gf-title">GameFAQs 档案</h3>
+        <button class="m-close-btn" type="button" data-close="m-sheet-gf">关闭</button>
+      </div>
+      <div class="m-sheet-body">
+        <div id="m-gf-bind-hint" class="m-muted hidden" style="margin-bottom:6px;"></div>
+        <div class="m-inline-form" style="margin-bottom:8px;">
+          <input id="m-gf-q" class="m-input" type="search" placeholder="过滤标题..." />
+          <label class="m-btn m-btn-ghost" style="cursor:pointer;">导入
+            <input id="m-gf-import" type="file" accept=".json,application/json" multiple class="hidden" />
+          </label>
+        </div>
+        <div id="m-gf-list" class="m-fs-list"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 底部抽屉 4.9: 原始数据 / 审计 -->
+  <div id="m-sheet-raw" class="m-sheet hidden">
+    <div class="m-sheet-backdrop" data-close="m-sheet-raw"></div>
+    <div class="m-sheet-panel">
+      <div class="m-sheet-head">
+        <h3 id="m-raw-title">原始数据</h3>
+        <button class="m-close-btn" type="button" data-close="m-sheet-raw">关闭</button>
+      </div>
+      <div class="m-sheet-body">
+        <div class="m-seg-inline" id="m-raw-tabs" style="margin-bottom:8px;">
+          <button class="m-pill active" type="button" data-rtab="ss">SS JSON</button>
+          <button class="m-pill" type="button" data-rtab="gf">GF JSON</button>
+          <button class="m-pill" type="button" data-rtab="audit">审计报告</button>
+        </div>
+        <pre id="m-raw-pre" class="m-pre">加载中…</pre>
+        <div class="m-inline-form" style="margin-top:8px;">
+          <button id="m-btn-raw-audit" class="m-btn m-btn-ghost" type="button">运行审计</button>
+          <button id="m-btn-raw-backfill" class="m-btn m-btn-accent" type="button">离线回填</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- 底部抽屉 5: Token 设置与桌面版跳转 -->
   <div id="m-sheet-settings" class="m-sheet hidden">
     <div class="m-sheet-backdrop" data-close="m-sheet-settings"></div>
@@ -458,6 +525,9 @@
         </div>
         <a class="m-btn m-btn-ghost m-btn-block" href="/">🖥 切换到完整桌面版 Web UI</a>
         <button id="m-btn-open-batch-scrape" class="m-btn m-btn-ghost m-btn-block" type="button" style="margin-top:8px;">⚡ 批量刮削（多选平台）</button>
+        <button id="m-btn-open-ss-admin" class="m-btn m-btn-ghost m-btn-block" type="button" style="margin-top:8px;">🔍 ScreenScraper 档案管理</button>
+        <button id="m-btn-open-gf-admin" class="m-btn m-btn-ghost m-btn-block" type="button" style="margin-top:8px;">📘 GameFAQs 档案管理</button>
+        <div id="m-lan-info" class="m-muted" style="margin-top:8px;font-size:12px;"></div>
         <button id="m-btn-open-tasks" class="m-btn m-btn-ghost m-btn-block" type="button" style="margin-top:8px;">⏳ 任务中心与运行日志</button>
         <button id="m-btn-cache-refresh" class="m-btn m-btn-ghost m-btn-block" type="button" style="margin-top:8px;">🔄 刷新图片与缓存</button>
       </div>

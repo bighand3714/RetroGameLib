@@ -187,6 +187,12 @@
       const h = await api("/api/v2/health");
       state.healthText = `${h.stats.works} 款作品 · ${h.stats.releases} 个文件`;
       if (state.view === "platforms") $("m-header-sub").textContent = state.healthText;
+      const lan = h.lan || {};
+      const url = lan.primary_lan_url || (lan.lan_urls && lan.lan_urls[0]) || "";
+      const info = $("m-lan-info");
+      if (info) {
+        info.textContent = `LAN: ${url || "未知"} · 鉴权 ${lan.admin_auth_enabled ? "已开启" : (lan.read_auth_enabled ? "只读" : "关闭")}`;
+      }
     } catch (_) {
       state.healthText = "点击右上角 ⚙ 配置 Token";
       if (state.view === "platforms") $("m-header-sub").textContent = state.healthText;
@@ -1073,6 +1079,33 @@
   $("m-btn-open-batch-scrape").onclick = () => { closeSheet("m-sheet-settings"); openBatchScrape(); };
   $("m-btn-batch-start").onclick = startBatchScrape;
 
+  $("m-btn-open-ss-admin").onclick = () => { closeSheet("m-sheet-settings"); openSsAdmin(); };
+  $("m-btn-open-gf-admin").onclick = () => { closeSheet("m-sheet-settings"); openGfAdmin(); };
+  $("m-ss-q").oninput = renderSsArchives;
+  $("m-ss-import").onchange = (ev) => {
+    const f = ev.target.files && ev.target.files[0];
+    ev.target.value = "";
+    if (f) ssImport(f);
+  };
+  $("m-gf-q").oninput = renderGfList;
+  $("m-gf-import").onchange = (ev) => {
+    const files = [...(ev.target.files || [])];
+    ev.target.value = "";
+    if (files.length) gfImport(files);
+  };
+  $("m-btn-open-raw").onclick = () => { if (state.detailWork) openRawSheet(state.detailWork.work_key); };
+  $("m-btn-detail-gf").onclick = () => { if (state.detailWork) openGfAdmin(state.detailWork.work_key); };
+  $("m-btn-raw-audit").onclick = runAudit;
+  $("m-btn-raw-backfill").onclick = runBackfill;
+  document.querySelectorAll("#m-raw-tabs .m-pill").forEach((b) => {
+    b.onclick = () => {
+      rawTab = b.dataset.rtab;
+      document.querySelectorAll("#m-raw-tabs .m-pill").forEach((x) => x.classList.toggle("active", x === b));
+      if (rawTab === "audit") runAudit();
+      else renderRaw();
+    };
+  });
+
   $("m-btn-tasks-refresh").onclick = () => loadTasks();
   $("m-btn-logs-refresh").onclick = () => loadLogs();
   $("m-btn-logs-clear").onclick = clearLogs;
@@ -1317,6 +1350,232 @@
       toast("缓存已刷新");
     } catch (err) {
       toast(`刷新失败: ${err.message}`);
+    }
+  }
+
+  // ---------------- ScreenScraper / GameFAQs / 原始数据 ----------------
+  let ssArchives = [];
+  let gfEntries = [];
+  let gfBindWorkKey = "";
+  let rawWorkKey = "";
+
+  async function openSsAdmin() {
+    openSheet("m-sheet-ss-admin");
+    $("m-ss-quota").textContent = "加载配额…";
+    $("m-ss-list").innerHTML = '<div class="m-empty-tip">加载档案…</div>';
+    try {
+      const q = await api("/api/v2/ss/quota");
+      const used = Number(q.requests_today || 0);
+      const max = Number(q.maxrequestsperday || 0);
+      $("m-ss-quota").innerHTML = `配额：<b>${used}</b> / ${max}（剩余 ${Number(q.remaining_today || 0)}） · 线程 ${q.maxthreads || 1} · 账号 ${escHtml(q.id || "-")}`;
+    } catch (e) {
+      $("m-ss-quota").textContent = "配额读取失败：" + e.message;
+    }
+    try {
+      const res = await api("/api/v2/ss/archives");
+      ssArchives = res.items || [];
+      renderSsArchives();
+    } catch (e) {
+      $("m-ss-list").innerHTML = `<div class="m-empty-tip">加载失败: ${escHtml(e.message)}</div>`;
+    }
+  }
+
+  function renderSsArchives() {
+    const q = (($("m-ss-q") || {}).value || "").trim().toLowerCase();
+    const list = ssArchives.filter((a) => !q || String(a.title || "").toLowerCase().includes(q) || String(a.ss_id || "").includes(q));
+    const box = $("m-ss-list");
+    if (!list.length) { box.innerHTML = '<div class="m-empty-tip">无匹配档案</div>'; return; }
+    box.innerHTML = list.slice(0, 80).map((a) => `
+      <div class="m-fs-row">
+        <div class="m-fs-main">
+          <div class="m-fs-name">${escHtml(a.title || a.subtitle || a.key)}</div>
+          <div class="m-muted">${escHtml(a.platform)} · SS#${escHtml(a.ss_id)} · 媒体 ${a.media_downloaded}/${a.media_total}${a.bound ? " · 已绑定" : ""}</div>
+        </div>
+        <button class="m-btn m-btn-ghost m-btn-sm" type="button" data-ss-del="${escHtml(a.key)}" data-ss-plat="${escHtml(a.platform)}" data-ss-id="${escHtml(a.ss_id)}">删除</button>
+      </div>`).join("") + (list.length > 80 ? `<div class="m-muted" style="padding:8px;">仅显示前 80 条（共 ${list.length}）</div>` : "");
+    box.querySelectorAll("[data-ss-del]").forEach((btn) => {
+      btn.onclick = () => ssDelete(btn.dataset.ssDel, btn.dataset.ssPlat, btn.dataset.ssId);
+    });
+  }
+
+  async function ssDelete(key, platform, ssId) {
+    if (!confirm(`删除档案 ${key}？`)) return;
+    try {
+      await api("/api/v2/ss/archives/delete", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ key, platform, ss_id: ssId }),
+      });
+      ssArchives = ssArchives.filter((a) => a.key !== key);
+      renderSsArchives();
+      toast("已删除");
+    } catch (e) {
+      toast("删除失败：" + e.message);
+    }
+  }
+
+  async function ssImport(file) {
+    try {
+      const data = JSON.parse(await file.text());
+      await api("/api/v2/ss/archives/import", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ data, filename: file.name }),
+      });
+      toast("已导入");
+      const res = await api("/api/v2/ss/archives");
+      ssArchives = res.items || [];
+      renderSsArchives();
+    } catch (e) {
+      toast("导入失败：" + e.message, 3000);
+    }
+  }
+
+  async function openGfAdmin(bindWorkKey) {
+    gfBindWorkKey = bindWorkKey || "";
+    openSheet("m-sheet-gf");
+    const hint = $("m-gf-bind-hint");
+    hint.classList.toggle("hidden", !gfBindWorkKey);
+    if (gfBindWorkKey) hint.textContent = "点选条目将绑定到当前作品";
+    $("m-gf-title").textContent = gfBindWorkKey ? "选择 GameFAQs 档案绑定" : "GameFAQs 档案";
+    $("m-gf-list").innerHTML = '<div class="m-empty-tip">加载中…</div>';
+    try {
+      const res = await api("/api/v2/gamefaqs");
+      gfEntries = res.items || [];
+      renderGfList();
+    } catch (e) {
+      $("m-gf-list").innerHTML = `<div class="m-empty-tip">加载失败: ${escHtml(e.message)}</div>`;
+    }
+  }
+
+  function renderGfList() {
+    const q = (($("m-gf-q") || {}).value || "").trim().toLowerCase();
+    const list = gfEntries.filter((g) => !q || String(g.title || "").toLowerCase().includes(q));
+    const box = $("m-gf-list");
+    if (!list.length) { box.innerHTML = '<div class="m-empty-tip">无匹配档案</div>'; return; }
+    box.innerHTML = list.slice(0, 120).map((g) => `
+      <div class="m-fs-row">
+        <div class="m-fs-main" data-gf-key="${escHtml(g.key)}">
+          <div class="m-fs-name">${escHtml(g.title || g.key)}</div>
+          <div class="m-muted">${escHtml(g.platform_label || g.platform)} · #${escHtml(g.gamefaqs_id || "")}${g.bound ? " · 已绑定" : ""}${g.is_outdated ? " · 待更新" : ""}</div>
+        </div>
+        ${gfBindWorkKey ? "" : `<button class="m-btn m-btn-ghost m-btn-sm" type="button" data-gf-del="${escHtml(g.key)}">删除</button>`}
+      </div>`).join("");
+    box.querySelectorAll("[data-gf-key]").forEach((el) => {
+      el.onclick = () => gfBind(el.dataset.gfKey);
+    });
+    box.querySelectorAll("[data-gf-del]").forEach((btn) => {
+      btn.onclick = (ev) => { ev.stopPropagation(); gfDelete(btn.dataset.gfDel); };
+    });
+  }
+
+  async function gfBind(key) {
+    if (!gfBindWorkKey) return;
+    try {
+      await api("/api/v2/gamefaqs/bind", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ work_key: gfBindWorkKey, gf_key: key }),
+      });
+      closeSheet("m-sheet-gf");
+      toast("已绑定 GameFAQs");
+      setTimeout(() => openDetail(gfBindWorkKey), 300);
+    } catch (e) {
+      toast("绑定失败：" + e.message, 3000);
+    }
+  }
+
+  async function gfDelete(key) {
+    if (!confirm("删除该 GameFAQs 档案？")) return;
+    try {
+      await api("/api/v2/gamefaqs/delete", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ key }),
+      });
+      gfEntries = gfEntries.filter((g) => g.key !== key);
+      renderGfList();
+      toast("已删除");
+    } catch (e) {
+      toast("删除失败：" + e.message);
+    }
+  }
+
+  async function gfImport(files) {
+    let ok = 0;
+    for (const f of files) {
+      try {
+        const data = JSON.parse(await f.text());
+        await api("/api/v2/gamefaqs/import", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ data }),
+        });
+        ok++;
+      } catch (e) {
+        toast(`${f.name} 导入失败：${e.message}`, 2600);
+      }
+    }
+    if (ok) toast(`已导入 ${ok} 个`);
+    try {
+      const res = await api("/api/v2/gamefaqs");
+      gfEntries = res.items || [];
+      renderGfList();
+    } catch (_) {}
+  }
+
+  let rawData = null;
+  let rawTab = "ss";
+
+  async function openRawSheet(workKey) {
+    rawWorkKey = workKey;
+    rawTab = "ss";
+    openSheet("m-sheet-raw");
+    $("m-raw-title").textContent = "原始数据 · " + (state.detailWork ? displayTitle(state.detailWork) : "");
+    $("m-raw-pre").textContent = "加载中…";
+    document.querySelectorAll("#m-raw-tabs .m-pill").forEach((b) => b.classList.toggle("active", b.dataset.rtab === "ss"));
+    try {
+      rawData = await api(`/api/v2/works/${encodeURIComponent(workKey)}/raw`);
+      renderRaw();
+    } catch (e) {
+      $("m-raw-pre").textContent = "加载失败：" + e.message;
+    }
+  }
+
+  function renderRaw() {
+    const pre = $("m-raw-pre");
+    if (!rawData) { pre.textContent = "无数据"; return; }
+    let obj = null;
+    if (rawTab === "ss") obj = rawData.raw != null ? rawData.raw : (rawData.ss != null ? rawData.ss : rawData);
+    else if (rawTab === "gf") obj = rawData.gamefaqs != null ? rawData.gamefaqs : (rawData.gf != null ? rawData.gf : null);
+    pre.textContent = obj == null ? "无数据" : JSON.stringify(obj, null, 2);
+  }
+
+  async function runAudit() {
+    if (!rawWorkKey) return;
+    $("m-raw-pre").textContent = "审计中…";
+    document.querySelectorAll("#m-raw-tabs .m-pill").forEach((b) => b.classList.toggle("active", b.dataset.rtab === "audit"));
+    rawTab = "audit";
+    try {
+      const res = await api(`/api/v2/works/${encodeURIComponent(rawWorkKey)}/audit`, { method: "POST" });
+      $("m-raw-pre").textContent = JSON.stringify(res, null, 2);
+    } catch (e) {
+      $("m-raw-pre").textContent = "审计失败：" + e.message;
+    }
+  }
+
+  async function runBackfill() {
+    if (!rawWorkKey) return;
+    try {
+      await api(`/api/v2/works/${encodeURIComponent(rawWorkKey)}/backfill`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ download_missing: false }),
+      });
+      toast("离线回填完成");
+      setTimeout(() => openDetail(rawWorkKey), 400);
+    } catch (e) {
+      toast("回填失败：" + e.message, 3000);
     }
   }
 
