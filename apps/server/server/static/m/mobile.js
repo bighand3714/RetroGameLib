@@ -1032,6 +1032,12 @@
     showView("tasks");
     loadTasks();
   };
+  $("m-btn-platform-scrape").onclick = openPlatScrape;
+  document.querySelectorAll("[data-plat-mode]").forEach((b) => {
+    b.onclick = () => startPlatScrape(b.dataset.platMode);
+  });
+  $("m-btn-open-batch-scrape").onclick = () => { closeSheet("m-sheet-settings"); openBatchScrape(); };
+  $("m-btn-batch-start").onclick = startBatchScrape;
 
   $("m-btn-tasks-refresh").onclick = () => loadTasks();
   $("m-btn-logs-refresh").onclick = () => loadLogs();
@@ -1277,6 +1283,66 @@
       toast("缓存已刷新");
     } catch (err) {
       toast(`刷新失败: ${err.message}`);
+    }
+  }
+
+  // ---------------- 刮削：单平台 / 批量 ----------------
+  function openPlatScrape() {
+    if (!state.currentPlatform) return;
+    const p = state.currentPlatform;
+    $("m-plat-scrape-info").textContent = `[${p.short || p.id}] ${p.name} · 共 ${state.works.length} 款作品`;
+    openSheet("m-sheet-plat-scrape");
+  }
+
+  async function startPlatScrape(mode) {
+    if (!state.currentPlatform) return;
+    const pid = state.currentPlatform.id;
+    closeSheet("m-sheet-plat-scrape");
+    try {
+      await api(`/api/v2/platforms/${encodeURIComponent(pid)}/scrape`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ mode }),
+      });
+      toast("已提交刮削任务");
+      showView("tasks");
+      loadTasks();
+    } catch (err) {
+      toast(`刮削失败: ${err.message}`);
+    }
+  }
+
+  async function openBatchScrape() {
+    if (!state.platforms.length) {
+      try { await loadPlatforms(); } catch (_) {}
+    }
+    const box = $("m-batch-plats");
+    const list = state.platforms.filter((p) => Number(p.work_count || 0) > 0);
+    box.innerHTML = list.map((p) => `
+      <label class="m-batch-row">
+        <input type="checkbox" value="${escHtml(p.id)}" />
+        <span class="nm">${escHtml(p.short || p.id.toUpperCase())} · ${escHtml(p.name || "")}</span>
+        <span class="ct">${Number(p.work_count || 0)}</span>
+      </label>`).join("") || '<div class="m-empty-tip">暂无平台</div>';
+    openSheet("m-sheet-batch-scrape");
+  }
+
+  async function startBatchScrape() {
+    const ids = [...document.querySelectorAll("#m-batch-plats input:checked")].map((el) => el.value);
+    if (!ids.length) { toast("请先勾选平台"); return; }
+    const mode = $("m-batch-mode") ? $("m-batch-mode").value : "full";
+    closeSheet("m-sheet-batch-scrape");
+    try {
+      await api("/api/v2/scrape/platforms", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ platforms: ids, mode }),
+      });
+      toast(`已提交 ${ids.length} 个平台的刮削`);
+      showView("tasks");
+      loadTasks();
+    } catch (err) {
+      toast(`提交失败: ${err.message}`);
     }
   }
 

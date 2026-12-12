@@ -54,6 +54,7 @@
         <div class="m-sticky-tools">
           <div class="m-search-row">
             <input id="m-work-q" class="m-input" type="search" placeholder="搜索中文名 / 英文名 / 开发商..." />
+            <button id="m-btn-platform-scrape" class="m-chip-btn" type="button" title="刮削本平台">⚡</button>
             <button id="m-btn-view-mode" class="m-chip-btn" type="button" title="切换网格/列表">▦</button>
           </div>
           <div class="m-tools-row2">
@@ -388,6 +389,47 @@
     </div>
   </div>
 
+  <!-- 底部抽屉 4.5: 平台刮削模式 -->
+  <div id="m-sheet-plat-scrape" class="m-sheet hidden">
+    <div class="m-sheet-backdrop" data-close="m-sheet-plat-scrape"></div>
+    <div class="m-sheet-panel">
+      <div class="m-sheet-head">
+        <h3>刮削本平台</h3>
+        <button class="m-close-btn" type="button" data-close="m-sheet-plat-scrape">关闭</button>
+      </div>
+      <div class="m-sheet-body">
+        <p id="m-plat-scrape-info" class="m-muted"></p>
+        <div class="m-scrape-modes">
+          <button class="m-btn m-btn-accent m-btn-block" type="button" data-plat-mode="full">⚙ 全量刮削（未绑定作品）</button>
+          <button class="m-btn m-btn-ghost m-btn-block" type="button" data-plat-mode="quick">⚡ 快速刮削</button>
+          <button class="m-btn m-btn-ghost m-btn-block" type="button" data-plat-mode="fill">🧩 补全图片（已绑定作品）</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 底部抽屉 4.6: 批量刮削多平台 -->
+  <div id="m-sheet-batch-scrape" class="m-sheet hidden">
+    <div class="m-sheet-backdrop" data-close="m-sheet-batch-scrape"></div>
+    <div class="m-sheet-panel">
+      <div class="m-sheet-head">
+        <h3>批量刮削（多选平台）</h3>
+        <button class="m-close-btn" type="button" data-close="m-sheet-batch-scrape">关闭</button>
+      </div>
+      <div class="m-sheet-body">
+        <div id="m-batch-plats" class="m-batch-plats"></div>
+        <div class="m-inline-form" style="margin-top:10px;">
+          <select id="m-batch-mode" class="m-select-sm" style="flex:1;">
+            <option value="full">全量刮削</option>
+            <option value="quick">快速刮削</option>
+            <option value="fill">补全图片（已绑定）</option>
+          </select>
+          <button id="m-btn-batch-start" class="m-btn m-btn-accent" type="button">开始</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- 底部抽屉 5: Token 设置与桌面版跳转 -->
   <div id="m-sheet-settings" class="m-sheet hidden">
     <div class="m-sheet-backdrop" data-close="m-sheet-settings"></div>
@@ -405,6 +447,7 @@
           </div>
         </div>
         <a class="m-btn m-btn-ghost m-btn-block" href="/">🖥 切换到完整桌面版 Web UI</a>
+        <button id="m-btn-open-batch-scrape" class="m-btn m-btn-ghost m-btn-block" type="button" style="margin-top:8px;">⚡ 批量刮削（多选平台）</button>
         <button id="m-btn-open-tasks" class="m-btn m-btn-ghost m-btn-block" type="button" style="margin-top:8px;">⏳ 任务中心与运行日志</button>
         <button id="m-btn-cache-refresh" class="m-btn m-btn-ghost m-btn-block" type="button" style="margin-top:8px;">🔄 刷新图片与缓存</button>
       </div>
