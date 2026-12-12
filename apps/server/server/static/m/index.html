@@ -1,0 +1,389 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#141211" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="RetroGameLib" />
+  <title>RetroGameLib · 移动端馆藏</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+  <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
+  <link rel="stylesheet" href="/m/mobile.css" />
+</head>
+<body>
+  <div id="m-app" class="m-app">
+    <!-- 顶部栏 -->
+    <header class="m-topbar">
+      <div class="m-topbar-left">
+        <button id="m-btn-back" class="m-icon-btn hidden" type="button" aria-label="返回">←</button>
+        <div class="m-title-group">
+          <div id="m-header-title" class="m-header-title">RetroGameLib</div>
+          <div id="m-header-sub" class="m-header-sub">加载中...</div>
+        </div>
+      </div>
+      <div class="m-topbar-actions">
+        <button id="m-btn-refresh-plat" class="m-icon-btn hidden" type="button" title="扫描刷新本平台" aria-label="扫描刷新">↻</button>
+        <button id="m-btn-token" class="m-icon-btn" type="button" title="Token 与桌面版入口" aria-label="设置">⚙</button>
+      </div>
+    </header>
+
+    <!-- 主内容区 -->
+    <main class="m-main">
+      <!-- View 1: 平台馆藏 -->
+      <section id="m-view-platforms" class="m-view">
+        <div class="m-filter-strip">
+          <div class="m-seg-scroll" id="m-plat-sort-pills">
+            <button class="m-pill active" type="button" data-sort="default">默认</button>
+            <button class="m-pill" type="button" data-sort="year_asc">年份↑</button>
+            <button class="m-pill" type="button" data-sort="year_desc">年份↓</button>
+            <button class="m-pill" type="button" data-sort="manufacturer">厂商</button>
+            <button class="m-pill" type="button" data-sort="alpha">首字母</button>
+          </div>
+          <label class="m-chk-inline">
+            <input id="m-chk-empty-plats" type="checkbox" />
+            <span>空平台</span>
+          </label>
+        </div>
+        <div id="m-platforms-grid" class="m-plat-grid"></div>
+      </section>
+
+      <!-- View 2: 单平台作品列表 -->
+      <section id="m-view-gamelist" class="m-view hidden">
+        <div class="m-sticky-tools">
+          <div class="m-search-row">
+            <input id="m-work-q" class="m-input" type="search" placeholder="搜索中文名 / 英文名 / 开发商..." />
+            <button id="m-btn-view-mode" class="m-chip-btn" type="button" title="切换网格/列表">▦</button>
+          </div>
+          <div class="m-tools-row2">
+            <div class="m-seg-scroll" id="m-work-status-pills">
+              <button class="m-pill active" type="button" data-status="">全部</button>
+              <button class="m-pill" type="button" data-status="bound">已绑定</button>
+              <button class="m-pill" type="button" data-status="pending_confirm">待确认</button>
+              <button class="m-pill" type="button" data-status="unbound">未绑定</button>
+            </div>
+            <select id="m-work-sort" class="m-select-sm" aria-label="排序方式">
+              <option value="alpha">首字母</option>
+              <option value="date_asc">日期↑</option>
+              <option value="date_desc">日期↓</option>
+              <option value="developer">开发商</option>
+            </select>
+          </div>
+        </div>
+        <div id="m-works-container" class="m-works-grid"></div>
+      </section>
+
+      <!-- View 3: 作品详情（浏览 + 轻量增删改查 + 绑定 SS） -->
+      <section id="m-view-detail" class="m-view hidden">
+        <div class="m-detail-hero">
+          <div id="m-detail-fanart" class="m-detail-fanart"></div>
+          <div class="m-detail-stage">
+            <img id="m-detail-mix" class="m-detail-mix hidden" alt="Miximage" />
+            <video id="m-detail-video" class="m-detail-video hidden" playsinline controls></video>
+            <div id="m-detail-fallback" class="m-detail-fallback hidden"></div>
+            <button id="m-btn-detail-video" class="m-stage-btn hidden" type="button">▶ 视频</button>
+          </div>
+        </div>
+
+        <div class="m-detail-body">
+          <div id="m-detail-badges" class="m-badges"></div>
+          <h1 id="m-detail-title" class="m-detail-title"></h1>
+          <div id="m-detail-sub" class="m-detail-sub"></div>
+
+          <!-- 轻量操作条：绑定 SS / 编辑资料 / 版本合并拆分 -->
+          <div class="m-action-bar">
+            <button id="m-btn-open-ss" class="m-btn m-btn-accent" type="button">🔍 绑定 / 刮削 SS</button>
+            <button id="m-btn-open-edit" class="m-btn m-btn-ghost" type="button">✏️ 编辑资料</button>
+            <button id="m-btn-open-merge" class="m-btn m-btn-ghost" type="button">🔀 版本管理</button>
+          </div>
+
+          <div id="m-detail-specs" class="m-specs-grid"></div>
+
+          <div class="m-card">
+            <div class="m-card-head">
+              <h3>作品简介</h3>
+              <button id="m-btn-toggle-syn" class="m-link-btn hidden" type="button">展开</button>
+            </div>
+            <p id="m-detail-synopsis" class="m-synopsis"></p>
+          </div>
+
+          <div class="m-card">
+            <div class="m-card-head">
+              <h3>ROM 版本 / 碟片</h3>
+              <span id="m-releases-count" class="m-muted"></span>
+            </div>
+            <div id="m-detail-releases" class="m-releases-list"></div>
+          </div>
+
+          <div class="m-card">
+            <div class="m-card-head">
+              <h3>分区域媒体</h3>
+              <button id="m-btn-open-upload-asset" class="m-link-btn" type="button">+ 上传媒体</button>
+            </div>
+            <div id="m-gallery-regions" class="m-seg-scroll" style="margin-bottom:10px;"></div>
+            <div id="m-detail-gallery" class="m-gallery-grid"></div>
+          </div>
+
+          <div id="m-gf-card" class="m-card hidden">
+            <div class="m-card-head">
+              <h3>GameFAQs 档案速览</h3>
+              <a id="m-gf-link" class="m-link-btn" href="#" target="_blank" rel="noopener">原站 ↗</a>
+            </div>
+            <div id="m-gf-summary" class="m-gf-summary"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- View 4: 全库搜索 -->
+      <section id="m-view-search" class="m-view hidden">
+        <div class="m-sticky-tools">
+          <div class="m-search-row">
+            <input id="m-global-q" class="m-input" type="search" placeholder="全平台搜索中文 / 英文 / 日文 / 开发商..." />
+            <button id="m-btn-global-search" class="m-btn m-btn-accent" type="button">搜索</button>
+          </div>
+        </div>
+        <div id="m-search-results" class="m-search-list">
+          <div class="m-empty">输入关键词即可跨所有平台检索作品</div>
+        </div>
+      </section>
+
+      <!-- View 5: 轻量文件管理 (ROMs / RetroGameLib 增删改查) -->
+      <section id="m-view-files" class="m-view hidden">
+        <div class="m-sticky-tools">
+          <div class="m-fs-top">
+            <div class="m-seg-inline" id="m-fs-roots">
+              <button class="m-pill active" type="button" data-root="roms">ROMs</button>
+              <button class="m-pill" type="button" data-root="data">RetroGameLib</button>
+            </div>
+            <div class="m-fs-actions">
+              <button id="m-btn-fs-mkdir" class="m-chip-btn" type="button">+ 文件夹</button>
+              <label class="m-chip-btn m-chip-accent">
+                ⬆ 上传
+                <input id="m-fs-upload" type="file" multiple class="hidden" />
+              </label>
+            </div>
+          </div>
+          <div class="m-search-row" style="margin-top:8px;">
+            <input id="m-fs-q" class="m-input" type="search" placeholder="过滤当前目录..." />
+          </div>
+          <div id="m-fs-crumb" class="m-crumb"></div>
+        </div>
+        <div id="m-fs-list" class="m-fs-list"></div>
+      </section>
+    </main>
+
+    <!-- 底部导航栏 -->
+    <nav id="m-bottom-nav" class="m-bottom-nav">
+      <button class="m-nav-item active" type="button" data-tab="platforms">
+        <span class="m-nav-ico">🎮</span>
+        <span>馆藏</span>
+      </button>
+      <button class="m-nav-item" type="button" data-tab="search">
+        <span class="m-nav-ico">🔍</span>
+        <span>搜索</span>
+      </button>
+      <button class="m-nav-item" type="button" data-tab="files">
+        <span class="m-nav-ico">📁</span>
+        <span>文件</span>
+      </button>
+    </nav>
+  </div>
+
+  <!-- 底部抽屉 1: 绑定 / 搜索 ScreenScraper -->
+  <div id="m-sheet-ss" class="m-sheet hidden">
+    <div class="m-sheet-backdrop" data-close="m-sheet-ss"></div>
+    <div class="m-sheet-panel">
+      <div class="m-sheet-head">
+        <h3>绑定 / 刮削 ScreenScraper</h3>
+        <button class="m-close-btn" type="button" data-close="m-sheet-ss">关闭</button>
+      </div>
+      <div class="m-sheet-body">
+        <div class="m-search-row">
+          <input id="m-ss-q" class="m-input" type="search" placeholder="输入英文/日文标题..." />
+          <button id="m-btn-ss-search" class="m-btn m-btn-accent" type="button">搜索</button>
+          <button id="m-btn-ss-probe" class="m-btn m-btn-ghost" type="button" title="按 CRC/SHA1/ROM名匹配">指纹</button>
+        </div>
+        <div class="m-inline-form">
+          <input id="m-ss-manual-id" class="m-input" type="text" inputmode="numeric" placeholder="或直接输入 SS Game ID" />
+          <button id="m-btn-ss-bind-id" class="m-btn m-btn-ghost" type="button">仅绑定 ID</button>
+          <button id="m-btn-ss-scrape-id" class="m-btn m-btn-blue" type="button">绑定并刮削</button>
+        </div>
+        <div id="m-ss-progress" class="m-progress-box hidden">
+          <div class="m-progress-track"><div id="m-ss-progress-bar" class="m-progress-bar"></div></div>
+          <div id="m-ss-progress-text" class="m-muted" style="font-size:12px;">准备中...</div>
+        </div>
+        <div id="m-ss-msg" class="m-muted" style="font-size:12px;"></div>
+        <div id="m-ss-results" class="m-ss-results"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 底部抽屉 2: 轻量编辑作品元数据 & 区域媒体 -->
+  <div id="m-sheet-edit" class="m-sheet hidden">
+    <div class="m-sheet-backdrop" data-close="m-sheet-edit"></div>
+    <div class="m-sheet-panel">
+      <div class="m-sheet-head">
+        <h3>编辑作品元数据</h3>
+        <button class="m-close-btn" type="button" data-close="m-sheet-edit">关闭</button>
+      </div>
+      <div class="m-sheet-body">
+        <div id="m-edit-title-pick-wrap" class="m-field hidden">
+          <label>快速切换显示名称</label>
+          <select id="m-edit-title-pick" class="m-input"></select>
+        </div>
+        <div class="m-field">
+          <label>中文标题</label>
+          <input id="m-edit-zh" class="m-input" type="text" />
+        </div>
+        <div class="m-field-row">
+          <div class="m-field">
+            <label>英文标题</label>
+            <input id="m-edit-en" class="m-input" type="text" />
+          </div>
+          <div class="m-field">
+            <label>发售日期 (YYYY-MM-DD)</label>
+            <input id="m-edit-date" class="m-input" type="text" placeholder="1999-09-09" />
+          </div>
+        </div>
+        <div class="m-field-row">
+          <div class="m-field">
+            <label>开发商</label>
+            <input id="m-edit-dev" class="m-input" type="text" />
+          </div>
+          <div class="m-field">
+            <label>发行商</label>
+            <input id="m-edit-pub" class="m-input" type="text" />
+          </div>
+        </div>
+        <div class="m-field">
+          <label>简介</label>
+          <textarea id="m-edit-syn" class="m-input" rows="4"></textarea>
+        </div>
+        <button id="m-btn-save-meta" class="m-btn m-btn-accent m-btn-block" type="button">保存元数据修改</button>
+        <div id="m-edit-msg" class="m-muted" style="font-size:12px;"></div>
+
+        <hr class="m-divider" />
+        <div class="m-field">
+          <label>地区媒体管理（点击 × 删除该区媒体，或补抓新区域）</label>
+          <div id="m-edit-regions-chips" class="m-chips-wrap"></div>
+          <div class="m-inline-form" style="margin-top:8px;">
+            <select id="m-fetch-reg-sel" class="m-input" style="max-width:110px;">
+              <option value="wor">WOR</option>
+              <option value="jp">JP</option>
+              <option value="us">US</option>
+              <option value="eu">EU</option>
+              <option value="cn">CN</option>
+              <option value="tw">TW</option>
+              <option value="hk">HK</option>
+            </select>
+            <button id="m-btn-fetch-reg" class="m-btn m-btn-ghost" type="button">⬇ 补抓该区</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 底部抽屉 3: 上传 / 替换单条媒体 -->
+  <div id="m-sheet-upload" class="m-sheet hidden">
+    <div class="m-sheet-backdrop" data-close="m-sheet-upload"></div>
+    <div class="m-sheet-panel">
+      <div class="m-sheet-head">
+        <h3>上传 / 替换媒体资产</h3>
+        <button class="m-close-btn" type="button" data-close="m-sheet-upload">关闭</button>
+      </div>
+      <div class="m-sheet-body">
+        <div class="m-field-row">
+          <div class="m-field">
+            <label>媒体类型</label>
+            <select id="m-up-type" class="m-input">
+              <option value="box2dfront">2D 封面</option>
+              <option value="box3d">3D 盒装</option>
+              <option value="wheel">标题 Logo</option>
+              <option value="support">卡带 / 光盘</option>
+              <option value="screenshot">实机截图</option>
+              <option value="screenshottitle">标题画面</option>
+              <option value="fanart">同人背景</option>
+              <option value="manual">说明书 PDF</option>
+              <option value="video">演示视频</option>
+            </select>
+          </div>
+          <div class="m-field">
+            <label>区域</label>
+            <select id="m-up-reg" class="m-input">
+              <option value="wor">wor</option>
+              <option value="jp">jp</option>
+              <option value="us">us</option>
+              <option value="eu">eu</option>
+              <option value="cn">cn</option>
+              <option value="tw">tw</option>
+              <option value="hk">hk</option>
+            </select>
+          </div>
+        </div>
+        <div class="m-field">
+          <label>选择本地文件</label>
+          <input id="m-up-file" class="m-input" type="file" />
+        </div>
+        <button id="m-btn-do-upload-asset" class="m-btn m-btn-blue m-btn-block" type="button">确认上传替换</button>
+        <div id="m-up-msg" class="m-muted" style="font-size:12px;"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 底部抽屉 4: 版本拆分 / 合并 -->
+  <div id="m-sheet-merge" class="m-sheet hidden">
+    <div class="m-sheet-backdrop" data-close="m-sheet-merge"></div>
+    <div class="m-sheet-panel">
+      <div class="m-sheet-head">
+        <h3>多版本 / 多碟合并与拆除</h3>
+        <button class="m-close-btn" type="button" data-close="m-sheet-merge">关闭</button>
+      </div>
+      <div class="m-sheet-body">
+        <div id="m-merge-releases" class="m-releases-list"></div>
+        <hr class="m-divider" />
+        <div class="m-field">
+          <label>合并同平台其他作品到当前作品</label>
+          <input id="m-merge-filter" class="m-input" type="search" placeholder="筛选同平台作品..." />
+          <select id="m-merge-select" class="m-input" style="margin-top:6px;"></select>
+          <button id="m-btn-do-merge" class="m-btn m-btn-accent m-btn-block" type="button" style="margin-top:8px;">🔗 合并到当前作品</button>
+          <div id="m-merge-msg" class="m-muted" style="font-size:12px;"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 底部抽屉 5: Token 设置与桌面版跳转 -->
+  <div id="m-sheet-settings" class="m-sheet hidden">
+    <div class="m-sheet-backdrop" data-close="m-sheet-settings"></div>
+    <div class="m-sheet-panel">
+      <div class="m-sheet-head">
+        <h3>移动端连接与视图</h3>
+        <button class="m-close-btn" type="button" data-close="m-sheet-settings">关闭</button>
+      </div>
+      <div class="m-sheet-body">
+        <div class="m-field">
+          <label>API Token（如服务端启用了鉴权）</label>
+          <div class="m-inline-form">
+            <input id="m-token-input" class="m-input" type="password" placeholder="留空表示免密 / 仅本地访问" />
+            <button id="m-btn-save-token" class="m-btn m-btn-accent" type="button">保存</button>
+          </div>
+        </div>
+        <a class="m-btn m-btn-ghost m-btn-block" href="/">🖥 切换到完整桌面版 Web UI</a>
+      </div>
+    </div>
+  </div>
+
+  <!-- 全屏图片灯箱 -->
+  <div id="m-lightbox" class="m-lightbox hidden">
+    <button id="m-lightbox-close" class="m-lightbox-close" type="button">✕</button>
+    <img id="m-lightbox-img" alt="Preview" />
+    <div id="m-lightbox-cap" class="m-lightbox-cap"></div>
+  </div>
+
+  <!-- Toast 提示 -->
+  <div id="m-toast" class="m-toast hidden"></div>
+
+  <script src="/m/mobile.js"></script>
+</body>
+</html>

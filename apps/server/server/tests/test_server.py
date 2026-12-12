@@ -1995,6 +1995,32 @@ class RetroServerTests(unittest.TestCase):
                 httpd.shutdown()
                 httpd.server_close()
 
+    def test_mobile_ui_routes(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            roms_root = tmp_path / "ROMs"
+            data_root = tmp_path / "RetroGameLib"
+            roms_root.mkdir(parents=True)
+            httpd, _ctx = create_server("127.0.0.1", 0, roms_root=roms_root, data_root=data_root)
+            threading.Thread(target=httpd.serve_forever, daemon=True).start()
+            base_url = f"http://127.0.0.1:{httpd.server_address[1]}"
+            try:
+                for sub in ("/m", "/m/"):
+                    with urllib.request.urlopen(f"{base_url}{sub}") as resp:
+                        self.assertEqual(resp.status, 200)
+                        body = resp.read().decode("utf-8")
+                        self.assertIn("m-bottom-nav", body)
+                        self.assertIn("/m/mobile.js", body)
+                with urllib.request.urlopen(f"{base_url}/m/mobile.css") as resp:
+                    self.assertEqual(resp.status, 200)
+                    self.assertIn("text/css", resp.headers.get("Content-Type", ""))
+                with urllib.request.urlopen(f"{base_url}/m/mobile.js") as resp:
+                    self.assertEqual(resp.status, 200)
+                    self.assertIn("javascript", resp.headers.get("Content-Type", ""))
+            finally:
+                httpd.shutdown()
+                httpd.server_close()
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1668,8 +1668,13 @@ def make_handler(ctx: ServerContext):
                     return self._send_error_json("Cover not found", 404)
                 return self._send_file_range(target, cache_control="public, max-age=3600")
 
-            # 前端静态页面
-            rel_static = "index.html" if path in ("/", "") else path.lstrip("/")
+            # 前端静态页面（含独立移动端 /m/）
+            if path in ("/m", "/m/"):
+                rel_static = "m/index.html"
+            elif path in ("/", ""):
+                rel_static = "index.html"
+            else:
+                rel_static = path.lstrip("/")
             static_file = safe_child(STATIC_DIR, rel_static)
             if static_file and static_file.exists() and static_file.is_file():
                 return self._send_file_range(static_file)
