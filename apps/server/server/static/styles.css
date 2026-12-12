@@ -1269,6 +1269,19 @@ html, body {
   flex-wrap: wrap;
   gap: 8px 14px;
 }
+.global-scrape-box {
+  border-top: 1px solid var(--border);
+  padding-top: 12px;
+}
+.global-scrape-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+.global-scrape-actions .btn {
+  flex: 1 1 150px;
+}
 .raw-json-pre {
   background: #100e0d;
   border: 1px solid var(--border);

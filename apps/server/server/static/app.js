@@ -2141,11 +2141,15 @@
   }
 
   function jobModeLabel(mode) {
-    return { quick: "快速刮削", full: "全量刮削", fill: "补全图片" }[mode] || "刮削";
+    return { configured: "按设定刮削", quick: "快速刮削", full: "全量刮削", fill: "补全图片" }[mode] || "刮削";
   }
 
   function jobOriginText(meta) {
     if (!meta) return "";
+    if (meta.kind === "scrape_global") {
+      const globalLabels = { configured: "按设定刮削", quick: "快速刮削", fill: "补全数据" };
+      return `全部平台 · ${globalLabels[meta.mode] || "刮削"}`;
+    }
     if (meta.kind === "scrape_platform") {
       return `平台：${meta.title || meta.platformId || "-"} · ${jobModeLabel(meta.mode)}`;
     }
@@ -2156,6 +2160,7 @@
 
   function jobReturnLabel(meta) {
     if (meta?.kind === "scrape_work" && meta.workKey) return "返回详情页";
+    if (meta?.kind === "scrape_global") return "返回设置";
     if (meta?.kind === "scrape_platform") return "返回列表页";
     return "返回当前页";
   }
@@ -2222,7 +2227,13 @@
     }
     const modal = $("job-status-modal");
     modal.classList.remove("hidden");
-    $("job-status-title").textContent = job.kind === "scrape_platform" ? "平台刮削任务" : job.kind === "scrape_work" ? "游戏刮削任务" : "任务进度";
+    $("job-status-title").textContent = job.kind === "scrape_platform"
+      ? "平台刮削任务"
+      : job.kind === "scrape_global"
+        ? "全局刮削任务"
+        : job.kind === "scrape_work"
+          ? "游戏刮削任务"
+          : "任务进度";
     $("job-status-origin").textContent = jobOriginText(job);
     $("btn-job-go-page").textContent = jobReturnLabel(job);
     $("job-status-ring-pct").textContent = "0%";
@@ -2246,6 +2257,9 @@
   function goToJobPage() {
     const meta = state.activeJob || {};
     $("job-status-modal").classList.add("hidden");
+    if (meta.kind === "scrape_global") {
+      return;
+    }
     if (meta.kind === "scrape_work" && meta.workKey) {
       openDetail(meta.workKey);
       return;
@@ -2361,6 +2375,45 @@
     } finally {
       btn.disabled = false;
       btn.textContent = oldText || "⚡ 刮削本平台";
+    }
+  }
+
+  function setGlobalScrapeButtons(disabled) {
+    ["btn-global-configured", "btn-global-quick", "btn-global-fill"].forEach((id) => {
+      const btn = $(id);
+      if (btn) btn.disabled = disabled;
+    });
+  }
+
+  async function startGlobalScrape(mode) {
+    const labels = { configured: "按设定刮削", quick: "快速刮削", fill: "补全数据" };
+    const label = labels[mode] || "全局刮削";
+    const scope = mode === "fill" ? "全部平台的已绑定作品（只补缺失图片）" : "全部平台的未绑定作品";
+    if (!confirm(`确定对${scope}执行「${label}」吗？\n任务会按平台依次执行，可在顶部进度条查看状态。`)) return;
+    const msg = $("ss-global-msg");
+    setGlobalScrapeButtons(true);
+    if (msg) msg.textContent = `正在启动${label}...`;
+    try {
+      const start = await api("/api/v2/scrape/global", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ mode }),
+      });
+      await runTrackedJob(start.job.job_id, null, {
+        kind: "scrape_global",
+        mode,
+        title: "全部平台",
+        page: state.page,
+      });
+      await loadHealth();
+      await loadPlatforms();
+      if (state.currentPlatform) await fetchPlatformWorks();
+      if (msg) msg.textContent = `${label}完成`;
+    } catch (err) {
+      if (msg) msg.textContent = `${label}失败：${err.message}`;
+      alert(`全局刮削失败: ${err.message}`);
+    } finally {
+      setGlobalScrapeButtons(false);
     }
   }
 
@@ -2739,6 +2792,11 @@
       `).join("");
 
       $("ss-quota-box").textContent = c.configured ? "凭据已配置，点击「测试凭据与配额」可实时查询每日剩余请求数。" : "凭据尚未完整配置，请填写后保存。";
+      const running = state.activeJob?.status?.state === "running";
+      setGlobalScrapeButtons(running);
+      if ($("ss-global-msg")) {
+        $("ss-global-msg").textContent = running ? "已有任务运行中；可先查看顶部进度条。" : "";
+      }
     } catch (err) {
       $("ss-quota-box").textContent = `加载配置失败: ${err.message}`;
     }
@@ -5774,6 +5832,9 @@
   $("btn-check-ss-quota").onclick = checkSsQuota;
   $("btn-save-ss-creds").onclick = saveSsCredentialsForm;
   $("btn-save-ss-regions").onclick = saveSsRegionsForm;
+  $("btn-global-configured").onclick = () => startGlobalScrape("configured");
+  $("btn-global-quick").onclick = () => startGlobalScrape("quick");
+  $("btn-global-fill").onclick = () => startGlobalScrape("fill");
 
   $("btn-view-raw").onclick = () => {
     $("game-settings-modal")?.classList.add("hidden");

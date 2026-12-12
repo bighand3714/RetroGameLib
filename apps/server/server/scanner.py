@@ -1436,3 +1436,117 @@ def scrape_platform_unbound(
         "matched": matched,
         "items": items,
     }
+
+
+def scrape_all_platforms(
+    paths: ServerPaths,
+    db: LibraryDB,
+    *,
+    mode: str = "configured",
+    ss_service: Optional[ScreenScraperService] = None,
+    progress_cb: Optional[Callable[[Dict[str, Any]], None]] = None,
+    media_types: Optional[Iterable[str]] = None,
+    target_regions: Optional[Iterable[str]] = None,
+    region_priority: Optional[Iterable[str]] = None,
+) -> Dict[str, Any]:
+    """跨全部平台执行刮削/快速/补全；按平台复用单平台任务与进度。"""
+    ss = ss_service or ScreenScraperService(paths)
+    if not ss.is_configured():
+        return {"ok": False, "error": "ScreenScraper credentials not configured in _server/.env"}
+    include_bound = mode == "fill"
+    counts = db.platform_counts()
+    platform_plan: List[Tuple[str, int]] = []
+    total = 0
+    for pid in PLATFORM_CATALOG:
+        if int(counts.get(pid, {}).get("work_count") or 0) <= 0:
+            continue
+        works = db.list_works(pid)
+        if include_bound:
+            cnt = sum(1 for w in works if w.get("bind_status") == "bound" and w.get("ss_game_id"))
+        else:
+            cnt = sum(1 for w in works if w.get("bind_status") != "bound" or not w.get("ss_game_id"))
+        if cnt:
+            platform_plan.append((pid, cnt))
+            total += cnt
+
+    if total == 0:
+        return {"ok": True, "mode": mode, "platforms": 0, "total": 0, "matched": 0, "items": [], "errors": []}
+
+    if progress_cb:
+        progress_cb({
+            "current": 0,
+            "total": total,
+            "matched": 0,
+            "stage": "准备中",
+            "title": "",
+            "filename": "",
+            "file_current": 0,
+            "file_total": 0,
+            "label": f"全局任务：共 {len(platform_plan)} 个平台 / {total} 款作品",
+        })
+
+    offset = 0
+    matched = 0
+    items: List[Dict[str, Any]] = []
+    errors: List[Dict[str, Any]] = []
+    for pid, _cnt in platform_plan:
+        base_matched = matched
+
+        def _forward(p: Dict[str, Any], _offset: int = offset, _base: int = base_matched) -> None:
+            if not progress_cb:
+                return
+            progress_cb({
+                "current": _offset + int(p.get("current") or 0),
+                "total": total,
+                "matched": _base + int(p.get("matched") or 0),
+                "stage": str(p.get("stage") or "处理中"),
+                "title": str(p.get("title") or ""),
+                "filename": str(p.get("filename") or ""),
+                "file_current": int(p.get("file_current") or 0),
+                "file_total": int(p.get("file_total") or 0),
+                "label": str(p.get("label") or ""),
+                "platform_id": pid,
+            })
+
+        try:
+            res = scrape_platform_unbound(
+                paths,
+                db,
+                pid,
+                ss_service=ss,
+                progress_cb=_forward,
+                media_types=media_types,
+                target_regions=target_regions,
+                region_priority=region_priority,
+                include_bound=include_bound,
+                refresh_index=not include_bound,
+            )
+        except Exception as exc:
+            res = {"ok": False, "error": redact_secrets(str(exc)), "total": 0, "matched": 0, "items": []}
+        if not res.get("ok"):
+            errors.append({"platform_id": pid, "error": res.get("error") or "failed"})
+        matched += int(res.get("matched") or 0)
+        offset += int(res.get("total") or _cnt)
+        items.extend(res.get("items") or [])
+
+    if progress_cb:
+        progress_cb({
+            "current": total,
+            "total": total,
+            "matched": matched,
+            "stage": "完成",
+            "title": "",
+            "filename": "",
+            "file_current": 0,
+            "file_total": 0,
+            "label": f"全局任务完成：成功 {matched}/{total}",
+        })
+    return {
+        "ok": True,
+        "mode": mode,
+        "platforms": len(platform_plan),
+        "total": total,
+        "matched": matched,
+        "items": items,
+        "errors": errors,
+    }

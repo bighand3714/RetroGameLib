@@ -91,6 +91,7 @@ from server.scanner import (
     save_bindings,
     scan_all_platforms,
     scan_platform,
+    scrape_all_platforms,
     scrape_first_per_platform,
     scrape_platform_unbound,
     scrape_single_work,
@@ -403,6 +404,102 @@ class ServerContext:
                         file_current=0,
                         file_total=0,
                         label=f"{platform_id} {mode_label}完成：成功 {summary.get('matched', 0)}/{summary.get('total', 0)}",
+                        result=summary,
+                    )
+            except Exception as exc:
+                self._update_job(job_id, state="error", error=str(exc))
+
+        threading.Thread(target=_worker, daemon=True).start()
+        return job
+
+    def start_global_scrape_job(self, mode: str = "configured") -> Dict[str, Any]:
+        raw_mode = str(mode or "").strip().lower()
+        mode = raw_mode if raw_mode in ("configured", "quick", "fill") else "configured"
+        include_bound = mode == "fill"
+        quick_like = mode in ("quick", "fill")
+        media_types = list(QUICK_SCRAPE_MEDIA_TYPES) if quick_like else None
+        target_regions = list(QUICK_SCRAPE_REGIONS) if quick_like else None
+        region_priority = list(QUICK_SCRAPE_REGIONS) if quick_like else None
+        mode_label = {"configured": "按设定刮削", "quick": "快速刮削", "fill": "补全数据"}[mode]
+        scope_label = "已绑定作品" if include_bound else "未绑定作品"
+
+        total = 0
+        for pid, info in self.db.platform_counts().items():
+            if pid not in PLATFORM_CATALOG or int(info.get("work_count") or 0) <= 0:
+                continue
+            works = self.db.list_works(pid)
+            if include_bound:
+                total += sum(1 for w in works if w.get("bind_status") == "bound" and w.get("ss_game_id"))
+            else:
+                total += sum(1 for w in works if w.get("bind_status") != "bound" or not w.get("ss_game_id"))
+
+        job_id = uuid.uuid4().hex[:12]
+        t0 = time.time()
+        job = {
+            "job_id": job_id,
+            "kind": "scrape_global",
+            "mode": mode,
+            "platform_id": "",
+            "title": "全部平台",
+            "stage": "准备中",
+            "filename": "",
+            "file_current": 0,
+            "file_total": 0,
+            "state": "running",
+            "current": 0,
+            "total": total,
+            "matched": 0,
+            "label": f"准备全局{mode_label}全部平台 {scope_label}（{total} 款）...",
+            "result": None,
+            "error": "",
+            "started_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+            "updated_at": t0,
+        }
+        with self.jobs_lock:
+            self.jobs[job_id] = job
+
+        def _progress_cb(p: Dict[str, Any]) -> None:
+            self._update_job(
+                job_id,
+                current=int(p.get("current") or 0),
+                total=max(1, int(p.get("total") or total or 1)),
+                matched=int(p.get("matched") or 0),
+                title=str(p.get("title") or ""),
+                stage=str(p.get("stage") or ""),
+                filename=str(p.get("filename") or ""),
+                file_current=int(p.get("file_current") or 0),
+                file_total=int(p.get("file_total") or 0),
+                label=str(p.get("label") or ""),
+            )
+
+        def _worker() -> None:
+            try:
+                with self.scan_lock:
+                    summary = scrape_all_platforms(
+                        self.paths,
+                        self.db,
+                        mode=mode,
+                        ss_service=self.ss,
+                        progress_cb=_progress_cb,
+                        media_types=media_types,
+                        target_regions=target_regions,
+                        region_priority=region_priority,
+                    )
+                if not summary.get("ok"):
+                    self._update_job(job_id, state="error", error=summary.get("error") or "Scrape failed", result=summary)
+                else:
+                    summary["elapsed_sec"] = round(time.time() - t0, 2)
+                    summary["mode"] = mode
+                    self._update_job(
+                        job_id,
+                        state="done",
+                        current=summary.get("total", total),
+                        matched=summary.get("matched", 0),
+                        stage="完成",
+                        filename="",
+                        file_current=0,
+                        file_total=0,
+                        label=f"全局{mode_label}完成：成功 {summary.get('matched', 0)}/{summary.get('total', 0)}",
                         result=summary,
                     )
             except Exception as exc:
@@ -1408,6 +1505,16 @@ def make_handler(ctx: ServerContext):
                     with ctx.scan_lock:
                         scan_res = scan_platform(ctx.paths, ctx.db, res["platform_id"], enable_scrape=False, ss_service=ctx.ss)
                 return self._send_json({"ok": True, **res, "scan": scan_res})
+
+            if path == "/api/v2/scrape/global":
+                if not self._check_auth(True):
+                    return
+                body = self._read_json_body()
+                if body is None:
+                    return
+                mode = str(body.get("mode") or "configured").strip().lower()
+                job = ctx.start_global_scrape_job(mode)
+                return self._send_json({"ok": True, "job": job}, status=202)
 
             if path == "/api/v2/scan":
                 if not self._check_auth(True):
