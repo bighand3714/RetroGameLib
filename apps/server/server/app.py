@@ -169,10 +169,12 @@ def _document_matches_rom(doc: Path, rom_stem: str, single_rom_in_dir: bool) -> 
     return single_rom_in_dir and any(h in low for h in _DOC_HINTS)
 
 
-def _collect_release_documents(paths: ServerPaths, rel: Dict[str, Any]) -> List[Dict[str, Any]]:
+def _collect_release_documents(paths: ServerPaths, rel: Dict[str, Any], *, store_kind: str = "docs") -> List[Dict[str, Any]]:
     rel_path = str(rel.get("rel_path") or "").strip()
     if not rel_path:
         return []
+    is_guide = store_kind == "guides"
+    store_source = "guide" if is_guide else "store"
     try:
         root = paths.roms_root.resolve()
         rom_abs = (paths.roms_root / rel_path).resolve()
@@ -194,16 +196,18 @@ def _collect_release_documents(paths: ServerPaths, rel: Dict[str, Any]) -> List[
         seen.add(key)
         docs.append({"name": name, "source": source, "text": text})
 
-    # 优先读取 RetroGameLib/docs，按 ROM 相对路径镜像；ROM 目录可以保持只有 ROM。
+    # 优先读取 RetroGameLib/docs 或 RetroGameLib/guides，按 ROM 相对路径镜像。
     try:
-        store_root = paths.docs_dir.resolve()
-        store_base = (paths.docs_dir / rel_path).resolve()
+        store_root_dir = paths.guides_dir if is_guide else paths.docs_dir
+        store_root = store_root_dir.resolve()
+        store_base = (store_root_dir / rel_path).resolve()
         store_base.relative_to(store_root)
     except (OSError, ValueError):
         store_root = None
         store_base = None
     if store_root is not None and store_base is not None:
-        for doc_dir in (store_base, Path(str(store_base) + ".docs")):
+        store_suffix = ".guides" if is_guide else ".docs"
+        for doc_dir in (store_base, Path(str(store_base) + store_suffix)):
             if not doc_dir.is_dir():
                 continue
             try:
@@ -214,7 +218,7 @@ def _collect_release_documents(paths: ServerPaths, rel: Dict[str, Any]) -> List[
             except OSError:
                 continue
             for doc in candidates:
-                add_doc(doc.name, "store", _read_document_file(doc))
+                add_doc(doc.name, store_source, _read_document_file(doc))
         # 单文件形式：<ROM完整文件名>.<自定义标签>.txt / .md / .nfo
         store_parent = store_base.parent
         rom_filename = store_base.name
@@ -232,13 +236,13 @@ def _collect_release_documents(paths: ServerPaths, rel: Dict[str, Any]) -> List[
             except OSError:
                 prefixed = []
             for doc in prefixed:
-                add_doc(doc.name, "store", _read_document_file(doc))
+                add_doc(doc.name, store_source, _read_document_file(doc))
         for ext in sorted(_DOC_EXTS):
             for doc in (store_base.with_suffix(ext), Path(str(store_base) + ext)):
                 if doc.is_file():
-                    add_doc(doc.name, "store", _read_document_file(doc))
+                    add_doc(doc.name, store_source, _read_document_file(doc))
 
-    if rom_abs.suffix.lower() == ".zip":
+    if not is_guide and rom_abs.suffix.lower() == ".zip":
         try:
             with zipfile.ZipFile(rom_abs, "r") as zf:
                 for info in zf.infolist():
@@ -255,6 +259,9 @@ def _collect_release_documents(paths: ServerPaths, rel: Dict[str, Any]) -> List[
                     add_doc(Path(name).name, "zip", _decode_document_bytes(raw[:_DOC_MAX_BYTES]))
         except (OSError, zipfile.BadZipFile):
             pass
+
+    if is_guide:
+        return docs
 
     parent = rom_abs.parent
     dirs = [parent]
@@ -290,7 +297,8 @@ def _collect_release_documents(paths: ServerPaths, rel: Dict[str, Any]) -> List[
 
 def _enrich_work_documents(paths: ServerPaths, work: Dict[str, Any]) -> None:
     for rel in work.get("releases") or []:
-        rel["documents"] = _collect_release_documents(paths, rel)
+        rel["documents"] = _collect_release_documents(paths, rel, store_kind="docs")
+        rel["guides"] = _collect_release_documents(paths, rel, store_kind="guides")
 
 
 class RetroThreadingHTTPServer(ThreadingHTTPServer):

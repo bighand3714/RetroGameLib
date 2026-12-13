@@ -377,6 +377,11 @@ class ServerPaths:
         return self.data_root / "docs"
 
     @property
+    def guides_dir(self) -> Path:
+        """攻略库；与汉化说明分开存放。"""
+        return self.data_root / "guides"
+
+    @property
     def saves_dir(self) -> Path:
         return self.data_root / "saves"
 
@@ -415,6 +420,7 @@ class ServerPaths:
             self.also_playing_covers_dir,
             self.media_dir,
             self.docs_dir,
+            self.guides_dir,
             self.saves_dir,
             self.bios_dir,
             self.server_dir,

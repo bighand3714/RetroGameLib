@@ -1367,7 +1367,7 @@
   }
 
   function releaseDocSourceLabel(source) {
-    return source === "zip" ? "ZIP 内" : source === "store" ? "文档库" : "同目录";
+    return source === "zip" ? "ZIP 内" : source === "store" ? "文档库" : source === "guide" ? "攻略库" : "同目录";
   }
 
   function closeReleaseDocs() {
@@ -1405,12 +1405,13 @@
     textEl.scrollTop = 0;
   }
 
-  function openReleaseDocs(rel) {
-    const docs = (rel?.documents || []).filter((doc) => String(doc.text || "").trim());
+  function openReleaseDocs(rel, kind = "docs") {
+    const docs = ((kind === "guides" ? rel?.guides : rel?.documents) || [])
+      .filter((doc) => String(doc.text || "").trim());
     if (!docs.length) return;
     activeReleaseDocs = docs;
     activeReleaseDocIndex = 0;
-    $("release-docs-title").textContent = "汉化说明 / 附加文档";
+    $("release-docs-title").textContent = kind === "guides" ? "攻略 / 附加文档" : "汉化说明 / 附加文档";
     $("release-docs-subtitle").textContent = rel.file_name || "";
     renderReleaseDocsModal();
     $("release-docs-modal").classList.remove("hidden");
@@ -1439,9 +1440,13 @@
       const tags = nonDiscTags.join(" · ");
       const compCount = (r.companion_files || []).length;
       const docs = (r.documents || []).filter((doc) => String(doc.text || "").trim());
+      const guides = (r.guides || []).filter((doc) => String(doc.text || "").trim());
       const dlHref = withTokenParam(`/api/v2/roms/${encodeURIComponent(r.id)}/download`);
       const docBtn = docs.length
         ? `<button class="btn btn-sm btn-ghost btn-doc-rel" type="button" title="查看汉化说明">📄 说明${docs.length > 1 ? ` (${docs.length})` : ""}</button>`
+        : "";
+      const guideBtn = guides.length
+        ? `<button class="btn btn-sm btn-ghost btn-guide-rel" type="button" title="查看攻略">📖 攻略${guides.length > 1 ? ` (${guides.length})` : ""}</button>`
         : "";
       const discBadge = discLabel
         ? `<span class="tag tag-disc">💿 ${escHtml(discLabel)}</span>`
@@ -1457,6 +1462,7 @@
         </div>
         <div class="inline-row">
           ${docBtn}
+          ${guideBtn}
           <a class="btn btn-sm btn-ghost btn-dl-rel" href="${dlHref}" download>⬇ 下载</a>
         </div>
       `;
@@ -1464,11 +1470,18 @@
       if (docButton) {
         docButton.onclick = (ev) => {
           ev.stopPropagation();
-          openReleaseDocs(r);
+          openReleaseDocs(r, "docs");
+        };
+      }
+      const guideButton = div.querySelector(".btn-guide-rel");
+      if (guideButton) {
+        guideButton.onclick = (ev) => {
+          ev.stopPropagation();
+          openReleaseDocs(r, "guides");
         };
       }
       div.onclick = (ev) => {
-        if (ev.target.closest(".btn-dl-rel") || ev.target.closest(".btn-doc-rel")) return;
+        if (ev.target.closest(".btn-dl-rel") || ev.target.closest(".btn-doc-rel") || ev.target.closest(".btn-guide-rel")) return;
         state.selectedReleaseId = r.id;
         renderReleases();
         updateDownloadLink();
