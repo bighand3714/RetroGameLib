@@ -2647,52 +2647,57 @@ html, body {
   }
 }
 
-.detail-docs {
+.release-docs-card {
+  width: min(820px, 100%);
+  height: min(78vh, 720px);
+}
+.release-docs-tabs {
   display: flex;
-  flex-direction: column;
+  flex-wrap: wrap;
   gap: 6px;
+  margin-bottom: 8px;
 }
-.detail-doc {
+.release-doc-tab {
   border: 1px solid var(--border);
-  border-radius: 7px;
-  background: var(--surface-2);
-  overflow: hidden;
-}
-.detail-doc summary {
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  padding: 3px 10px;
+  font-size: 11px;
   cursor: pointer;
-  padding: 7px 10px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  font-size: 12px;
-  user-select: none;
 }
-.detail-doc summary > span:first-child {
-  font-weight: 600;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.release-doc-tab:hover {
+  color: var(--text);
+  border-color: var(--accent);
 }
-.detail-doc summary .muted {
-  flex: 0 0 auto;
-  font-size: 10px;
-  max-width: 55%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.release-doc-tab.active {
+  color: #ffd9c9;
+  border-color: var(--accent);
+  background: rgba(217, 119, 87, 0.16);
 }
-.detail-doc pre {
-  margin: 0;
-  padding: 9px 11px;
-  max-height: 280px;
+.release-docs-meta {
+  margin-bottom: 8px;
+  font-size: 11px;
+  color: var(--muted);
+}
+.release-docs-text {
+  flex: 1;
+  min-height: 0;
   overflow: auto;
-  border-top: 1px solid var(--border);
+  margin: 0;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: #14110f;
   white-space: pre-wrap;
   word-break: break-word;
   font-family: "Consolas", "Microsoft YaHei", monospace;
-  font-size: 11px;
-  line-height: 1.6;
+  font-size: 12px;
+  line-height: 1.7;
   color: var(--text);
+}
+@media (max-width: 700px) {
+  .release-docs-card {
+    height: min(86vh, 720px);
+  }
 }

@@ -163,14 +163,6 @@
               <div id="detail-releases" class="releases-list"></div>
             </div>
 
-            <div class="panel hidden" id="detail-docs-panel">
-              <div class="panel-head-row" style="margin-bottom:8px;">
-                <h3 style="margin:0;">汉化说明 / 附加文档</h3>
-                <span id="detail-docs-count" class="muted" style="font-size:11px;"></span>
-              </div>
-              <div id="detail-docs" class="detail-docs"></div>
-            </div>
-
             <div class="panel">
               <div class="panel-head-row" style="margin-bottom:10px;">
                 <h3 style="margin:0;">GameFAQs 数据总览</h3>
@@ -461,6 +453,25 @@
         </div>
         <div id="global-search-status" class="muted" style="font-size:12px; min-height:16px;">输入关键词开始搜索</div>
         <div id="global-search-results" class="global-search-results"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 单版本汉化说明弹窗 -->
+  <div id="release-docs-modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-backdrop" id="release-docs-backdrop"></div>
+    <div class="modal-card release-docs-card">
+      <div class="modal-head">
+        <div>
+          <h3 id="release-docs-title">汉化说明</h3>
+          <div id="release-docs-subtitle" class="muted" style="font-size:12px;"></div>
+        </div>
+        <button id="btn-close-release-docs" class="btn btn-ghost" type="button">关闭</button>
+      </div>
+      <div class="modal-body">
+        <div id="release-docs-tabs" class="release-docs-tabs"></div>
+        <div id="release-docs-meta" class="release-docs-meta"></div>
+        <pre id="release-docs-text" class="release-docs-text"></pre>
       </div>
     </div>
   </div>

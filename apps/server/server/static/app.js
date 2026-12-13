@@ -43,6 +43,8 @@
   let globalSearchSeq = 0;
   let globalSearchItems = [];
   let globalSearchActive = -1;
+  let activeReleaseDocs = [];
+  let activeReleaseDocIndex = 0;
 
   function getToken() {
     return (localStorage.getItem("retro_api_token") || "").trim();
@@ -1265,7 +1267,6 @@
     renderGameSettingsReleases(w);
 
     renderReleases();
-    renderDetailDocuments();
     renderDetailGfShowcase();
     renderMediaGallery();
     renderEditorsAndSaves();
@@ -1365,6 +1366,56 @@
     };
   }
 
+  function releaseDocSourceLabel(source) {
+    return source === "zip" ? "ZIP 内" : source === "store" ? "文档库" : "同目录";
+  }
+
+  function closeReleaseDocs() {
+    $("release-docs-modal")?.classList.add("hidden");
+  }
+
+  function renderReleaseDocsModal() {
+    const docs = activeReleaseDocs;
+    const doc = docs[activeReleaseDocIndex];
+    if (!doc) {
+      closeReleaseDocs();
+      return;
+    }
+    const tabs = $("release-docs-tabs");
+    if (tabs) {
+      if (docs.length > 1) {
+        tabs.classList.remove("hidden");
+        tabs.innerHTML = docs.map((item, idx) => `
+          <button type="button" class="release-doc-tab ${idx === activeReleaseDocIndex ? "active" : ""}" data-index="${idx}">${escHtml(item.name || `文档 ${idx + 1}`)}</button>
+        `).join("");
+        tabs.querySelectorAll(".release-doc-tab").forEach((btn) => {
+          btn.onclick = () => {
+            activeReleaseDocIndex = Number(btn.dataset.index) || 0;
+            renderReleaseDocsModal();
+          };
+        });
+      } else {
+        tabs.classList.add("hidden");
+        tabs.innerHTML = "";
+      }
+    }
+    $("release-docs-meta").textContent = `${releaseDocSourceLabel(doc.source)} · ${doc.name || "说明文档"}`;
+    const textEl = $("release-docs-text");
+    textEl.textContent = doc.text || "";
+    textEl.scrollTop = 0;
+  }
+
+  function openReleaseDocs(rel) {
+    const docs = (rel?.documents || []).filter((doc) => String(doc.text || "").trim());
+    if (!docs.length) return;
+    activeReleaseDocs = docs;
+    activeReleaseDocIndex = 0;
+    $("release-docs-title").textContent = "汉化说明 / 附加文档";
+    $("release-docs-subtitle").textContent = rel.file_name || "";
+    renderReleaseDocsModal();
+    $("release-docs-modal").classList.remove("hidden");
+  }
+
   function renderReleases() {
     const w = state.detailWork;
     const box = $("detail-releases");
@@ -1387,7 +1438,11 @@
       div.className = `release-item ${state.selectedReleaseId === r.id ? "active" : ""}`;
       const tags = nonDiscTags.join(" · ");
       const compCount = (r.companion_files || []).length;
+      const docs = (r.documents || []).filter((doc) => String(doc.text || "").trim());
       const dlHref = withTokenParam(`/api/v2/roms/${encodeURIComponent(r.id)}/download`);
+      const docBtn = docs.length
+        ? `<button class="btn btn-sm btn-ghost btn-doc-rel" type="button" title="查看汉化说明">📄 说明${docs.length > 1 ? ` (${docs.length})` : ""}</button>`
+        : "";
       const discBadge = discLabel
         ? `<span class="tag tag-disc">💿 ${escHtml(discLabel)}</span>`
         : (companionDiscList.length > 1 ? `<span class="tag tag-disc">💿 多碟合集 (${companionDiscList.length} 碟)</span>` : "");
@@ -1401,11 +1456,19 @@
           ${compNamesHtml}
         </div>
         <div class="inline-row">
+          ${docBtn}
           <a class="btn btn-sm btn-ghost btn-dl-rel" href="${dlHref}" download>⬇ 下载</a>
         </div>
       `;
+      const docButton = div.querySelector(".btn-doc-rel");
+      if (docButton) {
+        docButton.onclick = (ev) => {
+          ev.stopPropagation();
+          openReleaseDocs(r);
+        };
+      }
       div.onclick = (ev) => {
-        if (ev.target.closest(".btn-dl-rel")) return;
+        if (ev.target.closest(".btn-dl-rel") || ev.target.closest(".btn-doc-rel")) return;
         state.selectedReleaseId = r.id;
         renderReleases();
         updateDownloadLink();
@@ -1413,41 +1476,6 @@
       box.appendChild(div);
     });
     updateDownloadLink();
-  }
-
-  function renderDetailDocuments() {
-    const w = state.detailWork;
-    const panel = $("detail-docs-panel");
-    const box = $("detail-docs");
-    if (!panel || !box) return;
-    const docs = [];
-    const seen = new Set();
-    for (const rel of w?.releases || []) {
-      for (const doc of rel.documents || []) {
-        const text = String(doc.text || "");
-        if (!text) continue;
-        const key = `${doc.name || ""}\u0000${text.slice(0, 300)}`;
-        if (seen.has(key)) continue;
-        seen.add(key);
-        docs.push({ ...doc, release: rel.file_name || "" });
-      }
-    }
-    if (!docs.length) {
-      panel.classList.add("hidden");
-      box.innerHTML = "";
-      return;
-    }
-    panel.classList.remove("hidden");
-    $("detail-docs-count").textContent = `${docs.length} 份文档`;
-    box.innerHTML = docs.map((doc, idx) => `
-      <details class="detail-doc" ${idx === 0 ? "open" : ""}>
-        <summary>
-          <span>${escHtml(doc.name || "说明文档")}</span>
-          <span class="muted">${escHtml(doc.source === "zip" ? "ZIP 内" : doc.source === "store" ? "文档库" : "同目录")}${doc.release ? ` · ${escHtml(doc.release)}` : ""}</span>
-        </summary>
-        <pre>${escHtml(doc.text)}</pre>
-      </details>
-    `).join("");
   }
 
   function updateDownloadLink() {
@@ -6065,6 +6093,8 @@
   $("btn-global-search").onclick = openGlobalSearch;
   $("btn-close-global-search").onclick = closeGlobalSearch;
   $("global-search-backdrop").onclick = closeGlobalSearch;
+  $("btn-close-release-docs").onclick = closeReleaseDocs;
+  $("release-docs-backdrop").onclick = closeReleaseDocs;
   $("global-search-input").addEventListener("input", (e) => {
     const q = e.target.value;
     if (globalSearchTimer) clearTimeout(globalSearchTimer);
@@ -6110,6 +6140,8 @@
       openGlobalSearch();
     } else if (e.key === "Escape" && !$("global-search-modal").classList.contains("hidden")) {
       closeGlobalSearch();
+    } else if (e.key === "Escape" && !$("release-docs-modal").classList.contains("hidden")) {
+      closeReleaseDocs();
     }
   });
   $("btn-back").onclick = () => {
