@@ -139,12 +139,19 @@
             <div id="m-detail-gallery" class="m-gallery-grid"></div>
           </div>
 
-          <div id="m-gf-card" class="m-card hidden">
-            <div class="m-card-head">
-              <h3>GameFAQs 档案速览</h3>
-              <a id="m-gf-link" class="m-link-btn" href="#" target="_blank" rel="noopener">原站 ↗</a>
+          <div id="m-gf-card" class="m-card">
+            <div class="m-card-head" style="flex-wrap:wrap; gap:6px; align-items:flex-start;">
+              <div style="min-width:0; flex:1;">
+                <h3>GameFAQs 数据总览</h3>
+                <div id="m-gf-badge" class="m-muted" style="margin-top:2px;"></div>
+              </div>
+              <div class="m-inline-form" style="gap:8px; flex-shrink:0;">
+                <button id="m-btn-gf-bind-card" class="m-link-btn" type="button">绑定/更换</button>
+                <button id="m-btn-gf-unbind-card" class="m-link-btn hidden" type="button" style="color:#fca5a5;">解绑</button>
+                <a id="m-gf-link" class="m-link-btn hidden" href="#" target="_blank" rel="noopener">原站 ↗</a>
+              </div>
             </div>
-            <div id="m-gf-summary" class="m-gf-summary"></div>
+            <div id="m-gf-showcase" class="m-gf-showcase"></div>
           </div>
         </div>
       </section>
@@ -473,7 +480,10 @@
         <button class="m-close-btn" type="button" data-close="m-sheet-gf">关闭</button>
       </div>
       <div class="m-sheet-body">
-        <div id="m-gf-bind-hint" class="m-muted hidden" style="margin-bottom:6px;"></div>
+        <div id="m-gf-bind-row" class="m-inline-form hidden" style="justify-content:space-between; margin-bottom:6px;">
+          <span id="m-gf-bind-hint" class="m-muted"></span>
+          <button id="m-btn-gf-unbind-sheet" class="m-btn m-btn-danger m-btn-sm hidden" type="button">解除当前绑定</button>
+        </div>
         <div class="m-inline-form" style="margin-bottom:8px;">
           <input id="m-gf-q" class="m-input" type="search" placeholder="过滤标题..." />
           <label class="m-btn m-btn-ghost" style="cursor:pointer;">导入

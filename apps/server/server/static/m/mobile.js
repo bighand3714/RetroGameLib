@@ -284,9 +284,23 @@
   function fmtDate(raw) {
     const s = String(raw || "").trim();
     if (!s) return "";
-    const m = s.match(/^(\d{4})[-/]?(\d{2})?[-/]?(\d{2})?/);
-    if (!m) return s;
-    return [m[1], m[2], m[3]].filter(Boolean).join("-");
+    const m = s.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (m) {
+      if (m[2] === "00") return m[1];
+      if (m[3] === "00") return `${m[1]}-${m[2]}`;
+      return s;
+    }
+    const digits = s.replace(/\D/g, "");
+    if (digits.length >= 8) {
+      const y = digits.slice(0, 4);
+      const mo = digits.slice(4, 6);
+      const d = digits.slice(6, 8);
+      if (mo === "00") return y;
+      if (d === "00") return `${y}-${mo}`;
+      return `${y}-${mo}-${d}`;
+    }
+    if (digits.length === 6) return `${digits.slice(0, 4)}-${digits.slice(4, 6)}`;
+    return s;
   }
 
   function fmtRating10(raw) {
@@ -704,24 +718,747 @@
     });
   }
 
+  // ==================== GameFAQs 完整数据总览（与 PC 端展示页对齐） ====================
+  const AP_LIBRETRO_REPOS = {
+    nes: ["Nintendo_-_Nintendo_Entertainment_System", "Nintendo_-_Family_Computer_Disk_System"],
+    famicom: ["Nintendo_-_Nintendo_Entertainment_System", "Nintendo_-_Family_Computer_Disk_System"],
+    fc: ["Nintendo_-_Nintendo_Entertainment_System", "Nintendo_-_Family_Computer_Disk_System"],
+    fds: ["Nintendo_-_Family_Computer_Disk_System", "Nintendo_-_Nintendo_Entertainment_System"],
+    snes: ["Nintendo_-_Super_Nintendo_Entertainment_System"],
+    sfc: ["Nintendo_-_Super_Nintendo_Entertainment_System"],
+    gba: ["Nintendo_-_Game_Boy_Advance"],
+    gb: ["Nintendo_-_Game_Boy"],
+    gameboy: ["Nintendo_-_Game_Boy"],
+    gbc: ["Nintendo_-_Game_Boy_Color"],
+    nds: ["Nintendo_-_Nintendo_DS"],
+    ds: ["Nintendo_-_Nintendo_DS"],
+    "3ds": ["Nintendo_-_Nintendo_3DS"],
+    n3ds: ["Nintendo_-_Nintendo_3DS"],
+    n64: ["Nintendo_-_Nintendo_64"],
+    gc: ["Nintendo_-_GameCube"],
+    gamecube: ["Nintendo_-_GameCube"],
+    wii: ["Nintendo_-_Wii"],
+    wiiu: ["Nintendo_-_Wii_U"],
+    switch: ["Nintendo_-_Nintendo_Switch"],
+    ns: ["Nintendo_-_Nintendo_Switch"],
+    ps: ["Sony_-_PlayStation"],
+    ps1: ["Sony_-_PlayStation"],
+    psx: ["Sony_-_PlayStation"],
+    ps2: ["Sony_-_PlayStation_2"],
+    ps3: ["Sony_-_PlayStation_3"],
+    psp: ["Sony_-_PlayStation_Portable"],
+    vita: ["Sony_-_PlayStation_Vita"],
+    psvita: ["Sony_-_PlayStation_Vita"],
+    genesis: ["Sega_-_Mega_Drive_-_Genesis", "Sega_-_Mega-CD_-_Sega_CD"],
+    megadrive: ["Sega_-_Mega_Drive_-_Genesis", "Sega_-_Mega-CD_-_Sega_CD"],
+    md: ["Sega_-_Mega_Drive_-_Genesis", "Sega_-_Mega-CD_-_Sega_CD"],
+    segacd: ["Sega_-_Mega-CD_-_Sega_CD", "Sega_-_Mega_Drive_-_Genesis"],
+    "sega cd": ["Sega_-_Mega-CD_-_Sega_CD", "Sega_-_Mega_Drive_-_Genesis"],
+    saturn: ["Sega_-_Saturn"],
+    sat: ["Sega_-_Saturn"],
+    dreamcast: ["Sega_-_Dreamcast"],
+    dc: ["Sega_-_Dreamcast"],
+    "pc-engine cd": ["NEC_-_PC_Engine_CD_-_TurboGrafx-CD", "NEC_-_PC_Engine_-_TurboGrafx_16"],
+    pcecd: ["NEC_-_PC_Engine_CD_-_TurboGrafx-CD", "NEC_-_PC_Engine_-_TurboGrafx_16"],
+    pcengine: ["NEC_-_PC_Engine_-_TurboGrafx_16", "NEC_-_PC_Engine_CD_-_TurboGrafx-CD"],
+    pce: ["NEC_-_PC_Engine_-_TurboGrafx_16", "NEC_-_PC_Engine_CD_-_TurboGrafx-CD"],
+    tg16: ["NEC_-_PC_Engine_-_TurboGrafx_16", "NEC_-_PC_Engine_CD_-_TurboGrafx-CD"],
+    arcade: ["MAME"],
+    mame: ["MAME"],
+    fbneo: ["FBNeo_-_Arcade_Games", "MAME"],
+    neogeo: ["SNK_-_Neo_Geo"],
+    sms: ["Sega_-_Master_System_-_Mark_III"],
+    mastersystem: ["Sega_-_Master_System_-_Mark_III"],
+    gg: ["Sega_-_Game_Gear"],
+    gamegear: ["Sega_-_Game_Gear"],
+    msx: ["Microsoft_-_MSX"],
+    wonderswan: ["Bandai_-_WonderSwan"],
+    ws: ["Bandai_-_WonderSwan"],
+    wsc: ["Bandai_-_WonderSwan_Color"],
+    wonderswancolor: ["Bandai_-_WonderSwan_Color"],
+    ngpc: ["SNK_-_Neo_Geo_Pocket_Color"],
+    xbox: ["Microsoft_-_Xbox"],
+    xb: ["Microsoft_-_Xbox"],
+    x360: ["Microsoft_-_Xbox_360"],
+    dos: ["DOS"],
+  };
+  const apAutoResolvedKeys = new Set();
+
+  function apResolveLibretroRepos(platform) {
+    const key = String(platform || "").trim().toLowerCase();
+    if (!key) return [];
+    if (AP_LIBRETRO_REPOS[key]) return AP_LIBRETRO_REPOS[key];
+    for (const [k, repos] of Object.entries(AP_LIBRETRO_REPOS)) {
+      if (key.includes(k)) return repos;
+    }
+    return [];
+  }
+
+  function apBuildTitleVariants(raw) {
+    if (!raw) return [];
+    const base = String(raw).replace(/\s*[\(\[].*?[\)\]]\s*/g, " ").replace(/\s+/g, " ").trim();
+    if (!base) return [];
+    const seeds = [base];
+    if (base.includes(" & ")) seeds.push(base.replace(/ & /g, " and "));
+    if (base.includes(" and ")) seeds.push(base.replace(/ and /g, " & "));
+    const out = [];
+    for (const t of seeds) {
+      const hyphenTitle = t.replace(/:\s*/g, " - ");
+      const colonUnder = t.replace(/:\s*/g, "_ ");
+      for (const form of [hyphenTitle, t, colonUnder]) {
+        const cleanForm = form.replace(/\s+/g, " ").trim();
+        if (!cleanForm) continue;
+        if (/^The\s+/i.test(cleanForm)) {
+          const parts = cleanForm.split(" - ");
+          out.push(`${parts[0].slice(4).trim()}, The${parts.length > 1 ? ` - ${parts.slice(1).join(" - ")}` : ""}`);
+          out.push(`${cleanForm.slice(4).trim()}, The`);
+        } else if (/^A\s+/i.test(cleanForm)) {
+          const parts = cleanForm.split(" - ");
+          out.push(`${parts[0].slice(2).trim()}, A${parts.length > 1 ? ` - ${parts.slice(1).join(" - ")}` : ""}`);
+          out.push(`${cleanForm.slice(2).trim()}, A`);
+        }
+        out.push(cleanForm);
+        const camelSplit = cleanForm.replace(/([a-z])([A-Z])/g, "$1 $2");
+        if (camelSplit !== cleanForm) out.push(camelSplit);
+      }
+    }
+    return [...new Set(out.filter(Boolean))];
+  }
+
+  function apBuildLibretroUrls(platform, title, preferredRegion = "us") {
+    const repos = apResolveLibretroRepos(platform);
+    if (!repos.length || !title) return [];
+    const pref = String(preferredRegion || "us").toLowerCase();
+    const regionTags = (pref === "jp" || pref === "japan")
+      ? ["(Japan)", "(Japan, USA) (En,Ja)", "(Japan, USA)", "(World) (Ja)", "(World)", "(USA)", "(Europe)", ""]
+      : (pref === "eu" || pref === "europe"
+        ? ["(Europe)", "(USA, Europe)", "(World)", "(USA)", "(Japan)", ""]
+        : ["(USA)", "(USA, Europe)", "(Japan, USA) (En,Ja)", "(Japan, USA)", "(Europe)", "(Japan)", ""]);
+    const urls = [];
+    const seen = new Set();
+    for (const variant of apBuildTitleVariants(title)) {
+      const clean = variant.replace(/[&]/g, "_").replace(/[/\\:*?"<>|]/g, "_").replace(/\s+/g, " ").trim();
+      for (const repo of repos) {
+        for (const rTag of regionTags) {
+          const fn = encodeURIComponent(`${clean}${rTag ? ` ${rTag}` : ""}.png`);
+          const u = `https://cdn.jsdelivr.net/gh/libretro-thumbnails/${encodeURIComponent(repo)}@master/Named_Boxarts/${fn}`;
+          if (!seen.has(u)) {
+            seen.add(u);
+            urls.push(u);
+          }
+        }
+      }
+    }
+    return urls;
+  }
+
+  function getApCoverCandidates(ap, fallbackPlatform) {
+    const raw = [];
+    const pushUrl = (u) => {
+      const s = String(u || "").trim();
+      if (!s || s.includes("gamefaqs.gamespot.com")) return;
+      if (!raw.includes(s)) raw.push(s);
+    };
+    const covers = ap?.covers || {};
+    pushUrl(ap?.local_cover_url);
+    pushUrl(covers.jp);
+    pushUrl(ap?.cover_url);
+    pushUrl(ap?.cover_url_fallback);
+    pushUrl(covers.us);
+    pushUrl(covers.eu);
+
+    const plat = ap?.platform || fallbackPlatform || "";
+    const titles = ap?.titles || {};
+    if (titles.jp) apBuildLibretroUrls(plat, titles.jp, "jp").forEach(pushUrl);
+    if (titles.us) apBuildLibretroUrls(plat, titles.us, "us").forEach(pushUrl);
+    if (titles.eu) apBuildLibretroUrls(plat, titles.eu, "eu").forEach(pushUrl);
+    if (ap?.title) {
+      apBuildLibretroUrls(plat, ap.title, "jp").forEach(pushUrl);
+      apBuildLibretroUrls(plat, ap.title, "us").forEach(pushUrl);
+    }
+    return raw;
+  }
+
+  function adjustApRotatedImage(img) {
+    if (!img || !img.classList.contains("is-rotated-vertical")) return;
+    const box = img.parentElement;
+    if (!box) return;
+    const nw = img.naturalWidth || 0;
+    const nh = img.naturalHeight || 0;
+    if (!nw || !nh) return;
+    const innerW = Math.max(40, (box.clientWidth || 100) - 6);
+    const innerH = Math.max(40, (box.clientHeight || 130) - 6);
+    const scale = Math.min(innerW / nh, innerH / nw);
+    img.style.width = `${Math.floor(nw * scale)}px`;
+    img.style.height = `${Math.floor(nh * scale)}px`;
+    img.style.transform = "rotate(90deg)";
+    img.style.transformOrigin = "center center";
+  }
+
+  function renderApCardHtml(ap, fallbackPlatform) {
+    const cands = getApCoverCandidates(ap, fallbackPlatform);
+    const firstUrl = cands[0] || "";
+    const restUrls = cands.slice(1);
+    const title = ap?.title || "-";
+    const plat = ap?.platform || fallbackPlatform || "";
+    const href = ap?.url || (title && title !== "-" ? `https://gamefaqs.gamespot.com/search?game=${encodeURIComponent(title)}` : "#");
+    const regTag = ap?.covers?.jp ? "JP" : (plat ? String(plat).toUpperCase().slice(0, 8) : "");
+    const imgHtml = firstUrl
+      ? `<img class="ap-thumb" src="${escHtml(firstUrl)}" data-fallbacks='${escHtml(JSON.stringify(restUrls))}' alt="${escHtml(title)}" loading="lazy" referrerpolicy="no-referrer" /><div class="ap-thumb-fallback hidden">🎮</div><div class="ap-rot-badge hidden">🔄</div>`
+      : `<div class="ap-thumb-fallback">🎮</div>`;
+    return `
+      <a class="ap-card" href="${escHtml(href)}" target="_blank" rel="noopener">
+        <div class="ap-cover-box">
+          ${imgHtml}
+          ${regTag ? `<span class="ap-badge">${escHtml(regTag)}</span>` : ""}
+        </div>
+        <div class="ap-info">
+          <div class="ap-title">${escHtml(title)}</div>
+          <div class="ap-meta">${escHtml(plat || "GameFAQs ↗")}</div>
+        </div>
+      </a>
+    `;
+  }
+
+  function wireGfVisualInteractions(root) {
+    if (!root) return;
+    root.querySelectorAll("img[data-fallbacks]").forEach((img) => {
+      if (img.dataset.apWired) return;
+      img.dataset.apWired = "1";
+      const updateOrientation = () => {
+        const box = img.parentElement;
+        const rotBadge = box?.querySelector(".ap-rot-badge");
+        if (img.naturalWidth > 0 && img.naturalHeight > 0 && img.naturalWidth > img.naturalHeight * 1.05) {
+          img.classList.add("is-rotated-vertical");
+          if (rotBadge) rotBadge.classList.remove("hidden");
+          adjustApRotatedImage(img);
+        } else {
+          img.classList.remove("is-rotated-vertical");
+          if (rotBadge) rotBadge.classList.add("hidden");
+          img.style.width = "";
+          img.style.height = "";
+          img.style.transform = "";
+        }
+      };
+      if (img.complete && img.naturalWidth > 0) updateOrientation();
+      img.addEventListener("load", updateOrientation);
+      img.addEventListener("error", () => {
+        img.classList.remove("is-rotated-vertical");
+        img.style.width = "";
+        img.style.height = "";
+        img.style.transform = "";
+        const rotBadge = img.parentElement?.querySelector(".ap-rot-badge");
+        if (rotBadge) rotBadge.classList.add("hidden");
+        let queue = [];
+        try { queue = JSON.parse(img.dataset.fallbacks || "[]"); } catch (_) { queue = []; }
+        if (queue.length > 0) {
+          const next = queue.shift();
+          img.dataset.fallbacks = JSON.stringify(queue);
+          img.src = next;
+        } else {
+          img.classList.add("hidden");
+          const fb = img.parentElement?.querySelector(".ap-thumb-fallback");
+          if (fb) fb.classList.remove("hidden");
+        }
+      });
+    });
+
+    root.querySelectorAll(".gf-credit-toggle").forEach((btn) => {
+      if (btn.dataset.wired) return;
+      btn.dataset.wired = "1";
+      btn.addEventListener("click", () => {
+        const block = btn.closest(".gf-credit-plat");
+        const extraEl = block?.querySelector(".gf-credit-extra");
+        if (!extraEl) return;
+        const expanded = extraEl.classList.toggle("hidden") === false;
+        btn.textContent = expanded ? `▴ 收起其余 ${btn.dataset.extra || ""} 项` : `▾ 展开全部 ${btn.dataset.total || ""} 项职位（余 ${btn.dataset.extra || ""} 项）`;
+      });
+    });
+    root.querySelectorAll(".gf-extra-info-toggle").forEach((btn) => {
+      if (btn.dataset.wired) return;
+      btn.dataset.wired = "1";
+      btn.addEventListener("click", () => {
+        const box = btn.parentElement?.nextElementSibling;
+        if (!box) return;
+        const expanded = box.classList.toggle("hidden") === false;
+        btn.textContent = expanded ? "▴ 收起冷知识 / 台词 / 系列关联" : `▾ 展开冷知识 / 台词 / 系列关联 (${btn.dataset.count || 0})`;
+      });
+    });
+  }
+
+  function parseGfPctNum(val) {
+    if (val === null || val === undefined || val === "") return null;
+    const s = String(val).trim();
+    if (s.endsWith("%")) {
+      const n = parseFloat(s.slice(0, -1));
+      return Number.isFinite(n) ? n : null;
+    }
+    const n = Number(s);
+    if (!Number.isFinite(n)) return null;
+    return n <= 1 ? n * 100 : n;
+  }
+
+  function formatGfPct(val) {
+    const pct = parseGfPctNum(val);
+    if (pct === null) return "-";
+    return `${pct.toFixed(pct >= 10 || pct === 0 ? 1 : 2)}%`;
+  }
+
+  function renderGfBreakdownRows(obj, colorStyle = "") {
+    const entries = Object.entries(obj || {});
+    if (!entries.length) return `<div class="m-muted">暂无分布统计</div>`;
+    return entries.map(([label, val]) => {
+      const pctNum = parseGfPctNum(val);
+      const wPct = pctNum !== null ? Math.min(100, Math.max(0, pctNum)) : 0;
+      return `
+        <div class="m-bar-row">
+          <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${escHtml(label)}">${escHtml(label)}</span>
+          <div class="m-bar-track"><div class="m-bar-fill" style="width:${wPct.toFixed(2)}%;${colorStyle}"></div></div>
+          <span class="m-muted" style="text-align:right;">${escHtml(formatGfPct(val))}</span>
+        </div>
+      `;
+    }).join("");
+  }
+
+  function normGfCreditPlat(p) {
+    const s = String(p || "").trim().toLowerCase();
+    const map = {
+      fc: "nes", nes: "nes", famicom: "nes", fds: "nes",
+      sfc: "snes", snes: "snes",
+      arc: "arcade", arcade: "arcade",
+      gen: "genesis", md: "genesis", genesis: "genesis", megadrive: "genesis",
+      ps: "ps1", ps1: "ps1", psx: "ps1",
+      pce: "pce", tg16: "pce",
+      nds: "ds", ds: "ds",
+      sat: "saturn", saturn: "saturn",
+      dc: "dreamcast", dreamcast: "dreamcast",
+      gc: "gc", gamecube: "gc",
+    };
+    return map[s] || s;
+  }
+
+  function computeGfFirstReleaseSummary(g, sum, releases, otherPlats) {
+    const platRelDates = (releases || [])
+      .map((r) => ({ raw: String(r.release_date || ""), fmt: fmtDate(r.release_date), reg: r.region || "" }))
+      .filter((x) => /^\d{4}/.test(x.fmt))
+      .sort((a, b) => a.raw.localeCompare(b.raw));
+    const platFirst = platRelDates[0] || null;
+    const sumFirstFmt = fmtDate(sum.first_release);
+    const origObj = sum.original_first_release;
+    if (origObj?.date) {
+      const origFmt = fmtDate(origObj.date);
+      let s = `最初首发: ${origFmt}${origObj.platform ? ` (${origObj.platform})` : ""}`;
+      if (platFirst) s += ` · ${g.platform || "本平台"}首发: ${platFirst.fmt} (${platFirst.reg || "-"})`;
+      return s;
+    }
+    if (sumFirstFmt && platFirst && sumFirstFmt < platFirst.fmt) {
+      const origHint = (otherPlats || []).some((p) => /arcade|arc/i.test(p)) ? "街机/原版" : "跨平台原版";
+      return `最初首发(${origHint}): ${sumFirstFmt} (${sum.first_release_region || "-"}) · ${g.platform || "本平台"}首发: ${platFirst.fmt} (${platFirst.reg || "-"})`;
+    }
+    if (platFirst) {
+      const hasArcade = (otherPlats || []).some((p) => /arcade|arc/i.test(p));
+      return `${g.platform || "本平台"}首发: ${platFirst.fmt} (${platFirst.reg || "-"})${hasArcade ? " · 街机/原版另见下方平台" : ""}`;
+    }
+    return `首发: ${sumFirstFmt || "-"} (${sum.first_release_region || "-"})`;
+  }
+
+  async function resolveGamefaqsAlsoPlayingCovers(force = false) {
+    const w = state.detailWork;
+    const gfKey = w?.gamefaqs_key;
+    if (!gfKey || !w?.gamefaqs_data?.game) return;
+    const btn = $("m-btn-showcase-resolve-ap");
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = "解析 CDN 外链中...";
+    }
+    try {
+      const res = await api("/api/v2/gamefaqs/resolve-playing-covers", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          gf_key: gfKey,
+          download_remote: false,
+          persist: true,
+          verify_cdn: true,
+          force: Boolean(force),
+        }),
+      });
+      if (Array.isArray(res.items) && w.gamefaqs_data?.game) {
+        w.gamefaqs_data.game.also_playing = res.items;
+      }
+      renderDetailGf();
+      if (btn && $("m-btn-showcase-resolve-ap")) {
+        $("m-btn-showcase-resolve-ap").textContent = `✅ 外链 ${res.linked_count ?? 0} / 本地 ${res.cached_count ?? 0}`;
+      }
+    } catch (err) {
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = "🇯🇵 校准封面外链";
+      }
+      if (force) toast(`封面外链校准失败: ${err.message}`);
+    }
+  }
+
+  async function unbindGfFromDetail() {
+    const w = state.detailWork;
+    if (!w) return;
+    if (!confirm("确定解除当前作品的 GameFAQs 关联吗？")) return;
+    try {
+      await api("/api/v2/gamefaqs/bind", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "unbind", work_key: w.work_key }),
+      });
+      closeSheet("m-sheet-gf");
+      await openDetail(w.work_key);
+      toast("已解除 GameFAQs 关联");
+    } catch (e) {
+      toast("解绑失败：" + e.message, 3000);
+    }
+  }
+
   function renderDetailGf() {
     const w = state.detailWork;
     const card = $("m-gf-card");
-    const gf = w?.gamefaqs_data?.game;
-    if (!gf) {
-      card.classList.add("hidden");
+    const box = $("m-gf-showcase");
+    const badge = $("m-gf-badge");
+    const linkEl = $("m-gf-link");
+    const unbindBtn = $("m-btn-gf-unbind-card");
+    const bindBtn = $("m-btn-gf-bind-card");
+    if (!card || !box || !w) return;
+
+    card.classList.remove("hidden");
+    if (bindBtn) bindBtn.onclick = () => openGfAdmin(w.work_key);
+    if (unbindBtn) {
+      unbindBtn.classList.toggle("hidden", !w.gamefaqs_key);
+      unbindBtn.onclick = unbindGfFromDetail;
+    }
+
+    const gfObj = w.gamefaqs_data;
+    const g = gfObj?.game;
+    if (!g) {
+      if (badge) badge.textContent = "未关联";
+      if (linkEl) linkEl.classList.add("hidden");
+      const firstRel = (w.releases || [])[0] || {};
+      const q = (w.title_en || firstRel.clean_title_en || w.title_zh || "").trim();
+      const sHref = q ? `https://gamefaqs.gamespot.com/search?game=${encodeURIComponent(q)}` : "https://gamefaqs.gamespot.com/";
+      box.innerHTML = `
+        <div class="m-muted">当前作品尚未关联 GameFAQs JSON。可前往 GameFAQs 搜索直传或绑定本地已导入条目。</div>
+        <div class="m-inline-form" style="margin-top:8px;">
+          <a class="m-btn m-btn-ghost m-btn-sm" href="${escHtml(sHref)}" target="_blank" rel="noopener">🔍 去 GameFAQs 搜索 ↗</a>
+          <button id="m-btn-gf-empty-bind" class="m-btn m-btn-accent m-btn-sm" type="button">📘 选择已导入条目绑定</button>
+        </div>
+      `;
+      const eb = $("m-btn-gf-empty-bind");
+      if (eb) eb.onclick = () => openGfAdmin(w.work_key);
       return;
     }
-    card.classList.remove("hidden");
-    const url = w.gamefaqs_data?.header?.game_url || "#";
-    $("m-gf-link").href = url;
-    const stats = gf.community_stats || {};
-    $("m-gf-summary").innerHTML = `
-      <div><b>社区评分</b>：${stats.rating?.average ? `${stats.rating.average} / 5.0` : "-"}</div>
-      <div><b>Metacritic</b>：${stats.metascore ?? "-"}</div>
-      <div><b>难度</b>：${escHtml(stats.difficulty?.level || "-")}</div>
-      <div><b>通关时长</b>：${stats.length?.average_hours ? `${stats.length.average_hours}h` : "-"}</div>
+
+    const hdr = gfObj.header || {};
+    const sum = g.summary || {};
+    const stats = g.community_stats || {};
+    const curNorm = normGfCreditPlat(g.platform);
+    const allReleases = Array.isArray(g.release_data) ? g.release_data : [];
+    const platReleases = allReleases.filter((rel) => {
+      const p = rel?.canon_platform || rel?.platform;
+      return !p || !curNorm || normGfCreditPlat(p) === curNorm;
+    });
+
+    const platRelDates = platReleases
+      .map((r) => ({ raw: String(r.release_date || ""), fmt: fmtDate(r.release_date), reg: r.region || "" }))
+      .filter((x) => /^\d{4}/.test(x.fmt))
+      .sort((a, b) => a.raw.localeCompare(b.raw));
+    const platFirst = platRelDates[0] || null;
+    const datePart = platFirst
+      ? `${platFirst.fmt}${platFirst.reg ? ` (${platFirst.reg})` : ""}`
+      : (fmtDate(sum.first_release) ? `${fmtDate(sum.first_release)}${sum.first_release_region ? ` (${sum.first_release_region})` : ""}` : "");
+    if (badge) badge.textContent = `${g.platform || ""} · #${hdr.gamefaqs_id || "-"}${datePart ? ` · ${datePart}` : ""}`;
+
+    if (linkEl) {
+      if (hdr.game_url) {
+        linkEl.href = hdr.game_url;
+        linkEl.classList.remove("hidden");
+      } else {
+        linkEl.classList.add("hidden");
+      }
+    }
+
+    const rScore = stats.rating?.score ?? null;
+    const rPct = rScore != null ? Math.min(100, Math.max(0, Math.round((Number(rScore) / 5) * 100))) : 0;
+    const rVotes = stats.rating?.total_votes ?? stats.rating?.votes ?? null;
+    const diffLvl = stats.difficulty?.level ?? stats.difficulty?.score ?? stats.difficulty?.consensus ?? null;
+    const diffPct = typeof diffLvl === "number" ? Math.min(100, Math.max(0, Math.round((diffLvl / 5) * 100))) : 0;
+    const diffVotes = stats.difficulty?.total_votes ?? stats.difficulty?.votes ?? null;
+    const lenHours = stats.length?.hours ?? stats.length?.score ?? stats.length?.consensus ?? null;
+    const lenVotes = stats.length?.total_votes ?? stats.length?.votes ?? null;
+
+    const otherPlats = Array.isArray(g.other_platforms) ? g.other_platforms : [];
+    const alsoPlaying = Array.isArray(g.also_playing) ? g.also_playing : (Array.isArray(stats.also_playing) ? stats.also_playing : []);
+    const triviaEntries = Object.entries(g.trivia || {}).flatMap(([p, arr]) => (Array.isArray(arr) ? arr : []).map((it) => ({ plat: p, kind: "冷知识", ...it })));
+    const quoteEntries = Object.entries(g.quotes || {}).flatMap(([p, arr]) => (Array.isArray(arr) ? arr : []).map((it) => ({ plat: p, kind: "台词", ...it })));
+    const connEntries = Object.entries(g.connections || {}).flatMap(([p, arr]) => (Array.isArray(arr) ? arr : []).map((it) => ({ plat: p, kind: "关联", ...it })));
+    const triviaCnt = triviaEntries.length;
+    const quoteCnt = quoteEntries.length;
+    const connCnt = connEntries.length;
+
+    const ratingBreakdown = stats.rating?.breakdown || {};
+    const diffBreakdown = stats.difficulty?.breakdown || {};
+    const lenBreakdown = stats.length?.breakdown || {};
+    const ownBreakdown = stats.collection?.ownership?.breakdown || {};
+    const progBreakdown = stats.collection?.progress?.breakdown || {};
+
+    const akaChips = Object.entries(sum.also_known_as || {}).flatMap(([reg, arr]) =>
+      (Array.isArray(arr) ? arr : [arr]).filter(Boolean).map((name) => `<span class="m-raw-chip"><b>${escHtml(reg)}</b>: ${escHtml(name)}</span>`)
+    ).join("");
+
+    const GF_PLAT_DEFAULT_YEARS = {
+      arcade: 1978, pc: 1981, dos: 1981, c64: 1982, msx: 1983, nes: 1983, famicom: 1983, fds: 1986,
+      sms: 1985, pce: 1987, pcecd: 1988, genesis: 1988, md: 1988, gb: 1989, gg: 1990, snes: 1990, sfc: 1990,
+      neogeo: 1990, segacd: 1991, "3do": 1993, saturn: 1994, ps1: 1994, psx: 1994, virtualboy: 1995, n64: 1996,
+      gbc: 1998, dreamcast: 1998, ws: 1999, wsc: 2000, ps2: 2000, gba: 2001, gc: 2001, xbox: 2001,
+      ds: 2004, nds: 2004, psp: 2004, x360: 2005, xbox360: 2005, wii: 2006, ps3: 2006,
+      mobile: 2007, ios: 2007, android: 2008, "3ds": 2011, n3ds: 2011, vita: 2011, psvita: 2011,
+      wiiu: 2012, ps4: 2013, xboxone: 2013, xone: 2013, switch: 2017, ps5: 2020, xsx: 2020,
+    };
+    const resolveGfPlatNorm = (lbl) => {
+      const raw = String(lbl || "").trim().toLowerCase();
+      if (!raw) return "";
+      if (/virtual console.*wii\s*u|\bwii\s*u\b|\bwiiu\b/.test(raw)) return "wiiu";
+      if (/virtual console.*3ds|\bnintendo\s*3ds\b|\b3ds\b|\bn3ds\b/.test(raw)) return "n3ds";
+      if (/virtual console|\bwii\b/.test(raw)) return "wii";
+      if (/\bnintendo switch\b|\bswitch\b|\bns\b/.test(raw)) return "switch";
+      if (/\bgame boy advance\b|\bgba\b/.test(raw)) return "gba";
+      if (/\bgame boy color\b|\bgbc\b/.test(raw)) return "gbc";
+      if (/\bgame boy\b|\bgb\b/.test(raw)) return "gb";
+      if (/\bsuper nintendo\b|\bsuper famicom\b|\bsnes\b|\bsfc\b/.test(raw)) return "snes";
+      if (/\bnintendo 64\b|\bn64\b/.test(raw)) return "n64";
+      if (/\bgamecube\b|\bngc\b|\bgc\b/.test(raw)) return "gc";
+      if (/\bnintendo ds\b|\bnds\b|\bds\b/.test(raw)) return "ds";
+      if (/\bfamicom disk system\b|\bfds\b/.test(raw)) return "fds";
+      if (/\bfamicom\b|\bnes\b|\bfc\b/.test(raw)) return "nes";
+      if (/\bplaystation 5\b|\bps5\b/.test(raw)) return "ps5";
+      if (/\bplaystation 4\b|\bps4\b/.test(raw)) return "ps4";
+      if (/\bplaystation 3\b|\bps3\b/.test(raw)) return "ps3";
+      if (/\bplaystation 2\b|\bps2\b/.test(raw)) return "ps2";
+      if (/\bplaystation vita\b|\bps\s*vita\b|\bvita\b|\bpsv\b/.test(raw)) return "vita";
+      if (/\bplaystation portable\b|\bpsp\b/.test(raw)) return "psp";
+      if (/\bplaystation\b|\bps1\b|\bpsx\b|\bps\b/.test(raw)) return "ps1";
+      if (/\bxbox series\b|\bxsx\b/.test(raw)) return "xsx";
+      if (/\bxbox one\b|\bxboxone\b|\bxone\b/.test(raw)) return "xboxone";
+      if (/\bxbox 360\b|\bx360\b/.test(raw)) return "x360";
+      if (/\bsega saturn\b|\bsaturn\b|\bss\b/.test(raw)) return "saturn";
+      if (/\bdreamcast\b|\bdc\b/.test(raw)) return "dreamcast";
+      if (/\bsega cd\b|\bmega-?cd\b|\bsegacd\b/.test(raw)) return "segacd";
+      if (/\bturbografx-?cd\b|\bpc engine cd\b|\bpcecd\b/.test(raw)) return "pcecd";
+      if (/\bturbografx-?16\b|\bpc engine\b|\bpce\b|\btg16\b/.test(raw)) return "pce";
+      if (/\bsega master system\b|\bmaster system\b|\bsms\b/.test(raw)) return "sms";
+      if (/\bgame gear\b|\bgg\b/.test(raw)) return "gg";
+      if (/\bwonderswan color\b|\bwsc\b/.test(raw)) return "wsc";
+      if (/\bwonderswan\b|\bws\b/.test(raw)) return "ws";
+      if (/\bneo\s*geo\b|\bneogeo\b/.test(raw)) return "neogeo";
+      if (/\bwindows\b|\bpc\b|\bdos\b/.test(raw)) return "pc";
+      if (/\biphone\b|\bipad\b|\bios\b/.test(raw)) return "ios";
+      if (/\bandroid\b/.test(raw)) return "android";
+      return normGfCreditPlat(raw);
+    };
+
+    const platGameDateMap = new Map();
+    allReleases.forEach((rel) => {
+      const pn = resolveGfPlatNorm(rel?.canon_platform || rel?.platform);
+      const dt = fmtDate(rel?.release_date);
+      const ym = String(dt || "").match(/^(\d{4})(?:-(\d{2})-(\d{2}))?/);
+      if (pn && ym) {
+        const y = parseInt(ym[1], 10);
+        const dateKey = ym[2] && ym[3] ? `${ym[1]}-${ym[2]}-${ym[3]}` : `${ym[1]}-99-99`;
+        const prev = platGameDateMap.get(pn);
+        if (!prev || dateKey.localeCompare(prev.dateKey) < 0) platGameDateMap.set(pn, { year: y, dateKey });
+      }
+    });
+    const catalogYearMap = new Map();
+    (state.platforms || []).forEach((pl) => {
+      if (pl?.id && pl?.year) catalogYearMap.set(resolveGfPlatNorm(pl.id), Number(pl.year));
+      if (pl?.short && pl?.year) catalogYearMap.set(resolveGfPlatNorm(pl.short), Number(pl.year));
+    });
+    const sortedOtherPlats = [...otherPlats].map((p) => {
+      const pn = resolveGfPlatNorm(p);
+      const rec = platGameDateMap.get(pn) || null;
+      const hwY = catalogYearMap.get(pn) ?? GF_PLAT_DEFAULT_YEARS[pn] ?? 9999;
+      return { label: p, relYear: rec ? rec.year : null, relDateKey: rec ? rec.dateKey : "", hwYear: hwY };
+    }).sort((a, b) => {
+      const aHas = a.relYear !== null ? 0 : 1;
+      const bHas = b.relYear !== null ? 0 : 1;
+      if (aHas !== bHas) return aHas - bHas;
+      return aHas === 0 ? (a.relDateKey.localeCompare(b.relDateKey) || a.label.localeCompare(b.label)) : (a.hwYear - b.hwYear || a.label.localeCompare(b.label));
+    });
+    const otherPlatChips = sortedOtherPlats.length
+      ? sortedOtherPlats.map((it) => `<span class="gf-plat-pill">${escHtml(it.label)}${it.relYear ? `<span class="gf-plat-yr">${it.relYear}</span>` : ""}</span>`).join("")
+      : `<span class="m-muted">仅当前平台 / 暂无其他平台记录</span>`;
+
+    const firstRelSummary = computeGfFirstReleaseSummary(g, sum, platReleases, otherPlats);
+
+    const creditsObj = g.game_credits || {};
+    const origRawPlat = sum.original_first_release?.platform || "";
+    const hasArcadeHint = otherPlats.some((p) => /arcade|arc/i.test(p)) || Object.keys(creditsObj).some((k) => normGfCreditPlat(k) === "arcade");
+    const origNorm = origRawPlat ? normGfCreditPlat(origRawPlat) : (hasArcadeHint && curNorm !== "arcade" ? "arcade" : "");
+    const creditPlats = Object.keys(creditsObj).filter((cp) => {
+      const n = normGfCreditPlat(cp);
+      return n === curNorm || (origNorm && n === origNorm);
+    }).sort((a, b) => {
+      const na = normGfCreditPlat(a);
+      const nb = normGfCreditPlat(b);
+      const ra = na === curNorm ? 0 : (na === origNorm ? 1 : 2);
+      const rb = nb === curNorm ? 0 : (nb === origNorm ? 1 : 2);
+      return ra - rb || a.localeCompare(b);
+    });
+    const shownCreditCnt = creditPlats.reduce((acc, cp) => {
+      const roles = creditsObj[cp] || {};
+      return acc + Object.values(roles).reduce((a, b) => a + (Array.isArray(b) ? b.length : 0), 0);
+    }, 0);
+    const renderCreditRow = ([role, names]) => `
+      <div class="gf-credit-row">
+        <span class="gf-credit-role">${escHtml(role)}</span>
+        <span>${escHtml(names.join("、"))}</span>
+      </div>
     `;
+    const creditsHtml = creditPlats.length ? creditPlats.map((cp) => {
+      const roles = creditsObj[cp] || {};
+      const roleEntries = Object.entries(roles).filter(([, names]) => Array.isArray(names) && names.length);
+      if (!roleEntries.length) return "";
+      const headRoles = roleEntries.slice(0, 10);
+      const tailRoles = roleEntries.slice(10);
+      const n = normGfCreditPlat(cp);
+      const tagNote = n === curNorm ? " · 本平台" : (origNorm && n === origNorm ? " · 原版" : "");
+      return `
+        <div class="gf-credit-plat">
+          <div><span class="m-tag">${escHtml(cp)}${tagNote} (${roleEntries.length} 项)</span></div>
+          <div class="gf-credit-grid">${headRoles.map(renderCreditRow).join("")}</div>
+          ${tailRoles.length ? `
+            <div class="gf-credit-grid gf-credit-extra hidden">${tailRoles.map(renderCreditRow).join("")}</div>
+            <button type="button" class="m-btn m-btn-ghost m-btn-sm gf-credit-toggle" data-total="${roleEntries.length}" data-extra="${tailRoles.length}">▾ 展开全部 ${roleEntries.length} 项职位（余 ${tailRoles.length} 项）</button>
+          ` : ""}
+        </div>
+      `;
+    }).join("") : `<div class="m-muted">${Object.keys(creditsObj).length ? "暂无本平台或原版开发团队记录" : "暂无开发团队记录"}</div>`;
+
+    const relRows = platReleases.slice(0, 20).map((rel) => `
+      <tr>
+        <td>${escHtml(rel.title || "-")}</td>
+        <td>${escHtml(rel.region || "-")}</td>
+        <td>${escHtml(fmtDate(rel.release_date) || "-")}</td>
+        <td>${escHtml(rel.publisher || "-")}</td>
+        <td><code>${escHtml(rel.product_id || "-")}</code></td>
+        <td>${escHtml(rel.age_rating || "-")}</td>
+      </tr>
+    `).join("") || `<tr><td colspan="6" class="m-muted">当前平台暂无发行记录</td></tr>`;
+
+    const shownAp = alsoPlaying.slice(0, 10);
+    const apCardsHtml = shownAp.map((ap) => renderApCardHtml(ap, g.platform)).join("") || `<span class="m-muted">无推荐记录</span>`;
+
+    const extraLoreAll = [...triviaEntries, ...quoteEntries, ...connEntries];
+    const extraLoreHtml = extraLoreAll.length ? `
+      <div style="margin-top:6px;">
+        <button type="button" class="m-btn m-btn-ghost m-btn-sm gf-extra-info-toggle" data-count="${extraLoreAll.length}">▾ 展开冷知识 / 台词 / 系列关联 (${extraLoreAll.length})</button>
+      </div>
+      <div class="hidden" style="margin-top:8px;display:flex;flex-direction:column;gap:6px;">
+        ${extraLoreAll.slice(0, 20).map((it) => `
+          <div class="m-raw-syn-box">
+            <b>[${escHtml(it.kind)}${it.plat ? ` · ${escHtml(it.plat)}` : ""}]</b>
+            ${escHtml(it.content || it.text || it.title || JSON.stringify(it))}
+            ${it.contributor ? `<span class="m-muted"> — ${escHtml(it.contributor)}</span>` : ""}
+          </div>
+        `).join("")}
+      </div>
+    ` : "";
+
+    const hasLen = Object.keys(lenBreakdown).length > 0;
+    const hasOwn = Object.keys(ownBreakdown).length > 0;
+    const hasProg = Object.keys(progBreakdown).length > 0;
+    const esrbDesc = Array.isArray(sum.esrb_descriptors) && sum.esrb_descriptors.length ? sum.esrb_descriptors.join(", ") : "";
+
+    box.innerHTML = `
+      <div class="m-gf-kpi-2col">
+        <div class="m-raw-kpi-card">
+          <div class="m-raw-kpi-label">社区评分${stats.metascore != null ? ` · MC ${stats.metascore}` : ""}</div>
+          <div class="m-raw-kpi-val">${rScore != null ? `${rScore} / 5.0` : "-"}</div>
+          <div class="m-bar-track" style="margin-top:6px;"><div class="m-bar-fill" style="width:${rPct}%;"></div></div>
+          <div class="m-raw-kpi-sub">${rVotes ? `${rVotes} 人评分` : "暂无票数"}${stats.rating?.summary ? ` · ${escHtml(stats.rating.summary)}` : ""}</div>
+        </div>
+        <div class="m-raw-kpi-card">
+          <div class="m-raw-kpi-label">难度 &amp; 平均时长</div>
+          <div class="m-raw-kpi-val">${escHtml(stats.difficulty?.consensus || diffLvl || "-")} · ${lenHours != null ? `${lenHours}h` : "-"}</div>
+          ${diffPct ? `<div class="m-bar-track" style="margin-top:6px;"><div class="m-bar-fill" style="width:${diffPct}%;background:#f59e0b;"></div></div>` : ""}
+          <div class="m-raw-kpi-sub">${diffVotes ? `难度 ${diffVotes} 票` : ""}${lenVotes ? ` · 时长 ${lenVotes} 票` : ""}${!diffVotes && !lenVotes ? "暂无票数" : ""}</div>
+        </div>
+      </div>
+
+      <div class="m-raw-card">
+        <h4>玩家评分星级分布</h4>
+        ${renderGfBreakdownRows(ratingBreakdown)}
+      </div>
+
+      <div class="m-raw-card">
+        <h4>社区难度分布</h4>
+        ${renderGfBreakdownRows(diffBreakdown, "background:#38bdf8;")}
+      </div>
+
+      ${hasLen ? `<div class="m-raw-card"><h4>通关耗时分布 (Length)</h4>${renderGfBreakdownRows(lenBreakdown, "background:#34d399;")}</div>` : ""}
+      ${hasOwn ? `<div class="m-raw-card"><h4>收藏拥有分布 (Ownership)</h4>${renderGfBreakdownRows(ownBreakdown, "background:#a78bfa;")}</div>` : ""}
+      ${hasProg ? `<div class="m-raw-card"><h4>游玩进度分布 (Progress)</h4>${renderGfBreakdownRows(progBreakdown, "background:#34d399;")}</div>` : ""}
+
+      <div class="m-raw-card">
+        <h4>开发商与跨平台概况</h4>
+        <div class="m-raw-chips" style="margin-bottom:8px;">
+          <span class="m-raw-chip"><b>开发</b>: ${escHtml(sum.developer || "-")}</span>
+          <span class="m-raw-chip"><b>发行</b>: ${escHtml(sum.publisher || "-")}</span>
+          <span class="m-raw-chip"><b>类型</b>: ${escHtml([sum.genre?.main, sum.genre?.sub].filter(Boolean).join(" / ") || "-")}</span>
+          <span class="m-raw-chip"><b>系列</b>: ${escHtml(sum.franchise || "-")}</span>
+          <span class="m-raw-chip"><b>分级</b>: ${escHtml(sum.esrb_rating || sum.esrb || "-")}</span>
+          <span class="m-raw-chip"><b>MC 评分</b>: ${stats.metascore != null ? escHtml(String(stats.metascore)) : "-"}</span>
+          <span class="m-raw-chip"><b>GF 评分</b>: ${rScore != null ? `${escHtml(String(rScore))} / 5.0${rVotes ? ` (${rVotes}票)` : ""}` : "-"}</span>
+          ${(stats.rating?.rank || sum.rank) ? `<span class="m-raw-chip"><b>排名</b>: #${escHtml(String(stats.rating?.rank || sum.rank))}</span>` : ""}
+          ${esrbDesc ? `<span class="m-raw-chip"><b>分级说明</b>: ${escHtml(esrbDesc)}</span>` : ""}
+          ${(triviaCnt || quoteCnt || connCnt) ? `<span class="m-raw-chip"><b>扩展</b>: 冷知识 ${triviaCnt} · 台词 ${quoteCnt} · 关联 ${connCnt}</span>` : ""}
+        </div>
+        <div class="m-muted" style="margin-bottom:6px;"><b>首发与跨平台概况：</b>${escHtml(firstRelSummary)}</div>
+        <div class="gf-plat-strip"><span class="gf-plat-label">其他登录平台：</span>${otherPlatChips}</div>
+        ${akaChips ? `<div class="m-raw-chips" style="margin-top:6px;">${akaChips}</div>` : ""}
+        ${extraLoreHtml}
+      </div>
+
+      <div class="m-raw-card">
+        <h4>开发团队 Credits（共 ${shownCreditCnt} 项）</h4>
+        ${creditsHtml}
+      </div>
+
+      <div class="m-raw-card">
+        <h4>当前平台发行履历（${escHtml(g.platform || "-")} · 共 ${platReleases.length} 条${allReleases.length > platReleases.length ? ` / 全平台共 ${allReleases.length} 条` : ""}）</h4>
+        <div class="m-gf-table-wrap">
+          <table class="m-gf-table">
+            <thead><tr><th>版本标题</th><th>区域</th><th>发售日</th><th>发行商</th><th>编号</th><th>分级</th></tr></thead>
+            <tbody>${relRows}</tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="m-raw-card">
+        <div class="ap-header-row">
+          <h4 style="margin:0;">同好在玩 Also Playing（${alsoPlaying.length > shownAp.length ? `${shownAp.length}/${alsoPlaying.length}` : `${alsoPlaying.length} 项`}）</h4>
+          ${alsoPlaying.length && w.gamefaqs_key ? `<button id="m-btn-showcase-resolve-ap" class="m-btn m-btn-ghost m-btn-sm" type="button">🇯🇵 校准封面外链</button>` : ""}
+        </div>
+        ${alsoPlaying.length ? `<div class="ap-grid">${apCardsHtml}</div>` : apCardsHtml}
+      </div>
+    `;
+
+    wireGfVisualInteractions(box);
+    const apBtn = $("m-btn-showcase-resolve-ap");
+    if (apBtn) apBtn.onclick = () => resolveGamefaqsAlsoPlayingCovers(true);
+
+    const unresolvedAp = alsoPlaying.some((ap) => !ap?.ss_resolved && !ap?.local_cover_url && !ap?.cover_url);
+    const gfKey = w.gamefaqs_key;
+    if (gfKey && unresolvedAp && !apAutoResolvedKeys.has(gfKey)) {
+      apAutoResolvedKeys.add(gfKey);
+      resolveGamefaqsAlsoPlayingCovers(false);
+    }
   }
 
   // ==================== 4. 绑定 / 刮削 SS ====================
@@ -1614,9 +2351,16 @@
   async function openGfAdmin(bindWorkKey) {
     gfBindWorkKey = bindWorkKey || "";
     openSheet("m-sheet-gf");
+    const bindRow = $("m-gf-bind-row");
     const hint = $("m-gf-bind-hint");
-    hint.classList.toggle("hidden", !gfBindWorkKey);
-    if (gfBindWorkKey) hint.textContent = "点选条目将绑定到当前作品";
+    const unbindSheetBtn = $("m-btn-gf-unbind-sheet");
+    if (bindRow) bindRow.classList.toggle("hidden", !gfBindWorkKey);
+    if (hint && gfBindWorkKey) hint.textContent = "点选条目将绑定到当前作品";
+    if (unbindSheetBtn) {
+      const canUnbind = Boolean(gfBindWorkKey && state.detailWork?.gamefaqs_key);
+      unbindSheetBtn.classList.toggle("hidden", !canUnbind);
+      unbindSheetBtn.onclick = unbindGfFromDetail;
+    }
     $("m-gf-title").textContent = gfBindWorkKey ? "选择 GameFAQs 档案绑定" : "GameFAQs 档案";
     $("m-gf-list").innerHTML = '<div class="m-empty-tip">加载中…</div>';
     try {
@@ -1630,17 +2374,30 @@
 
   function renderGfList() {
     const q = (($("m-gf-q") || {}).value || "").trim().toLowerCase();
-    const list = gfEntries.filter((g) => !q || String(g.title || "").toLowerCase().includes(q));
+    const pid = gfBindWorkKey && state.detailWork ? state.detailWork.platform_id : "";
+    const curKey = gfBindWorkKey && state.detailWork ? state.detailWork.gamefaqs_key : "";
+    const list = gfEntries
+      .filter((g) => !q || String(g.title || "").toLowerCase().includes(q) || String(g.gamefaqs_id || "").includes(q))
+      .sort((a, b) => {
+        if (!pid) return 0;
+        const am = a.platform === pid ? 0 : 1;
+        const bm = b.platform === pid ? 0 : 1;
+        return am - bm || String(a.title || "").localeCompare(String(b.title || ""));
+      });
     const box = $("m-gf-list");
     if (!list.length) { box.innerHTML = '<div class="m-empty-tip">无匹配档案</div>'; return; }
-    box.innerHTML = list.slice(0, 120).map((g) => `
+    box.innerHTML = list.slice(0, 120).map((g) => {
+      const samePlat = pid && g.platform === pid;
+      const isCur = curKey && g.key === curKey;
+      return `
       <div class="m-fs-row">
         <div class="m-fs-main" data-gf-key="${escHtml(g.key)}">
-          <div class="m-fs-name">${escHtml(g.title || g.key)}</div>
+          <div class="m-fs-name">${samePlat ? '<span class="m-tag ok">同平台</span> ' : ""}${isCur ? '<span class="m-tag warn">当前</span> ' : ""}${escHtml(g.title || g.key)}</div>
           <div class="m-muted">${escHtml(g.platform_label || g.platform)} · #${escHtml(g.gamefaqs_id || "")}${g.bound ? " · 已绑定" : ""}${g.is_outdated ? " · 待更新" : ""}</div>
         </div>
         ${gfBindWorkKey ? "" : `<button class="m-btn m-btn-ghost m-btn-sm" type="button" data-gf-del="${escHtml(g.key)}">删除</button>`}
-      </div>`).join("");
+      </div>`;
+    }).join("");
     box.querySelectorAll("[data-gf-key]").forEach((el) => {
       el.onclick = () => gfBind(el.dataset.gfKey);
     });
