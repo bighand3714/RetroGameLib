@@ -1443,7 +1443,7 @@
       <details class="detail-doc" ${idx === 0 ? "open" : ""}>
         <summary>
           <span>${escHtml(doc.name || "说明文档")}</span>
-          <span class="muted">${escHtml(doc.source === "zip" ? "ZIP 内" : "同目录")}${doc.release ? ` · ${escHtml(doc.release)}` : ""}</span>
+          <span class="muted">${escHtml(doc.source === "zip" ? "ZIP 内" : doc.source === "store" ? "文档库" : "同目录")}${doc.release ? ` · ${escHtml(doc.release)}` : ""}</span>
         </summary>
         <pre>${escHtml(doc.text)}</pre>
       </details>

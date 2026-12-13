@@ -372,6 +372,11 @@ class ServerPaths:
         return self.data_root / "media"
 
     @property
+    def docs_dir(self) -> Path:
+        """ROM 说明文档库；不放在 ROM 根目录，保持 ROM 目录只有 ROM 文件。"""
+        return self.data_root / "docs"
+
+    @property
     def saves_dir(self) -> Path:
         return self.data_root / "saves"
 
@@ -409,6 +414,7 @@ class ServerPaths:
             self.gamefaqs_dir,
             self.also_playing_covers_dir,
             self.media_dir,
+            self.docs_dir,
             self.saves_dir,
             self.bios_dir,
             self.server_dir,

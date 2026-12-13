@@ -194,6 +194,32 @@ def _collect_release_documents(paths: ServerPaths, rel: Dict[str, Any]) -> List[
         seen.add(key)
         docs.append({"name": name, "source": source, "text": text})
 
+    # 优先读取 RetroGameLib/docs，按 ROM 相对路径镜像；ROM 目录可以保持只有 ROM。
+    try:
+        store_root = paths.docs_dir.resolve()
+        store_base = (paths.docs_dir / rel_path).resolve()
+        store_base.relative_to(store_root)
+    except (OSError, ValueError):
+        store_root = None
+        store_base = None
+    if store_root is not None and store_base is not None:
+        for doc_dir in (store_base, Path(str(store_base) + ".docs")):
+            if not doc_dir.is_dir():
+                continue
+            try:
+                candidates = sorted(
+                    (p for p in doc_dir.iterdir() if p.is_file() and p.suffix.lower() in _DOC_EXTS),
+                    key=lambda p: p.name.lower(),
+                )
+            except OSError:
+                continue
+            for doc in candidates:
+                add_doc(doc.name, "store", _read_document_file(doc))
+        for ext in sorted(_DOC_EXTS):
+            for doc in (store_base.with_suffix(ext), Path(str(store_base) + ext)):
+                if doc.is_file():
+                    add_doc(doc.name, "store", _read_document_file(doc))
+
     if rom_abs.suffix.lower() == ".zip":
         try:
             with zipfile.ZipFile(rom_abs, "r") as zf:
