@@ -39,6 +39,10 @@
   }
 
   const $ = (id) => document.getElementById(id);
+  let globalSearchTimer = null;
+  let globalSearchSeq = 0;
+  let globalSearchItems = [];
+  let globalSearchActive = -1;
 
   function getToken() {
     return (localStorage.getItem("retro_api_token") || "").trim();
@@ -193,6 +197,121 @@
 
   function displayTitle(w) {
     return w.title_zh || w.title_en || w.title_jp || w.work_key;
+  }
+
+  function openGlobalSearch() {
+    const modal = $("global-search-modal");
+    if (!modal) return;
+    modal.classList.remove("hidden");
+    globalSearchSeq += 1;
+    globalSearchItems = [];
+    globalSearchActive = -1;
+    if (globalSearchTimer) {
+      clearTimeout(globalSearchTimer);
+      globalSearchTimer = null;
+    }
+    const input = $("global-search-input");
+    input.value = "";
+    $("global-search-status").textContent = "输入关键词开始搜索";
+    $("global-search-results").innerHTML = "";
+    setTimeout(() => input.focus(), 0);
+  }
+
+  function closeGlobalSearch() {
+    $("global-search-modal")?.classList.add("hidden");
+    globalSearchSeq += 1;
+    if (globalSearchTimer) {
+      clearTimeout(globalSearchTimer);
+      globalSearchTimer = null;
+    }
+  }
+
+  function updateGlobalSearchActive() {
+    const rows = Array.from(document.querySelectorAll("#global-search-results .gs-result"));
+    rows.forEach((el, idx) => el.classList.toggle("active", idx === globalSearchActive));
+    const active = rows[globalSearchActive];
+    if (active) active.scrollIntoView({ block: "nearest" });
+  }
+
+  function renderGlobalSearchResults(data) {
+    const works = data.works || [];
+    globalSearchItems = works;
+    globalSearchActive = works.length ? 0 : -1;
+    const total = Number(data.total ?? works.length);
+    if (!works.length) {
+      $("global-search-status").textContent = `没有找到匹配的游戏（共 ${total} 个结果）`;
+      $("global-search-results").innerHTML = `<div class="gs-empty">试试更短的关键词，或输入英文名 / 日文名。</div>`;
+      return;
+    }
+    $("global-search-status").textContent = total > works.length
+      ? `找到 ${total} 个结果，显示前 ${works.length} 个`
+      : `找到 ${total} 个结果`;
+    $("global-search-results").innerHTML = works.map((w, idx) => {
+      const title = displayTitle(w);
+      const thumb = w.media_summary?.miximage ? withTokenParam(w.media_summary.miximage) : "";
+      const thumbStyle = thumb ? ` style="background-image:url('${escHtml(thumb)}')"` : "";
+      const thumbFallback = thumb ? "" : escHtml(w.platform_short || w.platform_id || "?");
+      const subParts = [];
+      if (w.title_en && w.title_en !== title) subParts.push(w.title_en);
+      if (w.title_jp && w.title_jp !== title && w.title_jp !== w.title_en) subParts.push(w.title_jp);
+      const meta = [w.platform_name || w.platform_id, w.developer, w.year ? String(w.year) : ""].filter(Boolean).join(" · ");
+      const subLine = subParts.join(" / ") || meta;
+      const dateText = w.release_date || (w.year ? String(w.year) : "");
+      return `
+        <div class="gs-result" data-index="${idx}" data-key="${escHtml(w.work_key)}">
+          <div class="gs-thumb"${thumbStyle}>${thumbFallback}</div>
+          <div class="gs-main">
+            <div class="gs-title">${escHtml(title)}</div>
+            <div class="gs-sub">${escHtml(subLine)}</div>
+            ${subParts.length ? `<div class="gs-sub">${escHtml(meta)}</div>` : ""}
+          </div>
+          <div class="gs-side">
+            <span class="gs-platform">${escHtml(w.platform_short || w.platform_id || "?")}</span>
+            <div>${escHtml(dateText || "—")}</div>
+          </div>
+        </div>
+      `;
+    }).join("");
+    updateGlobalSearchActive();
+  }
+
+  async function runGlobalSearch(query) {
+    const q = String(query || "").trim();
+    if (!q) {
+      globalSearchItems = [];
+      globalSearchActive = -1;
+      $("global-search-status").textContent = "输入关键词开始搜索";
+      $("global-search-results").innerHTML = "";
+      return;
+    }
+    const seq = ++globalSearchSeq;
+    $("global-search-status").textContent = "搜索中...";
+    try {
+      const data = await api(`/api/v2/search?q=${encodeURIComponent(q)}&limit=80`);
+      if (seq !== globalSearchSeq) return;
+      renderGlobalSearchResults(data);
+    } catch (err) {
+      if (seq !== globalSearchSeq) return;
+      globalSearchItems = [];
+      globalSearchActive = -1;
+      $("global-search-status").textContent = `搜索失败：${err.message}`;
+      $("global-search-results").innerHTML = "";
+    }
+  }
+
+  async function chooseGlobalSearchResult(index = globalSearchActive) {
+    const item = globalSearchItems[index];
+    if (!item) return;
+    closeGlobalSearch();
+    const platform = findPlatformById(item.platform_id);
+    try {
+      if (platform && state.currentPlatform?.id !== platform.id) {
+        await openPlatform(platform);
+      }
+      await openDetail(item.work_key);
+    } catch (err) {
+      alert(`打开游戏失败: ${err.message}`);
+    }
   }
 
   async function loadHealth() {
@@ -5907,6 +6026,56 @@
   };
   $("chk-show-empty").onchange = loadPlatforms;
   $("brand-home").onclick = () => showPage("systems");
+  $("btn-global-search").onclick = openGlobalSearch;
+  $("btn-close-global-search").onclick = closeGlobalSearch;
+  $("global-search-backdrop").onclick = closeGlobalSearch;
+  $("global-search-input").addEventListener("input", (e) => {
+    const q = e.target.value;
+    if (globalSearchTimer) clearTimeout(globalSearchTimer);
+    globalSearchTimer = setTimeout(() => runGlobalSearch(q), 170);
+  });
+  $("global-search-input").addEventListener("keydown", (e) => {
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      e.stopPropagation();
+      if (!globalSearchItems.length) return;
+      const delta = e.key === "ArrowDown" ? 1 : -1;
+      globalSearchActive = Math.max(0, Math.min(globalSearchItems.length - 1, globalSearchActive + delta));
+      updateGlobalSearchActive();
+    } else if (e.key === "Enter") {
+      e.preventDefault();
+      e.stopPropagation();
+      chooseGlobalSearchResult();
+    } else if (e.key === "Escape") {
+      e.preventDefault();
+      closeGlobalSearch();
+    }
+  });
+  $("global-search-results").addEventListener("click", (e) => {
+    const row = e.target.closest(".gs-result");
+    if (!row) return;
+    const idx = Number(row.dataset.index);
+    if (Number.isFinite(idx)) chooseGlobalSearchResult(idx);
+  });
+  $("global-search-results").addEventListener("mouseover", (e) => {
+    const row = e.target.closest(".gs-result");
+    if (!row) return;
+    const idx = Number(row.dataset.index);
+    if (Number.isFinite(idx) && idx !== globalSearchActive) {
+      globalSearchActive = idx;
+      updateGlobalSearchActive();
+    }
+  });
+  document.addEventListener("keydown", (e) => {
+    const tag = e.target?.tagName;
+    const editable = tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || e.target?.isContentEditable;
+    if (e.key === "/" && !editable && !e.ctrlKey && !e.metaKey && !e.altKey && $("global-search-modal").classList.contains("hidden")) {
+      e.preventDefault();
+      openGlobalSearch();
+    } else if (e.key === "Escape" && !$("global-search-modal").classList.contains("hidden")) {
+      closeGlobalSearch();
+    }
+  });
   $("btn-back").onclick = () => {
     if (state.page === "detail") showPage("gamelist");
     else showPage("systems");

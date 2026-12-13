@@ -19,6 +19,9 @@
         </div>
       </div>
       <div class="topbar-right">
+        <button id="btn-global-search" class="topbar-icon-btn" type="button" title="全局搜索游戏（/）" aria-label="全局搜索游戏">
+          <svg class="ico" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.2 4.2"/></svg>
+        </button>
         <span id="health-pill" class="pill">连接中...</span>
         <button id="btn-open-fs" class="btn btn-ghost" type="button">
           <svg class="ico" viewBox="0 0 24 24"><path d="M3 7a2 2 0 012-2h5l2 2h7a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2V7z"/></svg>
@@ -431,6 +434,29 @@
   </div>
 
   <!-- SS 配置与区域策略弹窗 -->
+  <!-- 全局游戏搜索 -->
+  <div id="global-search-modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-backdrop" id="global-search-backdrop"></div>
+    <div class="modal-card global-search-card">
+      <div class="modal-head">
+        <div>
+          <h3>全局游戏搜索</h3>
+          <div id="global-search-subtitle" class="muted" style="font-size:12px;">搜索全部平台的游戏，按标题、英文名、日文名或开发商匹配</div>
+        </div>
+        <button id="btn-close-global-search" class="btn btn-ghost" type="button">关闭</button>
+      </div>
+      <div class="modal-body">
+        <div class="global-search-input-wrap">
+          <svg class="ico" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.2 4.2"/></svg>
+          <input id="global-search-input" class="global-search-input" type="search" placeholder="输入游戏名，例如：超级马力欧、Rygar、MOTHER..." autocomplete="off" />
+          <kbd>Esc</kbd>
+        </div>
+        <div id="global-search-status" class="muted" style="font-size:12px; min-height:16px;">输入关键词开始搜索</div>
+        <div id="global-search-results" class="global-search-results"></div>
+      </div>
+    </div>
+  </div>
+
   <div id="ss-config-modal" class="modal hidden" role="dialog" aria-modal="true">
     <div class="modal-backdrop" id="ss-config-modal-backdrop"></div>
     <div class="modal-card modal-wide">

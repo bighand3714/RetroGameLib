@@ -1114,27 +1114,43 @@ def make_handler(ctx: ServerContext):
                 if not q:
                     return self._send_json({"ok": True, "total": 0, "works": []})
                 counts = ctx.db.platform_counts()
-                out: List[Dict[str, Any]] = []
+                matches: List[Dict[str, Any]] = []
                 for pid, c in counts.items():
                     if int(c.get("work_count") or 0) <= 0:
                         continue
                     for w in ctx.db.list_works(pid, q=q):
-                        out.append({
+                        matches.append({
                             "work_key": w.get("work_key"),
                             "platform_id": w.get("platform_id"),
+                            "platform_name": PLATFORM_CATALOG.get(pid, {}).get("name") or pid,
+                            "platform_short": PLATFORM_CATALOG.get(pid, {}).get("short") or pid,
                             "title_zh": w.get("title_zh"),
                             "title_en": w.get("title_en"),
                             "title_jp": w.get("title_jp"),
                             "year": w.get("year"),
+                            "release_date": w.get("release_date") or "",
                             "developer": w.get("developer"),
+                            "publisher": w.get("publisher"),
                             "bind_status": w.get("bind_status"),
                             "media_summary": w.get("media_summary") or {},
                         })
-                        if len(out) >= limit:
-                            break
-                    if len(out) >= limit:
-                        break
-                return self._send_json({"ok": True, "total": len(out), "works": out})
+                q_norm = q.casefold()
+
+                def _rank(item: Dict[str, Any]) -> tuple[int, str, str]:
+                    title = str(item.get("title_zh") or item.get("title_en") or item.get("title_jp") or "").casefold()
+                    if title == q_norm:
+                        pos = 0
+                    elif title.startswith(q_norm):
+                        pos = 1
+                    elif q_norm in title:
+                        pos = 2
+                    else:
+                        pos = 3
+                    return (pos, title, str(item.get("work_key") or ""))
+
+                matches.sort(key=_rank)
+                total = len(matches)
+                return self._send_json({"ok": True, "total": total, "works": matches[:limit]})
 
             if path.startswith("/api/v2/platforms/") and path.endswith("/works"):
                 if not self._check_auth(False):
