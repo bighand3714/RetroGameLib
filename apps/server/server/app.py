@@ -215,6 +215,24 @@ def _collect_release_documents(paths: ServerPaths, rel: Dict[str, Any]) -> List[
                 continue
             for doc in candidates:
                 add_doc(doc.name, "store", _read_document_file(doc))
+        # 单文件形式：<ROM完整文件名>.<自定义标签>.txt / .md / .nfo
+        store_parent = store_base.parent
+        rom_filename = store_base.name
+        if store_parent.is_dir():
+            try:
+                prefixed = sorted(
+                    (
+                        p for p in store_parent.iterdir()
+                        if p.is_file()
+                        and p.suffix.lower() in _DOC_EXTS
+                        and p.name.lower().startswith(rom_filename.lower() + ".")
+                    ),
+                    key=lambda p: p.name.lower(),
+                )
+            except OSError:
+                prefixed = []
+            for doc in prefixed:
+                add_doc(doc.name, "store", _read_document_file(doc))
         for ext in sorted(_DOC_EXTS):
             for doc in (store_base.with_suffix(ext), Path(str(store_base) + ext)):
                 if doc.is_file():
