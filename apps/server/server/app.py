@@ -96,6 +96,7 @@ from server.scanner import (
     scrape_first_per_platform,
     scrape_platform_unbound,
     scrape_single_work,
+    decode_zip_filename,
     _format_release_date,
 )
 from server.ss_client import ScreenScraperService, build_romnom_candidates
@@ -114,6 +115,138 @@ QUICK_SCRAPE_MEDIA_TYPES = (
     "support",
 )
 QUICK_SCRAPE_REGIONS = ("jp", "en", "us", "eu", "wor")
+
+_DOC_EXTS = {".txt", ".md", ".nfo"}
+_DOC_HINTS = ("汉化", "汉化说明", "说明", "翻译", "中文", "补丁", "readme", "read me", "changelog")
+_DOC_MAX_BYTES = 512 * 1024
+_DOC_MAX_CHARS = 120000
+_DOC_MAX_COUNT = 20
+
+
+def _decode_document_bytes(raw: bytes) -> str:
+    text = ""
+    for enc in ("utf-8-sig", "utf-8", "gb18030", "big5"):
+        try:
+            text = raw.decode(enc)
+            break
+        except UnicodeDecodeError:
+            continue
+    if not text:
+        text = raw.decode("utf-8", errors="replace")
+    text = text.replace("\x00", "")
+    text = "".join(ch for ch in text if ch in "\n\r\t" or ord(ch) >= 32)
+    if len(text) > _DOC_MAX_CHARS:
+        text = text[:_DOC_MAX_CHARS] + "\n\n…（内容已截断）"
+    return text.strip()
+
+
+def _read_document_file(path: Path) -> str:
+    try:
+        with open(path, "rb") as fh:
+            raw = fh.read(_DOC_MAX_BYTES + 1)
+        if len(raw) > _DOC_MAX_BYTES:
+            raw = raw[:_DOC_MAX_BYTES]
+        return _decode_document_bytes(raw)
+    except OSError:
+        return ""
+
+
+def _is_document_name(name: str) -> bool:
+    low = name.lower()
+    if low.startswith("__macosx/") or low.endswith("/"):
+        return False
+    return Path(low).suffix in _DOC_EXTS
+
+
+def _document_matches_rom(doc: Path, rom_stem: str, single_rom_in_dir: bool) -> bool:
+    stem = doc.stem
+    if stem == rom_stem or stem.startswith(rom_stem + "."):
+        return True
+    for sep in (" ", "(", "[", "."):
+        if rom_stem.startswith(stem + sep):
+            return True
+    low = stem.lower()
+    return single_rom_in_dir and any(h in low for h in _DOC_HINTS)
+
+
+def _collect_release_documents(paths: ServerPaths, rel: Dict[str, Any]) -> List[Dict[str, Any]]:
+    rel_path = str(rel.get("rel_path") or "").strip()
+    if not rel_path:
+        return []
+    try:
+        root = paths.roms_root.resolve()
+        rom_abs = (paths.roms_root / rel_path).resolve()
+        rom_abs.relative_to(root)
+    except (OSError, ValueError):
+        return []
+    if not rom_abs.is_file():
+        return []
+
+    docs: List[Dict[str, Any]] = []
+    seen: set[tuple[str, str]] = set()
+
+    def add_doc(name: str, source: str, text: str) -> None:
+        if not text or len(docs) >= _DOC_MAX_COUNT:
+            return
+        key = (name, text[:200])
+        if key in seen:
+            return
+        seen.add(key)
+        docs.append({"name": name, "source": source, "text": text})
+
+    if rom_abs.suffix.lower() == ".zip":
+        try:
+            with zipfile.ZipFile(rom_abs, "r") as zf:
+                for info in zf.infolist():
+                    if len(docs) >= _DOC_MAX_COUNT:
+                        break
+                    name = decode_zip_filename(info.filename)
+                    if not _is_document_name(name) or info.file_size > _DOC_MAX_BYTES:
+                        continue
+                    try:
+                        with zf.open(info, "r") as fh:
+                            raw = fh.read(_DOC_MAX_BYTES + 1)
+                    except (OSError, RuntimeError):
+                        continue
+                    add_doc(Path(name).name, "zip", _decode_document_bytes(raw[:_DOC_MAX_BYTES]))
+        except (OSError, zipfile.BadZipFile):
+            pass
+
+    parent = rom_abs.parent
+    dirs = [parent]
+    docs_dir = parent / "docs"
+    if docs_dir.is_dir():
+        dirs.append(docs_dir)
+    try:
+        sibling_files = [p for p in parent.iterdir() if p.is_file()]
+    except OSError:
+        sibling_files = []
+    non_doc_files = [
+        p for p in sibling_files
+        if p.suffix.lower() not in _DOC_EXTS and p.suffix.lower() not in (".jpg", ".jpeg", ".png", ".webp")
+    ]
+    single_rom_in_dir = len(non_doc_files) <= 1
+
+    for doc_dir in dirs:
+        try:
+            candidates = sorted(
+                (p for p in doc_dir.iterdir() if p.is_file() and p.suffix.lower() in _DOC_EXTS),
+                key=lambda p: p.name.lower(),
+            )
+        except OSError:
+            continue
+        for doc in candidates:
+            if len(docs) >= _DOC_MAX_COUNT:
+                break
+            if not _document_matches_rom(doc, rom_abs.stem, single_rom_in_dir):
+                continue
+            add_doc(doc.name, "sidecar", _read_document_file(doc))
+    return docs
+
+
+def _enrich_work_documents(paths: ServerPaths, work: Dict[str, Any]) -> None:
+    for rel in work.get("releases") or []:
+        rel["documents"] = _collect_release_documents(paths, rel)
 
 
 class RetroThreadingHTTPServer(ThreadingHTTPServer):
@@ -1210,6 +1343,7 @@ def make_handler(ctx: ServerContext):
                 work = ctx.db.get_work(work_key)
                 if not work:
                     return self._send_error_json("Work not found", 404)
+                _enrich_work_documents(ctx.paths, work)
                 # 附上原始 SS metadata 与关联 GameFAQs 详情供展示页查验
                 if work.get("ss_game_id"):
                     meta_file = ctx.paths.media_dir / work["platform_id"] / work["ss_game_id"] / "metadata.json"

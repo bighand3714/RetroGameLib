@@ -1265,6 +1265,7 @@
     renderGameSettingsReleases(w);
 
     renderReleases();
+    renderDetailDocuments();
     renderDetailGfShowcase();
     renderMediaGallery();
     renderEditorsAndSaves();
@@ -1412,6 +1413,41 @@
       box.appendChild(div);
     });
     updateDownloadLink();
+  }
+
+  function renderDetailDocuments() {
+    const w = state.detailWork;
+    const panel = $("detail-docs-panel");
+    const box = $("detail-docs");
+    if (!panel || !box) return;
+    const docs = [];
+    const seen = new Set();
+    for (const rel of w?.releases || []) {
+      for (const doc of rel.documents || []) {
+        const text = String(doc.text || "");
+        if (!text) continue;
+        const key = `${doc.name || ""}\u0000${text.slice(0, 300)}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        docs.push({ ...doc, release: rel.file_name || "" });
+      }
+    }
+    if (!docs.length) {
+      panel.classList.add("hidden");
+      box.innerHTML = "";
+      return;
+    }
+    panel.classList.remove("hidden");
+    $("detail-docs-count").textContent = `${docs.length} 份文档`;
+    box.innerHTML = docs.map((doc, idx) => `
+      <details class="detail-doc" ${idx === 0 ? "open" : ""}>
+        <summary>
+          <span>${escHtml(doc.name || "说明文档")}</span>
+          <span class="muted">${escHtml(doc.source === "zip" ? "ZIP 内" : "同目录")}${doc.release ? ` · ${escHtml(doc.release)}` : ""}</span>
+        </summary>
+        <pre>${escHtml(doc.text)}</pre>
+      </details>
+    `).join("");
   }
 
   function updateDownloadLink() {

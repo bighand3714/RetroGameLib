@@ -2646,3 +2646,53 @@ html, body {
     display: none;
   }
 }
+
+.detail-docs {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.detail-doc {
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--surface-2);
+  overflow: hidden;
+}
+.detail-doc summary {
+  cursor: pointer;
+  padding: 7px 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 12px;
+  user-select: none;
+}
+.detail-doc summary > span:first-child {
+  font-weight: 600;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.detail-doc summary .muted {
+  flex: 0 0 auto;
+  font-size: 10px;
+  max-width: 55%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.detail-doc pre {
+  margin: 0;
+  padding: 9px 11px;
+  max-height: 280px;
+  overflow: auto;
+  border-top: 1px solid var(--border);
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-family: "Consolas", "Microsoft YaHei", monospace;
+  font-size: 11px;
+  line-height: 1.6;
+  color: var(--text);
+}
