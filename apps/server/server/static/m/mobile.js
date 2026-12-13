@@ -24,6 +24,181 @@
   let tasksTab = "jobs"; // jobs | logs
   let tasksTimer = null;
 
+  // 导航历史 / 手势
+  let navReady = false;
+  let suppressPush = false;
+
+  function routeState() {
+    return {
+      view: state.view,
+      pid: state.currentPlatform ? state.currentPlatform.id : "",
+      workKey: state.detailWork ? state.detailWork.work_key : "",
+    };
+  }
+
+  function pushRoute() {
+    if (!navReady || suppressPush) return;
+    try { history.pushState(routeState(), "", hashFor(routeState())); } catch (e) {}
+  }
+
+  function hashFor(st) {
+    if (st.view === "detail" && st.workKey) return "#/w/" + encodeURIComponent(st.workKey);
+    if (st.view === "gamelist" && st.pid) return "#/p/" + encodeURIComponent(st.pid);
+    if (st.view === "search") return "#/search";
+    if (st.view === "files") return "#/files";
+    if (st.view === "tasks") return "#/tasks";
+    return "#/";
+  }
+
+  function parseHash() {
+    const h = (location.hash || "").replace(/^#/, "");
+    if (h.startsWith("/w/")) return { view: "detail", workKey: decodeURIComponent(h.slice(3)) };
+    if (h.startsWith("/p/")) return { view: "gamelist", pid: decodeURIComponent(h.slice(3)) };
+    if (h === "/search") return { view: "search" };
+    if (h === "/files") return { view: "files" };
+    if (h === "/tasks") return { view: "tasks" };
+    return null;
+  }
+
+  function findPlatformById(pid) {
+    return state.platforms.find((p) => p.id === pid) || null;
+  }
+
+  async function restoreRoute(st) {
+    const view = (st && st.view) || "platforms";
+    suppressPush = true;
+    try {
+      if (view === "detail" && st.workKey) { await openDetail(st.workKey); return; }
+      if (view === "gamelist" && st.pid) {
+        const p = findPlatformById(st.pid);
+        if (p) { await openPlatform(p); return; }
+      }
+      if (view === "search") { showView("search"); return; }
+      if (view === "files") { showView("files"); loadFsDir(); return; }
+      if (view === "tasks") { showView("tasks"); loadTasks(); return; }
+      showView("platforms");
+    } finally {
+      suppressPush = false;
+    }
+  }
+
+  function anySheetOpen() {
+    return !!document.querySelector(".m-sheet:not(.hidden)");
+  }
+
+  function goBack() {
+    if (anySheetOpen()) {
+      document.querySelectorAll(".m-sheet:not(.hidden)").forEach((s) => s.classList.add("hidden"));
+      return;
+    }
+    if (history.length > 1) history.back();
+  }
+
+  // 右滑返回（仅左边缘起手）
+  let swipeTracking = false;
+  let swipeStartX = 0;
+  let swipeStartY = 0;
+  document.addEventListener("touchstart", (e) => {
+    if (e.touches.length !== 1 || anySheetOpen()) { swipeTracking = false; return; }
+    const t = e.touches[0];
+    swipeTracking = t.clientX < 28;
+    swipeStartX = t.clientX;
+    swipeStartY = t.clientY;
+  }, { passive: true });
+  document.addEventListener("touchend", (e) => {
+    if (!swipeTracking) return;
+    swipeTracking = false;
+    const t = e.changedTouches[0];
+    const dx = t.clientX - swipeStartX;
+    const dy = Math.abs(t.clientY - swipeStartY);
+    if (dx > 70 && dy < 60) goBack();
+  }, { passive: true });
+
+  window.addEventListener("popstate", (e) => {
+    restoreRoute(e.state || { view: "platforms" });
+  });
+
+  // 下拉刷新
+  let pullTracking = false;
+  let pullStartY = 0;
+  let pullDist = 0;
+  let pullRefreshing = false;
+  const PULL_THRESHOLD = 70;
+  function setPull(d, text) {
+    const el = $("m-pull");
+    if (!el) return;
+    el.classList.add("active");
+    el.style.transform = `translate(-50%, ${d}px)`;
+    el.style.opacity = d > 4 ? "1" : "0";
+    $("m-pull-text").textContent = text;
+  }
+  function hidePull() {
+    const el = $("m-pull");
+    if (!el) return;
+    el.classList.remove("active");
+    el.style.transform = "translate(-50%, -60px)";
+    el.style.opacity = "0";
+  }
+  document.addEventListener("touchstart", (e) => {
+    if (pullRefreshing || anySheetOpen() || e.touches.length !== 1 || window.scrollY > 0) {
+      pullTracking = false;
+      return;
+    }
+    pullTracking = true;
+    pullStartY = e.touches[0].clientY;
+    pullDist = 0;
+  }, { passive: true });
+  document.addEventListener("touchmove", (e) => {
+    if (!pullTracking) return;
+    const dy = e.touches[0].clientY - pullStartY;
+    if (dy <= 0) {
+      pullDist = 0;
+      hidePull();
+      return;
+    }
+    pullDist = Math.min(110, dy * 0.6);
+    if (pullDist > 6) {
+      e.preventDefault();
+      setPull(pullDist, pullDist >= PULL_THRESHOLD ? "释放刷新" : "下拉刷新");
+    }
+  }, { passive: false });
+  document.addEventListener("touchend", async () => {
+    if (!pullTracking) return;
+    pullTracking = false;
+    if (pullDist >= PULL_THRESHOLD) {
+      pullRefreshing = true;
+      setPull(46, "刷新中…");
+      try {
+        await refreshCurrentView();
+      } finally {
+        pullRefreshing = false;
+        hidePull();
+      }
+    } else {
+      hidePull();
+    }
+  });
+
+  async function refreshCurrentView() {
+    const prev = suppressPush;
+    suppressPush = true;
+    try {
+      if (state.view === "platforms") await loadPlatforms();
+      else if (state.view === "gamelist") await fetchWorks();
+      else if (state.view === "detail" && state.detailWork) await openDetail(state.detailWork.work_key);
+      else if (state.view === "search") {
+        const q = $("m-global-q").value.trim();
+        if (q) runGlobalSearch();
+      } else if (state.view === "files") await loadFsDir();
+      else if (state.view === "tasks") await loadTasks();
+      toast("已刷新");
+    } catch (e) {
+      toast("刷新失败：" + e.message);
+    } finally {
+      suppressPush = prev;
+    }
+  }
+
   function getToken() {
     return (localStorage.getItem("retro_api_token") || "").trim();
   }
@@ -156,6 +331,7 @@
 
     updateHeader();
     window.scrollTo({ top: 0, behavior: "instant" });
+    pushRoute();
   }
 
   function updateHeader() {
@@ -1018,6 +1194,10 @@
   // ==================== 事件绑定 ====================
   $("m-btn-back").onclick = () => {
     stopDetailVideo();
+    if (history.length > 1) {
+      history.back();
+      return;
+    }
     if (state.view === "detail") {
       if (state.prevTab === "search") showView("search");
       else showView("gamelist");
@@ -1651,5 +1831,17 @@
   });
 
   loadHealth();
-  loadPlatforms();
+  (async () => {
+    try {
+      await loadPlatforms();
+    } catch (_) {}
+    navReady = true;
+    const initial = parseHash();
+    try {
+      if (initial) {
+        await restoreRoute(initial);
+      }
+      history.replaceState(routeState(), "", hashFor(routeState()));
+    } catch (e) {}
+  })();
 })();

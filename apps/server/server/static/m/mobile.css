@@ -781,3 +781,27 @@ html, body {
   word-break: break-all;
   color: #d8d2ca;
 }
+
+/* 下拉刷新指示灯 */
+.m-pull {
+  position: fixed;
+  top: 0;
+  left: 50%;
+  transform: translate(-50%, -60px);
+  opacity: 0;
+  z-index: 60;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 14px;
+  border-radius: 0 0 12px 12px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-top: 0;
+  color: var(--muted);
+  font-size: 12px;
+  pointer-events: none;
+  transition: opacity .15s ease, transform .15s ease;
+}
+.m-pull.active { opacity: 1; }
+.m-pull-spin { display: inline-block; font-size: 13px; }
