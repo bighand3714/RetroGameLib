@@ -924,13 +924,20 @@
               <button class="btn btn-sm asset-mode-btn" data-mode="upload" type="button">⬆ 本地上传/替换</button>
             </div>
           </div>
+          <div class="inline-row" id="asset-append-wrap" style="margin:2px 0 8px; gap:10px;">
+            <label class="toggle-inline">
+              <input id="asset-append-mode" type="checkbox" />
+              <span>➕ 追加为新图（多图，不覆盖已有）</span>
+            </label>
+            <span class="muted" style="font-size:11px;">适用于光盘/卡带等多图类型</span>
+          </div>
 
           <div id="asset-pane-upload" class="asset-pane hidden">
             <div class="asset-upload-row">
               <input id="asset-upload-file" class="input" type="file" />
               <button id="btn-upload-asset" class="btn btn-blue" type="button">确认上传并写入此槽位</button>
             </div>
-            <div id="asset-upload-hint" class="muted" style="font-size:11px;margin-top:6px;">上传后将保存至当前所选区域，自动刷新 metadata.json 与 Miximage 缓存。</div>
+            <div id="asset-upload-hint" class="muted" style="font-size:11px;margin-top:6px;">上传后将保存至当前所选区域，自动刷新 metadata.json 与 Miximage 缓存；勾选“追加为新图”可连续添加多张光盘/卡带图。</div>
           </div>
 
           <div id="asset-pane-borrow" class="asset-pane">

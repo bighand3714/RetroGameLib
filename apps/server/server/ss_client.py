@@ -1052,6 +1052,7 @@ class ScreenScraperService:
         filename: str,
         content: bytes,
         borrowed_from: str = "",
+        append: bool = False,
     ) -> Dict[str, Any]:
         """上传/替换单个游戏媒体资源，原子落盘并刷新 metadata.json 与 miximage 缓存。"""
         if not content:
@@ -1078,13 +1079,27 @@ class ScreenScraperService:
         out_name = f"{mtype}_{reg}{ext}"
         dst = meta_dir / out_name
 
-        # 若存在同类型同区域但不同后缀的旧自定义/下载文件，清理避免混杂
-        for old_p in meta_dir.glob(f"{mtype}_{reg}.*"):
-            if old_p.name != out_name and old_p.is_file():
-                try:
-                    old_p.unlink()
-                except OSError:
-                    pass
+        if append:
+            # 同类型/同区域已有文件时追加 _2/_3，绝不覆盖原图
+            same_slot = [
+                p for p in meta_dir.iterdir()
+                if p.is_file()
+                and (p.name.startswith(f"{mtype}_{reg}.") or p.name.startswith(f"{mtype}_{reg}_"))
+            ]
+            if same_slot:
+                idx = 2
+                while (meta_dir / f"{mtype}_{reg}_{idx}{ext}").exists():
+                    idx += 1
+                out_name = f"{mtype}_{reg}_{idx}{ext}"
+                dst = meta_dir / out_name
+        else:
+            # 替换模式：删除同类型同区域的所有旧文件（包括 _2/_3 多图）
+            for old_p in list(meta_dir.glob(f"{mtype}_{reg}.*")) + list(meta_dir.glob(f"{mtype}_{reg}_*.*")):
+                if old_p.name != out_name and old_p.is_file():
+                    try:
+                        old_p.unlink()
+                    except OSError:
+                        pass
 
         fd, tmp_name = tempfile.mkstemp(prefix=f".{out_name}.", suffix=".tmp", dir=str(meta_dir))
         os.close(fd)
@@ -1112,8 +1127,14 @@ class ScreenScraperService:
         inv = [
             it
             for it in (meta.get("media_inventory") or [])
-            if not (it.get("type") == mtype and normalize_region(it.get("region")) == reg)
+            if append or not (it.get("type") == mtype and normalize_region(it.get("region")) == reg)
         ]
+        # 追加模式下，若同一文件已存在则先移除旧清单项再重建
+        if append:
+            inv = [
+                it for it in inv
+                if str(it.get("filename") or "") != out_name
+            ]
         w, h = _image_dimensions(dst)
         entry: Dict[str, Any] = {
             "type": mtype,

@@ -2978,6 +2978,7 @@ def make_handler(ctx: ServerContext):
                     mtype = str(body.get("media_type") or body.get("type") or "").strip()
                     reg = str(body.get("region") or "wor").strip()
                     fname = str(body.get("filename") or "asset.png").strip()
+                    append = bool(body.get("append", False))
                     b64 = str(body.get("content_base64") or "").strip()
                     if b64.startswith("data:") and "," in b64:
                         b64 = b64.split(",", 1)[1]
@@ -2993,6 +2994,7 @@ def make_handler(ctx: ServerContext):
                     mtype = (qs.get("media_type", [""])[0] or qs.get("type", [""])[0] or "").strip()
                     reg = (qs.get("region", ["wor"])[0] or "wor").strip()
                     fname = (qs.get("filename", [""])[0] or urllib.parse.unquote(self.headers.get("X-File-Name", "")) or "asset.png").strip()
+                    append = qs.get("append", ["0"])[0] in ("1", "true")
 
                 try:
                     res = ctx.ss.upload_custom_asset(
@@ -3002,6 +3004,7 @@ def make_handler(ctx: ServerContext):
                         region=reg,
                         filename=fname,
                         content=raw_bytes,
+                        append=append,
                     )
                     backfill_work_metadata(ctx.paths, ctx.db, work["platform_id"], ss_id, work_key=work_key, download_missing=False)
                     return self._send_json({"ok": True, **res}, status=201)
@@ -3026,6 +3029,7 @@ def make_handler(ctx: ServerContext):
                 mtype = str(body.get("media_type") or "").strip().lower()
                 target_reg = normalize_region(body.get("target_region") or "wor")
                 borrowed_from = str(body.get("borrowed_from") or "").strip()
+                append = bool(body.get("append", False))
                 if mtype not in ALLOWED_CUSTOM_MEDIA_TYPES:
                     return self._send_error_json(f"不支持的媒体类型: {mtype}", 400)
 
@@ -3070,6 +3074,7 @@ def make_handler(ctx: ServerContext):
                         filename=fname_hint,
                         content=raw_bytes,
                         borrowed_from=borrowed_from,
+                        append=append,
                     )
                     backfill_work_metadata(ctx.paths, ctx.db, work["platform_id"], ss_id, work_key=work_key, download_missing=False)
                     return self._send_json({"ok": True, **res}, status=201)

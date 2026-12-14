@@ -2116,6 +2116,7 @@
     $("asset-only-missing").checked = false;
     $("asset-upload-msg").textContent = "";
     $("asset-upload-file").value = "";
+    if ($("asset-append-mode")) $("asset-append-mode").checked = false;
     $("asset-modal-title").textContent = `上传 / 替换与借用媒体资产 · ${displayTitle(w)}`;
 
     // 初始化类型下拉与关键词
@@ -2221,17 +2222,19 @@
       };
     });
 
-    const slotByType = new Map();
+    const slotsByType = new Map();
     const worSharedByType = new Map();
     inv.forEach((it) => {
       const r = String(it.region || "wor").toLowerCase();
-      if (r === targetReg && !slotByType.has(it.type)) {
-        slotByType.set(it.type, it);
+      if (r === targetReg) {
+        if (!slotsByType.has(it.type)) slotsByType.set(it.type, []);
+        slotsByType.get(it.type).push(it);
       }
       if (r === "wor" && !worSharedByType.has(it.type)) {
         worSharedByType.set(it.type, it);
       }
     });
+    const slotByType = new Map([...slotsByType].map(([type, items]) => [type, items[0]]));
 
     const readyCount = GALLERY_TYPE_ORDER.filter((t) => slotByType.has(t)).length;
     const typesToShow = assetModalState.onlyMissing
@@ -2255,32 +2258,35 @@
       grid.innerHTML = `<div class="muted" style="grid-column:1/-1;padding:12px;">当前区域全部 ${GALLERY_TYPE_ORDER.length} 类媒体均已齐备。</div>`;
     } else {
       typesToShow.forEach((mtype) => {
-        const it = slotByType.get(mtype) || null;
+        const items = slotsByType.get(mtype) || [];
+        const it = items[0] || null;
         const isSelected = assetModalState.selectedType === mtype;
         const card = document.createElement("div");
-        card.className = `gallery-card asset-slot-card${it ? "" : " is-empty"}${isSelected ? " active" : ""}`;
+        card.className = `gallery-card asset-slot-card${items.length ? "" : " is-empty"}${isSelected ? " active" : ""}`;
         const labelCn = ASSET_TYPE_LABELS[mtype] || mtype;
-        if (it) {
-          const rawUrl = it.url || `/media/${w.platform_id}/${w.ss_game_id}/${it.filename}`;
-          const sep = rawUrl.includes("?") ? "&" : "?";
-          const u = withTokenParam(state.cacheBust ? `${rawUrl}${sep}v=${state.cacheBust}` : rawUrl);
+        if (items.length) {
+          const thumbs = items.map((item) => {
+            const rawUrl = item.url || `/media/${w.platform_id}/${w.ss_game_id}/${item.filename}`;
+            const sep = rawUrl.includes("?") ? "&" : "?";
+            const u = withTokenParam(state.cacheBust ? `${rawUrl}${sep}v=${state.cacheBust}` : rawUrl);
+            if (item.format === "mp4" || item.type === "video") {
+              return `<div class="asset-slot-thumb"><video src="${u}" muted preload="metadata"></video></div>`;
+            }
+            if (item.format === "pdf" || item.type === "manual") {
+              return `<div class="asset-slot-thumb" style="display:flex;align-items:center;justify-content:center;color:var(--accent-2);font-size:11px;">📄 PDF</div>`;
+            }
+            return `<div class="asset-slot-thumb"><img src="${u}" alt="${escHtml(item.filename || mtype)}" loading="lazy" /></div>`;
+          }).join("");
           const dim = it.width && it.height ? `${it.width}×${it.height}` : "";
-          const badge = it.borrowed_from
-            ? ` <span class="tag ok" title="借用来源：${escHtml(it.borrowed_from)}">借用</span>`
-            : (it.custom ? ` <span class="tag ok">自定义</span>` : "");
-          const borrowSub = it.borrowed_from
-            ? `<div class="gallery-caption-sub gallery-borrow-src" title="${escHtml(it.borrowed_from)}">来源: ${escHtml(it.borrowed_from)}</div>`
+          const borrowSources = [...new Set(items.map((item) => item.borrowed_from).filter(Boolean))];
+          const badge = items.length > 1
+            ? ` <span class="tag ok">${items.length} 项</span>`
+            : (it.borrowed_from ? ` <span class="tag ok" title="借用来源：${escHtml(it.borrowed_from)}">借用</span>` : (it.custom ? ` <span class="tag ok">自定义</span>` : ""));
+          const borrowSub = borrowSources.length
+            ? `<div class="gallery-caption-sub gallery-borrow-src" title="${escHtml(borrowSources.join("、"))}">来源: ${escHtml(borrowSources.join("、"))}</div>`
             : "";
-          let thumbHtml = "";
-          if (it.format === "mp4" || it.type === "video") {
-            thumbHtml = `<video src="${u}" muted preload="metadata"></video>`;
-          } else if (it.format === "pdf" || it.type === "manual") {
-            thumbHtml = `<span style="color:var(--accent-2);font-size:12px;">📄 PDF 说明书</span>`;
-          } else {
-            thumbHtml = `<img src="${u}" alt="${escHtml(it.filename || mtype)}" loading="lazy" />`;
-          }
           card.innerHTML = `
-            <div class="gallery-thumb-box">${thumbHtml}</div>
+            <div class="gallery-thumb-box asset-slot-multi">${thumbs}</div>
             <div class="gallery-caption">${escHtml(mtype)}${badge}<div class="gallery-caption-sub">${escHtml(labelCn)}${dim ? ` · ${escHtml(dim)}` : ""}</div>${borrowSub}</div>
           `;
         } else {
@@ -2312,11 +2318,17 @@
     // 更新底部槽位操作栏状态
     const selType = assetModalState.selectedType;
     const selLabel = ASSET_TYPE_LABELS[selType] || selType;
-    const curItem = slotByType.get(selType);
+    const curItems = slotsByType.get(selType) || [];
+    const curItem = curItems[0] || null;
     $("asset-slot-title").textContent = `当前槽位：${selLabel} (${selType}) · 区域 ${targetReg.toUpperCase()}`;
-    $("asset-slot-status").textContent = curItem
-      ? `已有文件 ${curItem.filename}${curItem.borrowed_from ? `（来自 ${curItem.borrowed_from}）` : ""}`
+    $("asset-slot-status").textContent = curItems.length
+      ? `已有 ${curItems.length} 个文件：${curItems.map((item) => item.filename).join("、")}`
       : "当前槽位无数据，可从下方借用或上传本地文件";
+    const appendWrap = $("asset-append-wrap");
+    const appendChk = $("asset-append-mode");
+    const canAppend = !["video", "manual"].includes(selType);
+    if (appendWrap) appendWrap.classList.toggle("hidden", !canAppend);
+    if (!canAppend && appendChk) appendChk.checked = false;
     const fileInput = $("asset-upload-file");
     if (selType === "video") fileInput.accept = "video/mp4,video/webm,.mp4,.webm";
     else if (selType === "manual") fileInput.accept = "application/pdf,.pdf";
@@ -2466,12 +2478,13 @@
           source_work_key: cand.source_work_key || "",
           source_filename: cand.source_filename || cand.filename || "",
           borrowed_from: cand.borrowed_from || "",
+          append: Boolean($("asset-append-mode")?.checked),
         }),
       });
       bumpCacheBust();
       await openDetail(w.work_key);
       renderAssetModalGrid();
-      msg.textContent = `已导入到 ${targetType} (${targetReg.toUpperCase()}) 并重置 Miximage`;
+      msg.textContent = `已${$("asset-append-mode")?.checked ? "追加" : "导入"}到 ${targetType} (${targetReg.toUpperCase()}) 并重置 Miximage`;
     } catch (err) {
       msg.textContent = `借用导入失败: ${err.message}`;
     } finally {
@@ -2492,7 +2505,8 @@
     const msg = $("asset-upload-msg");
     msg.textContent = "正在上传...";
     try {
-      const url = `/api/v2/works/${encodeURIComponent(state.detailWork.work_key)}/assets/upload?media_type=${encodeURIComponent(mtype)}&region=${encodeURIComponent(reg)}&filename=${encodeURIComponent(file.name)}`;
+      const append = Boolean($("asset-append-mode")?.checked);
+      const url = `/api/v2/works/${encodeURIComponent(state.detailWork.work_key)}/assets/upload?media_type=${encodeURIComponent(mtype)}&region=${encodeURIComponent(reg)}&filename=${encodeURIComponent(file.name)}${append ? "&append=1" : ""}`;
       await uploadBinaryFile(url, file, (loaded, total) => {
         const pct = Math.round((loaded / Math.max(1, total)) * 100);
         msg.textContent = `上传中 ${pct}%`;
@@ -2501,7 +2515,7 @@
       bumpCacheBust();
       await openDetail(state.detailWork.work_key);
       renderAssetModalGrid();
-      $("asset-upload-msg").textContent = `已上传替换 ${mtype} (${reg.toUpperCase()}) 并重置 Miximage`;
+      $("asset-upload-msg").textContent = `已${append ? "追加" : "上传替换"} ${mtype} (${reg.toUpperCase()}) 并重置 Miximage`;
     } catch (err) {
       msg.textContent = `上传失败: ${err.message}`;
     }
