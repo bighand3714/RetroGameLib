@@ -84,6 +84,140 @@ PRIMARY_ROM_EXT: Dict[str, str] = {
     "atarilynx": ".lnx",
 }
 
+from difflib import SequenceMatcher
+
+ARCADE_SS_PLATFORMS = {"arcade", "cps1", "cps2", "cps3", "fbneo", "mame", "neogeo", "naomi", "model2"}
+_CJK_CHAR_RE = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\u3040-\u30ff\uac00-\ud7af]")
+_ROMAN_SEQUEL_MAP = {
+    "ii": "2",
+    "iii": "3",
+    "iv": "4",
+    "v": "5",
+    "vi": "6",
+    "vii": "7",
+    "viii": "8",
+    "ix": "9",
+}
+
+
+def has_cjk(text: str) -> bool:
+    return bool(_CJK_CHAR_RE.search(str(text or "")))
+
+
+def is_valid_romnom_candidate(name: str, platform_id: str = "") -> bool:
+    """校验 romnom 候选名，拦截含中日韩字符或仅剩数字/符号的噪音文件名。"""
+    s = str(name or "").strip()
+    if not s or has_cjk(s):
+        return False
+    stem = Path(s).stem.strip()
+    if not stem:
+        return False
+    if platform_id in ARCADE_SS_PLATFORMS:
+        return bool(re.search(r"[a-zA-Z0-9]{2,}", stem))
+    return bool(re.search(r"[a-zA-Z]{2,}", stem))
+
+
+def _strip_title_brackets(text: str) -> str:
+    s = str(text or "")
+    s = re.sub(r"\[[^\]]*\]", " ", s)
+    s = re.sub(r"\([^)]*\)", " ", s)
+    return re.sub(r"\s+", " ", s).strip()
+
+
+def extract_sequel_numbers(title: str) -> set[str]:
+    """提取标题中的续作序号（如 2/II、3/III 等），忽略年份和版本标签。"""
+    cleaned = _strip_title_brackets(title).lower()
+    # 剔除年份如 1942/1995/2002 前先保留 1942 这类纯数字主标题？若整个标题去掉后为空就不剔除
+    tokens = re.findall(r"[a-z0-9]+", cleaned)
+    nums: set[str] = set()
+    for idx, tok in enumerate(tokens):
+        if tok in _ROMAN_SEQUEL_MAP:
+            if tok == "v" and idx == 0:
+                continue
+            nums.add(_ROMAN_SEQUEL_MAP[tok])
+        elif tok.isdigit():
+            val = int(tok)
+            if 2 <= val <= 15 and not (idx == 0 and len(tokens) == 1):
+                nums.add(str(val))
+    return nums
+
+
+def _norm_alnum_title(text: str) -> str:
+    cleaned = _strip_title_brackets(text).lower()
+    cleaned = re.sub(r"^(?:the|a|an)\s+", "", cleaned)
+    return re.sub(r"[^a-z0-9\u4e00-\u9fff]+", "", cleaned)
+
+
+def sequel_numbers_compatible(target_title: str, cand_title: str) -> bool:
+    t_nums = extract_sequel_numbers(target_title)
+    c_nums = extract_sequel_numbers(cand_title)
+    if t_nums and c_nums:
+        return t_nums == c_nums
+    # 一方显式带续作序号（>=2）而另一方没有时，视为不同代数（例如 Castlevania II vs Castlevania）
+    return not (t_nums ^ c_nums)
+
+
+def verify_fingerprint_match(jeu: Dict[str, Any], *, crc32: str = "", sha1: str = "") -> bool:
+    """确认 ScreenScraper jeuInfos 返回的 jeu.rom/roms 确实包含本次查询的 CRC32 或 SHA1。"""
+    crc_u = str(crc32 or "").strip().upper()
+    sha_u = str(sha1 or "").strip().upper()
+    if not (crc_u or sha_u):
+        return True
+    rom_entries: List[Dict[str, Any]] = []
+    if isinstance(jeu.get("rom"), dict):
+        rom_entries.append(jeu["rom"])
+    for r in jeu.get("roms") or []:
+        if isinstance(r, dict):
+            rom_entries.append(r)
+    for r in rom_entries:
+        r_crc = str(r.get("romcrc") or "").strip().upper()
+        r_sha = str(r.get("romsha1") or "").strip().upper()
+        if crc_u and r_crc and r_crc == crc_u:
+            return True
+        if sha_u and r_sha and r_sha == sha_u:
+            return True
+    return False
+
+
+def jeu_matches_expected_title(jeu: Dict[str, Any], expected_title: str, *, min_ratio: float = 0.62) -> bool:
+    """校验 ScreenScraper 返回的游戏名列表与预期英文标题基本一致，拦截 romnom 撞库。"""
+    raw_exp = str(expected_title or "").strip()
+    if not raw_exp or has_cjk(raw_exp):
+        return True
+    norm_exp = _norm_alnum_title(raw_exp)
+    if len(norm_exp) < 3:
+        return True
+    main_exp_raw = re.split(r"\s+(?:-|—|–|:|/)\s+|[:：]\s*", _strip_title_brackets(raw_exp), maxsplit=1)[0]
+    norm_main_exp = _norm_alnum_title(main_exp_raw)
+
+    noms = [
+        str(n.get("text") or "").strip()
+        for n in (jeu.get("noms") or [])
+        if isinstance(n, dict) and str(n.get("text") or "").strip()
+    ]
+    if not noms:
+        return True
+
+    for cand_raw in noms:
+        norm_cand = _norm_alnum_title(cand_raw)
+        if not norm_cand:
+            continue
+        if not sequel_numbers_compatible(raw_exp, cand_raw):
+            continue
+        score = SequenceMatcher(None, norm_exp, norm_cand).ratio()
+        if norm_main_exp and len(norm_main_exp) >= 4 and norm_main_exp != norm_exp:
+            score = max(score, SequenceMatcher(None, norm_main_exp, norm_cand).ratio() * 0.96)
+        # 处理常见前缀如 "Disney's DuckTales 2" vs "DuckTales 2"
+        if len(norm_exp) >= 6 and len(norm_cand) >= 6 and (norm_exp in norm_cand or norm_cand in norm_exp):
+            score = max(score, 0.85)
+        if norm_main_exp and len(norm_main_exp) >= 6 and len(norm_cand) >= 6 and (
+            norm_main_exp in norm_cand or norm_cand in norm_main_exp
+        ):
+            score = max(score, 0.82)
+        if score >= min_ratio:
+            return True
+    return False
+
 
 def build_romnom_candidates(
     platform_id: str,
@@ -92,7 +226,7 @@ def build_romnom_candidates(
     inner_name: str = "",
     clean_title_en: str = "",
 ) -> List[str]:
-    """构造用于 ScreenScraper `jeuInfos.php?romnom=` 的纯文件名候选（不依赖哈希）。"""
+    """构造用于 ScreenScraper `jeuInfos.php?romnom=` 的纯英文文件名候选（不依赖哈希）。"""
     archive_exts = {".zip", ".7z", ".rar"}
     inner_ext = Path(inner_name).suffix.lower() if inner_name else ""
     outer_ext = Path(file_name).suffix.lower() if file_name else ""
@@ -108,7 +242,7 @@ def build_romnom_candidates(
 
     def push(name: str) -> None:
         s = str(name or "").strip()
-        if s and s.lower() not in seen:
+        if s and s.lower() not in seen and is_valid_romnom_candidate(s, platform_id):
             seen.add(s.lower())
             cands.append(s)
 
@@ -460,20 +594,39 @@ class ScreenScraperService:
             params["sha1"] = sha1.upper()
         if size:
             params["romtaille"] = size
-        if romnom:
-            params["romnom"] = romnom
+        is_arcade = platform_id in ARCADE_SS_PLATFORMS
+        clean_rn = str(romnom or "").strip()
+        # 非街机平台只要提供了哈希，就禁止同时携带 romnom，防止汉化/噪音文件名触发 SS 静默兜底撞库
+        if clean_rn and (is_arcade or not (crc32 or sha1)) and is_valid_romnom_candidate(clean_rn, platform_id):
+            params["romnom"] = clean_rn
         res = self._get_with_retry(f"{API_BASE_URL}/jeuInfos.php", params=params)
         if res.status_code == 404 or not res.ok:
             return None
         jeu = (res.json().get("response") or {}).get("jeu")
-        return None if self._is_nongame_placeholder(jeu) else jeu
+        if not isinstance(jeu, dict) or self._is_nongame_placeholder(jeu):
+            return None
+        # 非街机平台若带哈希请求，必须核对返回体内的 romcrc/romsha1 确实命中本次查询哈希
+        if not is_arcade and (crc32 or sha1) and not verify_fingerprint_match(jeu, crc32=crc32, sha1=sha1):
+            return None
+        return jeu
 
-    def lookup_by_romnom(self, platform_id: str, romnom: str) -> Optional[Dict[str, Any]]:
-        """仅按 `romnom`（不带 crc/sha1/romtaille）请求 `jeuInfos.php`，用于汉化/改版或 No-Intro 命名直查。"""
+    def lookup_by_romnom(
+        self,
+        platform_id: str,
+        romnom: str,
+        *,
+        expected_title: str = "",
+    ) -> Optional[Dict[str, Any]]:
+        """仅按 `romnom`（不带 crc/sha1/romtaille）请求 `jeuInfos.php`，并校验返回作品标题。"""
         creds = load_ss_credentials(self.paths)
         sys_id = PLATFORM_CATALOG.get(platform_id, {}).get("ss_id")
         clean_rn = str(romnom or "").strip()
-        if not (creds.get("devid") and creds.get("devpassword") and sys_id and clean_rn):
+        if not (
+            creds.get("devid")
+            and creds.get("devpassword")
+            and sys_id
+            and is_valid_romnom_candidate(clean_rn, platform_id)
+        ):
             return None
         params = {
             **creds,
@@ -486,7 +639,12 @@ class ScreenScraperService:
         if res.status_code == 404 or not res.ok:
             return None
         jeu = (res.json().get("response") or {}).get("jeu")
-        return None if self._is_nongame_placeholder(jeu) else jeu
+        if not isinstance(jeu, dict) or self._is_nongame_placeholder(jeu):
+            return None
+        if expected_title and platform_id not in ARCADE_SS_PLATFORMS:
+            if not jeu_matches_expected_title(jeu, expected_title):
+                return None
+        return jeu
 
     @staticmethod
     def _build_search_fallbacks(query_name: str) -> List[str]:

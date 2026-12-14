@@ -24,7 +24,7 @@ from server.config import (
 from server.db import LibraryDB
 from server.fsutil import atomic_write_json, read_json, redact_secrets, safe_segment
 from server.gamefaqs_service import load_crosswalk, normalize_gf_platform
-from server.ss_client import ScreenScraperService, build_romnom_candidates
+from server.ss_client import ScreenScraperService, build_romnom_candidates, sequel_numbers_compatible
 
 QUICK_FP_LIMIT = 64 * 1024 * 1024
 ARCADE_PLATFORMS = {"arcade", "cps1", "cps2", "cps3", "neogeo", "naomi", "model2", "mame", "fbneo"}
@@ -872,7 +872,11 @@ def scan_platform(
                     inner_name=entry["inner_name"],
                     clean_title_en=entry["clean_title_en"],
                 ):
-                    rn_jeu = ss.lookup_by_romnom(platform_id, rn)
+                    rn_jeu = ss.lookup_by_romnom(
+                        platform_id,
+                        rn,
+                        expected_title=entry["clean_title_en"],
+                    )
                     if rn_jeu:
                         scraped_jeu = rn_jeu
                         ss_id = str(rn_jeu["id"])
@@ -1047,6 +1051,8 @@ def _pick_best_ss_candidate(cands: List[Dict[str, Any]], target_title: str) -> T
                 main_score = SequenceMatcher(None, norm_main, cand_norm).ratio() * 0.96
                 if main_score > score:
                     score = main_score
+            if not sequel_numbers_compatible(target_title, str(nom.get("text") or "")):
+                score *= 0.55
             if score > best_score:
                 best_score = score
                 best_jeu = jeu
@@ -1152,7 +1158,11 @@ def scrape_single_work(
                 clean_title_en=str(work.get("title_en") or ""),
             )
             for rn in romnom_cands:
-                jeu = ss.lookup_by_romnom(pid, rn)
+                jeu = ss.lookup_by_romnom(
+                    pid,
+                    rn,
+                    expected_title=str(work.get("title_en") or ""),
+                )
                 if jeu:
                     ss_id = str(jeu["id"])
                     bind_status, match_source = "bound", "ss_romnom"

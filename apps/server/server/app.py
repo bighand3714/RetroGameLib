@@ -1690,25 +1690,26 @@ def make_handler(ctx: ServerContext):
                                 seen_ids.add(sid)
                                 items.append(_format_candidate(fp_jeu, fingerprint_match=True))
                         if not items:
+                            expected_t = str(work_obj.get("title_en") or query_q or "")
                             for rn in build_romnom_candidates(
                                 pid,
                                 file_name=str(first_rel.get("file_name") or ""),
                                 inner_name=str(first_rel.get("inner_name") or ""),
-                                clean_title_en=str(work_obj.get("title_en") or query_q or ""),
+                                clean_title_en=expected_t,
                             ):
-                                rn_jeu = ctx.ss.lookup_by_romnom(pid, rn)
+                                rn_jeu = ctx.ss.lookup_by_romnom(pid, rn, expected_title=expected_t)
                                 if rn_jeu and rn_jeu.get("id"):
                                     sid = str(rn_jeu["id"])
                                     if sid not in seen_ids:
                                         seen_ids.add(sid)
-                                        items.append(_format_candidate(rn_jeu, fingerprint_match=True))
+                                        items.append(_format_candidate(rn_jeu, fingerprint_match=False))
                                     break
 
                     if query_q:
                         raw_jeux = ctx.ss.search_by_name(pid, query_q)
                         if not raw_jeux:
                             for rn in build_romnom_candidates(pid, clean_title_en=query_q):
-                                rn_jeu = ctx.ss.lookup_by_romnom(pid, rn)
+                                rn_jeu = ctx.ss.lookup_by_romnom(pid, rn, expected_title=query_q)
                                 if rn_jeu and rn_jeu.get("id"):
                                     raw_jeux = [rn_jeu]
                                     break

@@ -2021,6 +2021,125 @@ class RetroServerTests(unittest.TestCase):
                 httpd.shutdown()
                 httpd.server_close()
 
+    def test_strict_fingerprint_and_cjk_romnom_guards(self) -> None:
+        from server.config import ServerPaths
+        from server.scanner import _pick_best_ss_candidate
+        from server.ss_client import ScreenScraperService, build_romnom_candidates
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            paths = ServerPaths(roms_root=tmp_path / "ROMs", data_root=tmp_path / "RetroGameLib")
+            paths.server_dir.mkdir(parents=True, exist_ok=True)
+            cfg_path = paths.config_file
+            cfg_path.write_text(
+                json.dumps({"ss": {"devid": "dev", "devpassword": "pw", "softname": "RetroGameLib"}}),
+                encoding="utf-8",
+            )
+            svc = ScreenScraperService(paths)
+
+            # 1) build_romnom_candidates 必须过滤含中文的内外文件名，只保留纯净英文标题候选
+            cands = build_romnom_candidates(
+                "famicom",
+                file_name="Castlevania II - Simon's Quest [恶魔城II 诅咒的封印][CHS].zip",
+                inner_name="恶魔城2 西蒙的任务(v1.2)(简)[未名](US)[ACT](4Mb).nes",
+                clean_title_en="Castlevania II - Simon's Quest",
+            )
+            self.assertEqual(cands, ["Castlevania II - Simon's Quest.nes"])
+            self.assertEqual(
+                build_romnom_candidates(
+                    "famicom",
+                    file_name="纯中文名2.zip",
+                    inner_name="纯中文2.nes",
+                    clean_title_en="2",
+                ),
+                [],
+            )
+
+            # 2) lookup_by_fingerprint 对非街机平台不得附带 romnom，且返回体 romcrc 不匹配时必须拒绝
+            captured_params: List[Dict[str, Any]] = []
+            mismatch_resp = mock.MagicMock()
+            mismatch_resp.status_code = 200
+            mismatch_resp.ok = True
+            mismatch_resp.json.return_value = {
+                "response": {
+                    "jeu": {
+                        "id": "1482",
+                        "noms": [{"region": "wor", "text": "Dynablaster"}],
+                        "rom": {"romcrc": "DE808339"},
+                        "roms": [{"romcrc": "DE808339"}],
+                    }
+                }
+            }
+
+            def fake_get_mismatch(_url: str, params: Dict[str, Any]):
+                captured_params.append(dict(params))
+                return mismatch_resp
+
+            with mock.patch.object(svc, "_get_with_retry", side_effect=fake_get_mismatch):
+                res = svc.lookup_by_fingerprint(
+                    "famicom",
+                    crc32="CB170CA0",
+                    sha1="AAAA",
+                    romnom="恶魔城2 西蒙的任务(v1.2).nes",
+                )
+            self.assertIsNone(res)
+            self.assertEqual(len(captured_params), 1)
+            self.assertNotIn("romnom", captured_params[0])
+
+            # 3) 当 romcrc 真正命中时允许通过
+            exact_resp = mock.MagicMock()
+            exact_resp.status_code = 200
+            exact_resp.ok = True
+            exact_resp.json.return_value = {
+                "response": {
+                    "jeu": {
+                        "id": "1281",
+                        "noms": [{"region": "us", "text": "Castlevania II : Simon's Quest"}],
+                        "rom": {"romcrc": "CB170CA0"},
+                    }
+                }
+            }
+            with mock.patch.object(svc, "_get_with_retry", return_value=exact_resp):
+                ok_res = svc.lookup_by_fingerprint("famicom", crc32="cb170ca0")
+            self.assertIsNotNone(ok_res)
+            self.assertEqual(ok_res["id"], "1281")
+
+            # 4) lookup_by_romnom 若携带 expected_title，必须拦截不相关撞库游戏与跨代误匹配
+            wrong_rn_resp = mock.MagicMock()
+            wrong_rn_resp.status_code = 200
+            wrong_rn_resp.ok = True
+            wrong_rn_resp.json.return_value = {
+                "response": {
+                    "jeu": {
+                        "id": "109290",
+                        "noms": [{"region": "jp", "text": "Ganbare Goemon 2"}],
+                    }
+                }
+            }
+            with mock.patch.object(svc, "_get_with_retry", return_value=wrong_rn_resp):
+                self.assertIsNone(
+                    svc.lookup_by_romnom(
+                        "famicom",
+                        "Castlevania II - Simon's Quest.nes",
+                        expected_title="Castlevania II - Simon's Quest",
+                    )
+                )
+
+            with mock.patch.object(svc, "_get_with_retry", return_value=exact_resp):
+                self.assertIsNotNone(
+                    svc.lookup_by_romnom(
+                        "famicom",
+                        "Castlevania II - Simon's Quest.nes",
+                        expected_title="Castlevania II - Simon's Quest",
+                    )
+                )
+
+            # 5) _pick_best_ss_candidate 对续作代差（如 2 vs 1 / 3）实施降权，防止自动错绑
+            c1 = {"id": "1280", "noms": [{"region": "us", "text": "Castlevania"}]}
+            c3 = {"id": "1282", "noms": [{"region": "us", "text": "Castlevania III"}]}
+            best_wrong, wrong_score = _pick_best_ss_candidate([c1, c3], "Castlevania II")
+            self.assertLess(wrong_score, 0.72)
+
 
 if __name__ == "__main__":
     unittest.main()
