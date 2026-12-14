@@ -176,6 +176,12 @@
       if (pl) state.currentPlatform = pl;
       try {
         await openDetail(workKey);
+        if (pl && !state.allWorks.length) {
+          state.currentPlatform = pl;
+          try {
+            await fetchPlatformWorks();
+          } catch (_) {}
+        }
         return;
       } catch (e) {
         if (pl) { await openPlatform(pl); return; }
@@ -880,6 +886,22 @@
     state.selectedWork = null;
     refreshWorksView(false);
     if (!state.allWorks.length) clearWorksPreview();
+  }
+
+  async function showGamelistFromDetail() {
+    const targetPid = state.detailWork?.platform_id || state.currentPlatform?.id || "";
+    const platform = targetPid ? findPlatformById(targetPid) : null;
+    if (platform) state.currentPlatform = platform;
+    if (state.currentPlatform && (state.currentPlatform.id !== targetPid || !state.allWorks.length)) {
+      try {
+        await fetchPlatformWorks();
+      } catch (err) {
+        console.warn("返回列表时加载作品失败", err);
+      }
+    } else if (state.allWorks.length) {
+      refreshWorksView(true);
+    }
+    showPage("gamelist");
   }
 
   function formatSsRating10(raw) {
@@ -6645,9 +6667,18 @@
       closeReleaseDocs();
     }
   });
-  $("btn-back").onclick = () => {
-    if (state.page === "detail") showPage("gamelist");
-    else showPage("systems");
+  $("btn-back").onclick = async () => {
+    if (state.page === "detail") {
+      const btn = $("btn-back");
+      if (btn) btn.disabled = true;
+      try {
+        await showGamelistFromDetail();
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    } else {
+      showPage("systems");
+    }
   };
   $("btn-toggle-video").onclick = togglePreviewVideo;
   $("btn-scrape-platform").onclick = openPlatformScrapeModal;
