@@ -2267,6 +2267,11 @@
       state.cacheBust = Date.now();
       await openDetail(res.work_key || w.work_key);
       await loadHealth();
+      if (state.detailWork?.platform_id) {
+        const platform = findPlatformById(state.detailWork.platform_id);
+        if (platform) state.currentPlatform = platform;
+        await fetchPlatformWorks();
+      }
       const okText = `刮削完成！SS #${res.ss_game_id}（新增/更新媒体 ${res.downloaded_files ?? 0} 项，耗时 ${res.elapsed_sec ?? "-"}s）`;
       $("detail-status-msg").textContent = okText;
       if (inModal) {

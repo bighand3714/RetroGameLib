@@ -460,6 +460,7 @@ def parse_ss_jeu_to_metadata(jeu: Dict[str, Any], platform_id: str) -> Dict[str,
     })
 
     media_inventory: List[Dict[str, Any]] = []
+    used_names: set[str] = set()
     for m in jeu.get("medias") or []:
         if not isinstance(m, dict):
             continue
@@ -469,7 +470,13 @@ def parse_ss_jeu_to_metadata(jeu: Dict[str, Any], platform_id: str) -> Dict[str,
             continue
         reg = normalize_region(m.get("region"))
         fmt = str(m.get("format") or "png").strip().lower()
-        fname = f"{prefix}_{reg}.{fmt}"
+        base_name = f"{prefix}_{reg}.{fmt}"
+        fname = base_name
+        seq = 2
+        while fname in used_names:
+            fname = f"{prefix}_{reg}_{seq}.{fmt}"
+            seq += 1
+        used_names.add(fname)
         media_inventory.append({
             "type": prefix,
             "raw_type": raw_type,
