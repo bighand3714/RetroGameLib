@@ -891,48 +891,103 @@
 
   <div id="asset-upload-modal" class="modal hidden" role="dialog" aria-modal="true">
     <div class="modal-backdrop" id="asset-upload-modal-backdrop"></div>
-    <div class="modal-card">
+    <div class="modal-card modal-wide">
       <div class="modal-head">
-        <h3>上传 / 替换媒体资产</h3>
+        <div>
+          <h3 id="asset-modal-title">上传 / 替换与借用媒体资产</h3>
+          <div id="asset-modal-subtitle" class="muted" style="font-size:12px;margin-top:2px;">展示当前区域全部 11 类应有媒体；缺失槽位将提示“无数据”，点击任意框体可本地上传或跨平台/跨区借用。</div>
+        </div>
         <button id="btn-close-asset-upload" class="btn btn-ghost" type="button">关闭</button>
       </div>
-      <div class="modal-body" style="display:flex;flex-direction:column;gap:12px;">
-        <label class="field-col">
-          <span>媒体类型</span>
-          <select id="asset-upload-type" class="select">
-            <option value="box2dfront">2D 封面 (box2dfront)</option>
-            <option value="box3d">3D 盒装 (box3d)</option>
-            <option value="box2dside">侧封 (box2dside)</option>
-            <option value="box2dback">封底 (box2dback)</option>
-            <option value="wheel">标题 Logo (wheel)</option>
-            <option value="support">卡带/光盘 (support)</option>
-            <option value="screenshot">实机截图 (screenshot)</option>
-            <option value="screenshottitle">标题画面 (screenshottitle)</option>
-            <option value="fanart">同人背景 (fanart)</option>
-            <option value="manual">说明书 PDF (manual)</option>
-            <option value="video">演示视频 MP4 (video)</option>
-          </select>
-        </label>
-        <label class="field-col">
-          <span>所属区域</span>
-          <select id="asset-upload-region" class="select">
-            <option value="wor">wor</option>
-            <option value="ss">ss</option>
-            <option value="jp">jp</option>
-            <option value="us">us</option>
-            <option value="eu">eu</option>
-            <option value="cn">cn</option>
-            <option value="tw">tw</option>
-            <option value="hk">hk</option>
-          </select>
-        </label>
-        <label class="field-col">
-          <span>选择本地图片 / 视频 / PDF 文件（上传后自动刷新并重建对应 Miximage）</span>
-          <input id="asset-upload-file" class="input" type="file" />
-        </label>
-        <div class="inline-row" style="justify-content:space-between;">
-          <span id="asset-upload-msg" class="muted"></span>
-          <button id="btn-upload-asset" class="btn btn-blue" type="button">确认上传/替换</button>
+      <div class="modal-body asset-modal-body">
+        <div class="asset-toolbar">
+          <div class="asset-toolbar-left">
+            <span class="muted" style="font-size:12px;">目标区域：</span>
+            <div id="asset-region-tabs" class="asset-region-tabs"></div>
+          </div>
+          <label class="toggle-inline">
+            <input id="asset-only-missing" type="checkbox" />
+            <span>仅显示无数据槽位</span>
+          </label>
+        </div>
+
+        <div id="asset-slot-grid" class="media-gallery grouped"></div>
+
+        <div id="asset-slot-panel" class="asset-slot-panel">
+          <div class="asset-slot-panel-head">
+            <div>
+              <b id="asset-slot-title">请选择上方任意媒体槽位</b>
+              <span id="asset-slot-status" class="muted" style="font-size:12px;margin-left:8px;"></span>
+            </div>
+            <div class="asset-mode-tabs">
+              <button class="btn btn-sm asset-mode-btn active" data-mode="borrow" type="button">🔄 借用其他平台/区域</button>
+              <button class="btn btn-sm asset-mode-btn" data-mode="upload" type="button">⬆ 本地上传/替换</button>
+            </div>
+          </div>
+
+          <div id="asset-pane-upload" class="asset-pane hidden">
+            <div class="asset-upload-row">
+              <input id="asset-upload-file" class="input" type="file" />
+              <button id="btn-upload-asset" class="btn btn-blue" type="button">确认上传并写入此槽位</button>
+            </div>
+            <div id="asset-upload-hint" class="muted" style="font-size:11px;margin-top:6px;">上传后将保存至当前所选区域，自动刷新 metadata.json 与 Miximage 缓存。</div>
+          </div>
+
+          <div id="asset-pane-borrow" class="asset-pane">
+            <div class="borrow-source-bar">
+              <div class="borrow-source-tabs">
+                <button class="btn btn-sm borrow-src-btn active" data-src="ss" type="button">🌐 ScreenScraper 跨平台</button>
+                <button class="btn btn-sm borrow-src-btn" data-src="self" type="button">🗂️ 本作品其他区域</button>
+                <button class="btn btn-sm borrow-src-btn" data-src="local" type="button">📚 本地馆藏其他作品</button>
+              </div>
+              <span class="muted" style="font-size:11px;">仅用于当前槽位手动借用；默认 SS 刮削仍严格限定本平台，不会跨平台借用元数据。</span>
+            </div>
+
+            <div class="borrow-filters-row">
+              <label class="borrow-filter-item">
+                <span>媒体类型</span>
+                <select id="borrow-filter-type" class="select select-sm"></select>
+              </label>
+              <label class="borrow-filter-item" id="borrow-platform-wrap">
+                <span>来源平台</span>
+                <select id="borrow-filter-platform" class="select select-sm"></select>
+              </label>
+              <label class="borrow-filter-item">
+                <span>来源区域</span>
+                <select id="borrow-filter-region" class="select select-sm">
+                  <option value="">全部区域</option>
+                  <option value="jp">JP (日版)</option>
+                  <option value="us">US (美版)</option>
+                  <option value="wor">WOR (世界)</option>
+                  <option value="eu">EU (欧版)</option>
+                  <option value="cn">CN (国行)</option>
+                  <option value="tw">TW (港台)</option>
+                  <option value="hk">HK (香港)</option>
+                  <option value="ss">SS (通用)</option>
+                </select>
+              </label>
+              <label class="borrow-filter-item" id="borrow-query-wrap">
+                <span>关键词</span>
+                <input id="borrow-query-input" class="input input-sm" type="text" placeholder="英文/日文标题" />
+              </label>
+              <label class="borrow-filter-item" id="borrow-ssid-wrap" style="max-width:110px;">
+                <span>SS ID (可选)</span>
+                <input id="borrow-ssid-input" class="input input-sm" type="text" placeholder="如 88156" />
+              </label>
+              <label class="toggle-inline" id="borrow-variants-wrap" style="align-self:flex-end;padding-bottom:5px;">
+                <input id="borrow-include-variants" type="checkbox" />
+                <span>含 carbon/steel</span>
+              </label>
+              <button id="btn-borrow-search" class="btn btn-sm btn-accent" type="button" style="align-self:flex-end;">🔍 搜索素材</button>
+            </div>
+
+            <div id="borrow-results-status" class="muted" style="font-size:12px;margin:8px 0 6px;"></div>
+            <div id="borrow-results-grid" class="borrow-results-grid"></div>
+          </div>
+
+          <div class="inline-row" style="justify-content:space-between;margin-top:8px;">
+            <span id="asset-upload-msg" class="muted" style="font-size:12px;"></span>
+          </div>
         </div>
       </div>
     </div>

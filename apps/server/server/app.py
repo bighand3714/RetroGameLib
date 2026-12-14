@@ -31,6 +31,7 @@ from server.audit_backfill import (
 )
 from server.config import (
     PLATFORM_CATALOG,
+    SS_MEDIA_KIND_PREFIX,
     ServerPaths,
     load_server_config,
     load_ss_credentials,
@@ -99,7 +100,12 @@ from server.scanner import (
     decode_zip_filename,
     _format_release_date,
 )
-from server.ss_client import ScreenScraperService, build_romnom_candidates
+from server.ss_client import (
+    ALLOWED_CUSTOM_MEDIA_TYPES,
+    ScreenScraperService,
+    build_romnom_candidates,
+    extract_ss_media_url_region,
+)
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 MIXIMAGE_NAME_RE = re.compile(r"^miximage_([a-z0-9_-]+)\.webp$", re.IGNORECASE)
@@ -114,6 +120,29 @@ QUICK_SCRAPE_MEDIA_TYPES = (
     "fanart",
     "support",
 )
+
+# 跨平台借用媒体时可额外选择的 ScreenScraper 独立系统（非独立 ROM 目录平台）
+EXTRA_BORROW_SS_SYSTEMS: Tuple[Tuple[str, str, str], ...] = (
+    ("fds", "106", "Famicom Disk System (FDS)"),
+    ("gw", "52", "Game & Watch"),
+    ("satellaview", "107", "Satellaview"),
+    ("sufami", "108", "Sufami Turbo"),
+    ("segacd32x", "20", "Sega 32X CD"),
+)
+
+# 按源平台推荐的关联借用系统顺序（用于“智能关联平台”筛选，绝不用于默认 SS 自动刮削）
+RELATED_BORROW_SS_MAP: Dict[str, Tuple[Tuple[str, str], ...]] = {
+    "famicom": (("106", "FDS 磁碟机"), ("12", "GBA"), ("4", "SFC")),
+    "sfc": (("107", "Satellaview"), ("12", "GBA"), ("3", "FC/NES")),
+    "gb": (("10", "GBC"), ("12", "GBA"), ("3", "FC/NES")),
+    "gbc": (("9", "GB"), ("12", "GBA")),
+    "gba": (("4", "SFC"), ("3", "FC/NES"), ("106", "FDS 磁碟机")),
+    "megadrive": (("20", "Mega-CD"), ("75", "Arcade/MAME")),
+    "pcengine": (("114", "PC Engine CD"), ("75", "Arcade/MAME")),
+    "pcenginecd": (("31", "PC Engine"), ("75", "Arcade/MAME")),
+    "neogeo": (("70", "Neo Geo CD"), ("75", "Arcade/MAME")),
+    "neocd": (("142", "Neo Geo"), ("75", "Arcade/MAME")),
+}
 QUICK_SCRAPE_REGIONS = ("jp", "en", "us", "eu", "wor")
 
 _DOC_EXTS = {".txt", ".md", ".nfo"}
@@ -1388,6 +1417,132 @@ def make_handler(ctx: ServerContext):
                     "gamefaqs": gf_obj,
                 })
 
+            if path.startswith("/api/v2/works/") and path.endswith("/assets/self-candidates"):
+                if not self._check_auth(False):
+                    return
+                work_key = path[len("/api/v2/works/"):-len("/assets/self-candidates")].strip("/")
+                work = ctx.db.get_work(work_key)
+                if not work:
+                    return self._send_error_json("Work not found", 404)
+                pid = work["platform_id"]
+                ss_id = str(work.get("ss_game_id") or "").strip()
+                media_type = (qs.get("media_type", ["wheel"])[0] or "wheel").strip().lower()
+                filter_reg = (qs.get("region", [""])[0] or "").strip().lower()
+                exclude_reg = (qs.get("exclude_region", [""])[0] or "").strip().lower()
+                include_variants = qs.get("include_variants", ["0"])[0] in ("1", "true")
+                if media_type not in ALLOWED_CUSTOM_MEDIA_TYPES:
+                    return self._send_error_json(f"Unsupported media_type: {media_type}", 400)
+                if not ss_id:
+                    return self._send_json({"ok": True, "items": []})
+
+                gtitle = work.get("title_zh") or work.get("title_en") or work.get("title_jp") or work_key
+                meta_file = ctx.paths.media_dir / pid / ss_id / "metadata.json"
+                meta = read_json(meta_file, {}) or {}
+
+                items: List[Dict[str, Any]] = []
+                seen_slots: set[Tuple[str, str]] = set()
+                for it in meta.get("media_inventory") or []:
+                    if it.get("type") != media_type or not it.get("downloaded") or not it.get("filename"):
+                        continue
+                    ireg = normalize_region(it.get("region"))
+                    if exclude_reg and ireg == exclude_reg:
+                        continue
+                    if filter_reg and ireg != filter_reg:
+                        continue
+                    fname = str(it["filename"])
+                    if not (ctx.paths.media_dir / pid / ss_id / fname).exists():
+                        continue
+                    rtype = str(it.get("raw_type") or it.get("ss_type") or media_type)
+                    seen_slots.add((rtype, ireg))
+                    items.append({
+                        "source": "self",
+                        "source_work_key": work_key,
+                        "source_filename": fname,
+                        "game_title": gtitle,
+                        "system_name": "本作品已下载",
+                        "media_type": media_type,
+                        "raw_type": rtype,
+                        "region": ireg,
+                        "format": it.get("format") or Path(fname).suffix.lstrip(".") or "png",
+                        "downloaded": True,
+                        "preview_url": f"/media/{pid}/{ss_id}/{fname}",
+                        "borrowed_from": f"本作品 ({ireg.upper()}) · {fname}",
+                    })
+
+                _, jeu = load_raw_jeu(ctx.paths, pid, ss_id)
+                if not jeu and ctx.ss.is_configured():
+                    jeu = ctx.ss.fetch_game_by_id(pid, ss_id)
+                    if jeu:
+                        ctx.ss.save_raw_and_metadata(pid, jeu)
+                if jeu and isinstance(jeu, dict):
+                    creds = load_ss_credentials(ctx.paths)
+                    ss_configured = bool(creds.get("devid") and creds.get("devpassword"))
+                    type_map = dict(SS_MEDIA_KIND_PREFIX)
+                    if include_variants and media_type == "wheel":
+                        type_map["wheel-carbon"] = "wheel"
+                        type_map["wheel-steel"] = "wheel"
+                    seen_urls: set[str] = set()
+                    for m in jeu.get("medias") or []:
+                        if not isinstance(m, dict):
+                            continue
+                        rtype = str(m.get("type") or "").strip()
+                        if type_map.get(rtype) != media_type:
+                            continue
+                        raw_url = str(m.get("url") or "").strip()
+                        if not raw_url:
+                            continue
+                        mreg = normalize_region(m.get("region"))
+                        url_reg = extract_ss_media_url_region(raw_url, rtype)
+                        if url_reg and url_reg != mreg:
+                            continue
+                        if exclude_reg and mreg == exclude_reg:
+                            continue
+                        if filter_reg and mreg != filter_reg:
+                            continue
+                        if (rtype, mreg) in seen_slots:
+                            continue
+                        if not ss_configured and "***" in raw_url:
+                            continue
+                        # 将 raw JSON 中脱敏的凭据占位符替换为当前有效凭据以支持预览与下载
+                        parsed = urllib.parse.urlsplit(raw_url)
+                        q_pairs = urllib.parse.parse_qsl(parsed.query, keep_blank_values=True)
+                        hydrated = []
+                        present_keys = set()
+                        for k, v in q_pairs:
+                            if k in creds and creds[k]:
+                                hydrated.append((k, creds[k]))
+                                present_keys.add(k)
+                            else:
+                                hydrated.append((k, v))
+                        for k, v in creds.items():
+                            if v and k not in present_keys:
+                                hydrated.append((k, v))
+                        live_url = urllib.parse.urlunsplit((parsed.scheme, parsed.netloc, parsed.path, urllib.parse.urlencode(hydrated), parsed.fragment))
+                        if live_url in seen_urls:
+                            continue
+                        seen_urls.add(live_url)
+                        seen_slots.add((rtype, mreg))
+                        tok = ctx.register_preview_url(live_url)
+                        fmt = str(m.get("format") or "png").strip().lower()
+                        items.append({
+                            "source": "ss",
+                            "ss_game_id": ss_id,
+                            "game_title": gtitle,
+                            "system_name": "本作品 SS 未下载",
+                            "media_type": media_type,
+                            "raw_type": rtype,
+                            "region": mreg,
+                            "format": fmt,
+                            "downloaded": False,
+                            "token": tok,
+                            "preview_url": f"/api/v2/ss/preview?id={tok}" if tok else "",
+                            "borrowed_from": f"本作品 SS #{ss_id} {rtype} ({mreg})",
+                        })
+
+                raw_rank = {"wheel-hd": 0, "wheel": 1, "wheel-carbon": 2, "wheel-steel": 3}
+                items.sort(key=lambda x: (0 if x.get("downloaded") else 1, raw_rank.get(x["raw_type"], 10), x["region"]))
+                return self._send_json({"ok": True, "items": items[:48]})
+
             if path.startswith("/api/v2/works/"):
                 if not self._check_auth(False):
                     return
@@ -1723,6 +1878,181 @@ def make_handler(ctx: ServerContext):
                     return self._send_json({"ok": True, "query": query_q, "results": items[:15]})
                 except Exception as exc:
                     return self._send_error_json(redact_secrets(str(exc)), 500)
+
+            if path == "/api/v2/ss/borrow/search":
+                if not self._check_auth(False):
+                    return
+                if not ctx.ss.is_configured():
+                    return self._send_error_json("ScreenScraper credentials not configured in _server/.env", 400)
+                target_plat = (qs.get("platform", ["related"])[0] or "related").strip()
+                source_plat = (qs.get("source_platform", [""])[0] or "").strip()
+                query_q = (qs.get("q", [""])[0] or "").strip()
+                direct_ssid = (qs.get("ss_game_id", [""])[0] or "").strip()
+                media_type = (qs.get("media_type", ["wheel"])[0] or "wheel").strip().lower()
+                filter_reg = (qs.get("region", [""])[0] or "").strip().lower()
+                include_variants = qs.get("include_variants", ["0"])[0] in ("1", "true")
+                if media_type not in ALLOWED_CUSTOM_MEDIA_TYPES:
+                    return self._send_error_json(f"Unsupported media_type: {media_type}", 400)
+
+                extra_by_key = {k: (sid, label) for k, sid, label in EXTRA_BORROW_SS_SYSTEMS}
+                extra_by_sid = {sid: label for _, sid, label in EXTRA_BORROW_SS_SYSTEMS}
+                cat_by_sid = {
+                    str(meta.get("ss_id")): str(meta.get("name") or k)
+                    for k, meta in PLATFORM_CATALOG.items()
+                    if meta.get("ss_id")
+                }
+
+                # 解析需要检索的目标 SS 系统列表（限定 1~3 个，确保响应迅速）
+                target_systems: List[Tuple[str, str]] = []
+                if target_plat == "related":
+                    rel_list = RELATED_BORROW_SS_MAP.get(source_plat)
+                    if rel_list:
+                        target_systems.extend(rel_list[:3])
+                    elif source_plat in PLATFORM_CATALOG and PLATFORM_CATALOG[source_plat].get("ss_id"):
+                        target_systems.append((str(PLATFORM_CATALOG[source_plat]["ss_id"]), PLATFORM_CATALOG[source_plat]["name"]))
+                elif target_plat in extra_by_key:
+                    target_systems.append(extra_by_key[target_plat])
+                elif target_plat in PLATFORM_CATALOG and PLATFORM_CATALOG[target_plat].get("ss_id"):
+                    target_systems.append((str(PLATFORM_CATALOG[target_plat]["ss_id"]), str(PLATFORM_CATALOG[target_plat]["name"])))
+                elif target_plat.isdigit():
+                    target_systems.append((target_plat, extra_by_sid.get(target_plat) or cat_by_sid.get(target_plat) or f"System #{target_plat}"))
+                else:
+                    return self._send_error_json("Unknown target platform", 400)
+
+                if not target_systems:
+                    return self._send_json({"ok": True, "items": [], "systems_queried": []})
+                if not direct_ssid and not query_q:
+                    return self._send_error_json("Missing q or ss_game_id", 400)
+
+                type_map = dict(SS_MEDIA_KIND_PREFIX)
+                if include_variants and media_type == "wheel":
+                    type_map["wheel-carbon"] = "wheel"
+                    type_map["wheel-steel"] = "wheel"
+                raw_rank = {"wheel-hd": 0, "wheel": 1, "wheel-carbon": 2, "wheel-steel": 3}
+
+                try:
+                    found_items: List[Dict[str, Any]] = []
+                    seen_urls: set[str] = set()
+                    for sys_id, sys_label in target_systems:
+                        if direct_ssid:
+                            g = ctx.ss.fetch_game_by_id(source_plat or "famicom", direct_ssid, ss_system_id=sys_id)
+                            jeux = [g] if g else []
+                        else:
+                            jeux = ctx.ss.search_by_system_id(sys_id, query_q)
+                        for j in (jeux or [])[:8]:
+                            gid = str(j.get("id") or "")
+                            noms = {
+                                normalize_region(n.get("region")): str(n.get("text") or "").strip()
+                                for n in (j.get("noms") or [])
+                                if isinstance(n, dict) and n.get("text")
+                            }
+                            gtitle = noms.get("jp") or noms.get("us") or noms.get("ss") or next(iter(noms.values()), f"#{gid}")
+                            for m in (j.get("medias") or []):
+                                if not isinstance(m, dict):
+                                    continue
+                                rtype = str(m.get("type") or "").strip()
+                                if type_map.get(rtype) != media_type:
+                                    continue
+                                src_url = str(m.get("url") or "").strip()
+                                if not src_url or src_url in seen_urls:
+                                    continue
+                                mreg = normalize_region(m.get("region"))
+                                url_reg = extract_ss_media_url_region(src_url, rtype)
+                                if url_reg and url_reg != mreg:
+                                    continue
+                                if filter_reg and mreg != filter_reg:
+                                    continue
+                                seen_urls.add(src_url)
+                                tok = ctx.register_preview_url(src_url)
+                                fmt = str(m.get("format") or "png").strip().lower()
+                                found_items.append({
+                                    "source": "ss",
+                                    "ss_game_id": gid,
+                                    "game_title": gtitle,
+                                    "system_id": str(sys_id),
+                                    "system_name": sys_label,
+                                    "media_type": media_type,
+                                    "raw_type": rtype,
+                                    "region": mreg,
+                                    "format": fmt,
+                                    "token": tok,
+                                    "preview_url": f"/api/v2/ss/preview?id={tok}" if tok else "",
+                                    "borrowed_from": f"SS {sys_label} #{gid} {rtype} ({mreg})",
+                                })
+                    found_items.sort(key=lambda x: (
+                        0 if (filter_reg and x["region"] == filter_reg) else 1,
+                        raw_rank.get(x["raw_type"], 10),
+                        x["system_name"],
+                        x["game_title"],
+                    ))
+                    return self._send_json({
+                        "ok": True,
+                        "items": found_items[:48],
+                        "systems_queried": [{"system_id": s, "name": n} for s, n in target_systems],
+                    })
+                except Exception as exc:
+                    return self._send_error_json(redact_secrets(str(exc)), 500)
+
+            if path == "/api/v2/assets/local-search":
+                if not self._check_auth(False):
+                    return
+                pid_filter = (qs.get("platform", [""])[0] or "").strip()
+                query_q = (qs.get("q", [""])[0] or "").strip()
+                media_type = (qs.get("media_type", ["wheel"])[0] or "wheel").strip().lower()
+                filter_reg = (qs.get("region", [""])[0] or "").strip().lower()
+                exclude_wk = (qs.get("exclude_work_key", [""])[0] or "").strip()
+                if media_type not in ALLOWED_CUSTOM_MEDIA_TYPES:
+                    return self._send_error_json(f"Unsupported media_type: {media_type}", 400)
+
+                if pid_filter:
+                    plat_ids = [pid_filter] if pid_filter in PLATFORM_CATALOG else []
+                else:
+                    plat_ids = [
+                        p for p in PLATFORM_CATALOG
+                        if (ctx.paths.media_dir / p).exists()
+                    ]
+
+                local_items: List[Dict[str, Any]] = []
+                for p_id in plat_ids:
+                    for w in ctx.db.list_works(p_id, q=query_q):
+                        wk = str(w.get("work_key") or "")
+                        sid = str(w.get("ss_game_id") or "").strip()
+                        if not sid or (exclude_wk and wk == exclude_wk):
+                            continue
+                        meta_path = ctx.paths.media_dir / p_id / sid / "metadata.json"
+                        meta = read_json(meta_path, {}) or {}
+                        gtitle = w.get("title_zh") or w.get("title_en") or w.get("title_jp") or wk
+                        for it in meta.get("media_inventory") or []:
+                            if it.get("type") != media_type or not it.get("downloaded") or not it.get("filename"):
+                                continue
+                            ireg = normalize_region(it.get("region"))
+                            if filter_reg and ireg != filter_reg:
+                                continue
+                            fname = str(it["filename"])
+                            if not (ctx.paths.media_dir / p_id / sid / fname).exists():
+                                continue
+                            local_items.append({
+                                "source": "local",
+                                "source_work_key": wk,
+                                "platform_id": p_id,
+                                "platform_name": PLATFORM_CATALOG.get(p_id, {}).get("short") or p_id,
+                                "ss_game_id": sid,
+                                "game_title": gtitle,
+                                "media_type": media_type,
+                                "raw_type": it.get("raw_type") or media_type,
+                                "region": ireg,
+                                "format": it.get("format") or Path(fname).suffix.lstrip("."),
+                                "filename": fname,
+                                "width": it.get("width"),
+                                "height": it.get("height"),
+                                "preview_url": f"/media/{p_id}/{sid}/{fname}",
+                                "borrowed_from": f"{p_id}/{sid} ({ireg}) {fname}",
+                            })
+                        if len(local_items) >= 60:
+                            break
+                    if len(local_items) >= 60:
+                        break
+                return self._send_json({"ok": True, "items": local_items[:60]})
 
             if path == "/api/v2/sync/manifest":
                 if not self._check_auth(False):
@@ -2634,6 +2964,76 @@ def make_handler(ctx: ServerContext):
                     return self._send_json({"ok": True, **res}, status=201)
                 except ValueError as exc:
                     return self._send_error_json(str(exc), 400)
+
+            if path.startswith("/api/v2/works/") and path.endswith("/assets/borrow"):
+                if not self._check_auth(True):
+                    return
+                work_key = path[len("/api/v2/works/"):-len("/assets/borrow")].strip("/")
+                work = ctx.db.get_work(work_key)
+                if not work:
+                    return self._send_error_json("Work not found", 404)
+                ss_id = str(work.get("ss_game_id") or "").strip()
+                if not ss_id:
+                    return self._send_error_json("请先将该作品绑定或刮削 ScreenScraper ID 后再导入媒体", 400)
+                body = self._read_json_body()
+                if body is None:
+                    return
+
+                source = str(body.get("source") or "ss").strip().lower()
+                mtype = str(body.get("media_type") or "").strip().lower()
+                target_reg = normalize_region(body.get("target_region") or "wor")
+                borrowed_from = str(body.get("borrowed_from") or "").strip()
+                if mtype not in ALLOWED_CUSTOM_MEDIA_TYPES:
+                    return self._send_error_json(f"不支持的媒体类型: {mtype}", 400)
+
+                raw_bytes = b""
+                fname_hint = f"{mtype}.{str(body.get('format') or 'png').strip().lower() or 'png'}"
+                try:
+                    if source == "ss":
+                        tok = str(body.get("token") or "").strip()
+                        with ctx.jobs_lock:
+                            raw_url = ctx.preview_urls.get(tok, "")
+                        if not raw_url:
+                            return self._send_error_json("借用预览令牌已失效，请重新搜索后再试", 404)
+                        resp = ctx.ss._get_with_retry(raw_url, retries=3)
+                        if not resp.ok or not resp.content:
+                            return self._send_error_json("从 ScreenScraper 下载目标素材失败", 502)
+                        ctype = (resp.headers.get("Content-Type") or "").lower()
+                        if "text/html" in ctype or resp.content.strip()[:16].upper().startswith((b"NOMEDIA", b"<HTML", b"<!DOCTYPE")):
+                            return self._send_error_json("ScreenScraper 未返回有效的媒体文件内容", 404)
+                        raw_bytes = resp.content
+                    elif source in ("local", "self"):
+                        src_wk = str(body.get("source_work_key") or work_key).strip()
+                        src_work = work if src_wk == work_key else ctx.db.get_work(src_wk)
+                        if not src_work or not src_work.get("ss_game_id"):
+                            return self._send_error_json("源作品不存在或未绑定 SS ID", 404)
+                        src_fname = str(body.get("source_filename") or "").strip()
+                        if not src_fname:
+                            return self._send_error_json("缺少源文件名 source_filename", 400)
+                        src_dir = ctx.paths.media_dir / src_work["platform_id"] / str(src_work["ss_game_id"])
+                        src_file = safe_child(src_dir, src_fname)
+                        if not src_file.exists() or not src_file.is_file():
+                            return self._send_error_json("源媒体文件不存在", 404)
+                        raw_bytes = src_file.read_bytes()
+                        fname_hint = src_file.name
+                    else:
+                        return self._send_error_json("Unknown borrow source", 400)
+
+                    res = ctx.ss.upload_custom_asset(
+                        work["platform_id"],
+                        ss_id,
+                        media_type=mtype,
+                        region=target_reg,
+                        filename=fname_hint,
+                        content=raw_bytes,
+                        borrowed_from=borrowed_from,
+                    )
+                    backfill_work_metadata(ctx.paths, ctx.db, work["platform_id"], ss_id, work_key=work_key, download_missing=False)
+                    return self._send_json({"ok": True, **res}, status=201)
+                except ValueError as exc:
+                    return self._send_error_json(str(exc), 400)
+                except Exception as exc:
+                    return self._send_error_json(redact_secrets(str(exc)), 500)
 
             if path.startswith("/api/v2/works/") and path.endswith("/audit"):
                 if not self._check_auth(False):

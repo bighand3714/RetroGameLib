@@ -2030,11 +2030,7 @@ class RetroServerTests(unittest.TestCase):
             tmp_path = Path(tmp)
             paths = ServerPaths(roms_root=tmp_path / "ROMs", data_root=tmp_path / "RetroGameLib")
             paths.server_dir.mkdir(parents=True, exist_ok=True)
-            cfg_path = paths.config_file
-            cfg_path.write_text(
-                json.dumps({"ss": {"devid": "dev", "devpassword": "pw", "softname": "RetroGameLib"}}),
-                encoding="utf-8",
-            )
+            paths.env_file.write_text("SS_DEV_ID=dev\nSS_DEV_PASSWORD=pw\nSS_SOFT_NAME=RetroGameLib\n", encoding="utf-8")
             svc = ScreenScraperService(paths)
 
             # 1) build_romnom_candidates 必须过滤含中文的内外文件名，只保留纯净英文标题候选
@@ -2139,6 +2135,233 @@ class RetroServerTests(unittest.TestCase):
             c3 = {"id": "1282", "noms": [{"region": "us", "text": "Castlevania III"}]}
             best_wrong, wrong_score = _pick_best_ss_candidate([c1, c3], "Castlevania II")
             self.assertLess(wrong_score, 0.72)
+
+    def test_ss_cross_region_alias_filter_and_wheel_hd_priority(self) -> None:
+        from server.config import ServerPaths
+        from server.ss_client import ScreenScraperService, parse_ss_jeu_to_metadata
+
+        jeu = {
+            "id": "1340",
+            "noms": [
+                {"region": "jp", "text": "Dr. Mario"},
+                {"region": "us", "text": "Dr. Mario"},
+            ],
+            "medias": [
+                {"type": "wheel", "region": "jp", "format": "png", "url": "https://example.com/mediaJeu.php?media=wheel(jp)"},
+                {"type": "wheel", "region": "us", "format": "png", "url": "https://example.com/mediaJeu.php?media=wheel(jp)"},
+                {"type": "wheel", "region": "wor", "format": "png", "url": "https://example.com/mediaJeu.php?media=wheel(wor)"},
+                {"type": "wheel", "region": "eu", "format": "png", "url": "https://example.com/mediaJeu.php?media=wheel(wor)"},
+                {"type": "wheel", "region": "jp", "format": "png", "url": "https://example.com/mediaJeu.php?media=wheel(wor)"},
+                {"type": "wheel-hd", "region": "jp", "format": "png", "url": "https://example.com/mediaJeu.php?media=wheel-hd(jp)"},
+                {"type": "maps", "region": "wor", "format": "jpg", "url": "https://example.com/mediaJeu.php?media=maps(1)"},
+                {"type": "fanart", "format": "jpg", "url": "https://example.com/mediaJeu.php?media=fanart"},
+            ],
+        }
+        meta = parse_ss_jeu_to_metadata(jeu, "famicom")
+        wheels = [it for it in meta["media_inventory"] if it["type"] == "wheel"]
+        maps = [it for it in meta["media_inventory"] if it["type"] == "map"]
+        self.assertEqual(len(maps), 1)
+        # 跨区假别名 (us->wheel(jp), eu->wheel(wor), jp->wheel(wor)) 必须全部被剔除
+        self.assertEqual(
+            [(w["region"], w["raw_type"], w["filename"]) for w in wheels],
+            [
+                ("jp", "wheel-hd", "wheel_jp.png"),
+                ("jp", "wheel", "wheel_jp_2.png"),
+                ("wor", "wheel", "wheel_wor.png"),
+            ],
+        )
+        # 假别名产生的 eu/us 不得污染 regions_available
+        self.assertNotIn("eu", meta["regions_available"])
+
+        # save_raw_and_metadata 遇到同文件名自定义/借用覆盖时，不能丢失 custom / borrowed_from 标记
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            paths = ServerPaths(roms_root=tmp_path / "ROMs", data_root=tmp_path / "RetroGameLib")
+            paths.server_dir.mkdir(parents=True, exist_ok=True)
+            svc = ScreenScraperService(paths)
+            png_bytes = b"\x89PNG\r\n\x1a\n" + b"\x00" * 24
+            with mock.patch("PIL.Image.open") as mock_open:
+                mock_im = mock.MagicMock()
+                mock_im.__enter__.return_value = mock_im
+                mock_im.width, mock_im.height = 320, 120
+                mock_open.return_value = mock_im
+                svc.upload_custom_asset(
+                    "famicom",
+                    "1340",
+                    media_type="wheel",
+                    region="jp",
+                    filename="custom_jp.png",
+                    content=png_bytes,
+                    borrowed_from="SS FDS #88156 wheel (jp)",
+                )
+            refreshed = svc.save_raw_and_metadata("famicom", jeu)
+            jp_wheels = [it for it in refreshed["media_inventory"] if it["type"] == "wheel" and it["region"] == "jp"]
+            self.assertEqual(len(jp_wheels), 1)
+            self.assertTrue(jp_wheels[0].get("custom"))
+            self.assertEqual(jp_wheels[0].get("borrowed_from"), "SS FDS #88156 wheel (jp)")
+
+    def test_cross_platform_borrow_search_and_import_apis(self) -> None:
+        from PIL import Image
+        import io
+
+        buf = io.BytesIO()
+        Image.new("RGBA", (32, 16), (255, 80, 40, 255)).save(buf, format="PNG")
+        png_bytes = buf.getvalue()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            roms_root = tmp_path / "ROMs"
+            data_root = tmp_path / "RetroGameLib"
+            (roms_root / "famicom").mkdir(parents=True)
+            (roms_root / "sfc").mkdir(parents=True)
+            (roms_root / "famicom" / "Donkey Kong Jr. (Japan).nes").write_bytes(b"NES\x1a" + b"\x00" * 32)
+            (roms_root / "sfc" / "Donkey Kong Country 2 (Japan).sfc").write_bytes(b"SFC" + b"\x00" * 32)
+
+            httpd, ctx = create_server("127.0.0.1", 0, roms_root=roms_root, data_root=data_root)
+            threading.Thread(target=httpd.serve_forever, daemon=True).start()
+            base_url = f"http://127.0.0.1:{httpd.server_address[1]}"
+            try:
+                ctx.paths.config_file.write_text(
+                    json.dumps({"ss": {"devid": "dev", "devpassword": "pw", "ssid": "u", "sspassword": "p", "softname": "RetroGameLib"}}),
+                    encoding="utf-8",
+                )
+                # 初始化两个已绑定作品：famicom/1351（无 wheel_jp）与 sfc/2169（有 wheel_jp）
+                scan_platform(ctx.paths, ctx.db, "famicom", enable_scrape=False)
+                scan_platform(ctx.paths, ctx.db, "sfc", enable_scrape=False)
+                fc_works = ctx.db.list_works("famicom")
+                sfc_works = ctx.db.list_works("sfc")
+                self.assertEqual(len(fc_works), 1)
+                self.assertEqual(len(sfc_works), 1)
+
+                from server.scanner import load_bindings, save_bindings
+                bindings = load_bindings(ctx.paths)
+                bindings["by_rel_path"]["famicom/Donkey Kong Jr. (Japan).nes"] = {
+                    "platform_id": "famicom", "ss_game_id": "1351", "bind_status": "bound",
+                }
+                bindings["by_rel_path"]["sfc/Donkey Kong Country 2 (Japan).sfc"] = {
+                    "platform_id": "sfc", "ss_game_id": "2169", "bind_status": "bound",
+                }
+                save_bindings(ctx.paths, bindings)
+                ctx.paths.env_file.write_text("SS_DEV_ID=dev\nSS_DEV_PASSWORD=pw\nSS_USER=u\nSS_PASSWORD=p\nSS_SOFT_NAME=RetroGameLib\n", encoding="utf-8")
+                ctx.ss.save_raw_and_metadata(
+                    "famicom",
+                    {
+                        "id": "1351",
+                        "noms": [{"region": "us", "text": "Donkey Kong Jr."}],
+                        "medias": [
+                            {"type": "wheel", "region": "eu", "format": "png", "url": "https://example.com/mediaJeu.php?devid=***&ssid=***&media=wheel(eu)"},
+                            {"type": "wheel-carbon", "region": "eu", "format": "png", "url": "https://example.com/mediaJeu.php?devid=***&ssid=***&media=wheel-carbon(eu)"},
+                            {"type": "wheel", "region": "us", "format": "png", "url": "https://example.com/mediaJeu.php?devid=***&ssid=***&media=wheel(us)"},
+                        ],
+                    },
+                )
+                ctx.ss.upload_custom_asset("famicom", "1351", media_type="wheel", region="us", filename="wheel_us.png", content=png_bytes)
+                ctx.ss.save_raw_and_metadata("sfc", {"id": "2169", "noms": [{"region": "jp", "text": "Super Donkey Kong 2"}], "medias": []})
+                ctx.ss.upload_custom_asset("sfc", "2169", media_type="wheel", region="jp", filename="wheel_jp.png", content=png_bytes)
+                scan_platform(ctx.paths, ctx.db, "famicom", enable_scrape=False)
+                scan_platform(ctx.paths, ctx.db, "sfc", enable_scrape=False)
+
+                # 1) 验证新版页面包含媒体槽位矩阵与跨平台借用筛选控件
+                html = urllib.request.urlopen(f"{base_url}/").read().decode("utf-8")
+                self.assertIn("asset-slot-grid", html)
+                self.assertIn("borrow-results-grid", html)
+
+                # 2) 验证 SS 跨平台借用搜索（如 FDS #88156），并自动过滤伪跨区别名
+                fake_fds_jeux = [
+                    {
+                        "id": "88156",
+                        "noms": [{"region": "jp", "text": "Donkey Kong Jr."}],
+                        "medias": [
+                            {"type": "wheel", "region": "jp", "format": "png", "url": "https://example.com/mediaJeu.php?media=wheel(jp)"},
+                            {"type": "wheel", "region": "jp", "format": "png", "url": "https://example.com/mediaJeu.php?media=wheel(wor)"},
+                        ],
+                    }
+                ]
+                fake_dl_resp = mock.MagicMock()
+                fake_dl_resp.ok = True
+                fake_dl_resp.content = png_bytes
+                fake_dl_resp.headers = {"Content-Type": "image/png"}
+
+                with mock.patch.object(ctx.ss, "is_configured", return_value=True), \
+                     mock.patch.object(ctx.ss, "search_by_system_id", return_value=fake_fds_jeux), \
+                     mock.patch.object(ctx.ss, "_get_with_retry", return_value=fake_dl_resp):
+                    s_res = json.loads(
+                        urllib.request.urlopen(
+                            f"{base_url}/api/v2/ss/borrow/search?platform=fds&source_platform=famicom&media_type=wheel&region=jp&q=Donkey+Kong+Jr"
+                        ).read()
+                    )
+                    self.assertTrue(s_res["ok"])
+                    self.assertEqual(len(s_res["items"]), 1)
+                    item = s_res["items"][0]
+                    self.assertEqual(item["ss_game_id"], "88156")
+                    self.assertEqual(item["region"], "jp")
+
+                    # 导入借用的 FDS JP Logo 到 famicom/1351
+                    imp_req = urllib.request.Request(
+                        f"{base_url}/api/v2/works/ss::famicom::1351/assets/borrow",
+                        data=json.dumps({
+                            "source": "ss",
+                            "media_type": "wheel",
+                            "target_region": "jp",
+                            "token": item["token"],
+                            "format": "png",
+                            "borrowed_from": item["borrowed_from"],
+                        }).encode("utf-8"),
+                        method="POST",
+                        headers={"Content-Type": "application/json"},
+                    )
+                    imp_res = json.loads(urllib.request.urlopen(imp_req).read())
+                    self.assertTrue(imp_res["ok"])
+                    self.assertEqual(imp_res["asset"]["filename"], "wheel_jp.png")
+                    self.assertTrue((ctx.paths.media_dir / "famicom" / "1351" / "wheel_jp.png").exists())
+
+                # 3) 验证“本作品其他区域”可同时列出已下载与 SS 未下载的其他区素材（如欧版 wheel(eu) / wheel-carbon(eu)）
+                sc_res = json.loads(
+                    urllib.request.urlopen(
+                        f"{base_url}/api/v2/works/ss::famicom::1351/assets/self-candidates?media_type=wheel&exclude_region=jp&include_variants=0"
+                    ).read()
+                )
+                self.assertTrue(sc_res["ok"])
+                self.assertEqual(
+                    [(it["region"], it["raw_type"], it["downloaded"]) for it in sc_res["items"]],
+                    [("us", "wheel", True), ("eu", "wheel", False)],
+                )
+                sc_var = json.loads(
+                    urllib.request.urlopen(
+                        f"{base_url}/api/v2/works/ss::famicom::1351/assets/self-candidates?media_type=wheel&exclude_region=jp&include_variants=1"
+                    ).read()
+                )
+                self.assertTrue(any(it["region"] == "eu" and it["raw_type"] == "wheel-carbon" for it in sc_var["items"]))
+
+                # 4) 验证本地库跨作品检索与本作品其他区域借用
+                loc_res = json.loads(
+                    urllib.request.urlopen(
+                        f"{base_url}/api/v2/assets/local-search?media_type=wheel&region=jp&exclude_work_key=ss::famicom::1351"
+                    ).read()
+                )
+                self.assertTrue(loc_res["ok"])
+                self.assertEqual(len(loc_res["items"]), 1)
+                self.assertEqual(loc_res["items"][0]["ss_game_id"], "2169")
+
+                self_req = urllib.request.Request(
+                    f"{base_url}/api/v2/works/ss::famicom::1351/assets/borrow",
+                    data=json.dumps({
+                        "source": "self",
+                        "media_type": "wheel",
+                        "target_region": "eu",
+                        "source_work_key": "ss::famicom::1351",
+                        "source_filename": "wheel_us.png",
+                        "borrowed_from": "本作品 (US) wheel_us.png",
+                    }).encode("utf-8"),
+                    method="POST",
+                    headers={"Content-Type": "application/json"},
+                )
+                self_res = json.loads(urllib.request.urlopen(self_req).read())
+                self.assertTrue(self_res["ok"])
+                self.assertTrue((ctx.paths.media_dir / "famicom" / "1351" / "wheel_eu.png").exists())
+            finally:
+                httpd.shutdown()
+                httpd.server_close()
 
 
 if __name__ == "__main__":

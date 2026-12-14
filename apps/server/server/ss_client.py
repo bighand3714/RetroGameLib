@@ -399,6 +399,24 @@ def _pick_region_text(items: Any, preferred: Sequence[str], key_field: str = "re
     return next(iter(by_key.values()), "")
 
 
+_SS_MEDIA_URL_REGION_RE = re.compile(r"(?:^|[&?])media=[^&()]+?\(([^)&]+)\)")
+_SS_MEDIA_RAW_PRIORITY: Dict[str, int] = {
+    "wheel-hd": 0,
+    "wheel": 1,
+}
+
+
+def extract_ss_media_url_region(source_url: str, raw_type: str = "") -> str:
+    """从 ScreenScraper 媒体 URL 中提取真实区域标识（排除 maps 地图名括号）。"""
+    if str(raw_type or "").strip().lower() == "maps":
+        return ""
+    m = _SS_MEDIA_URL_REGION_RE.search(str(source_url or ""))
+    if not m:
+        return ""
+    val = normalize_region(m.group(1))
+    return val if re.match(r"^[a-z]{2,3}$", val) else ""
+
+
 def parse_ss_jeu_to_metadata(jeu: Dict[str, Any], platform_id: str) -> Dict[str, Any]:
     """将 ScreenScraper `response.jeu` 转换为工作台标准 `metadata.json`。"""
     ss_id = str(jeu.get("id") or "").strip()
@@ -449,26 +467,28 @@ def parse_ss_jeu_to_metadata(jeu: Dict[str, Any], platform_id: str) -> Dict[str,
     if isinstance(jeu.get("note"), dict):
         rating = str(jeu["note"].get("text") or "").strip()
 
-    regions_available = sorted({
-        *(titles.keys()),
-        *(release_dates.keys()),
-        *(
-            normalize_region(m.get("region"))
-            for m in (jeu.get("medias") or [])
-            if isinstance(m, dict)
-        ),
-    })
+    raw_medias = [m for m in (jeu.get("medias") or []) if isinstance(m, dict)]
+    # 同类型优先让高精度格式（如 wheel-hd）排在普通格式（wheel）之前
+    ordered_medias = [
+        m for _, m in sorted(
+            enumerate(raw_medias),
+            key=lambda pair: (_SS_MEDIA_RAW_PRIORITY.get(str(pair[1].get("type") or "").strip(), 50), pair[0]),
+        )
+    ]
 
     media_inventory: List[Dict[str, Any]] = []
     used_names: set[str] = set()
-    for m in jeu.get("medias") or []:
-        if not isinstance(m, dict):
-            continue
+    for m in ordered_medias:
         raw_type = str(m.get("type") or "").strip()
         prefix = SS_MEDIA_KIND_PREFIX.get(raw_type)
         if not prefix:
             continue
         reg = normalize_region(m.get("region"))
+        src_url = str(m.get("url") or "")
+        url_reg = extract_ss_media_url_region(src_url, raw_type)
+        # 过滤 ScreenScraper 跨区兜底假别名（例如 region="jp" 但 URL 实为 media=wheel(wor)）
+        if url_reg and url_reg != reg:
+            continue
         fmt = str(m.get("format") or "png").strip().lower()
         base_name = f"{prefix}_{reg}.{fmt}"
         fname = base_name
@@ -484,9 +504,15 @@ def parse_ss_jeu_to_metadata(jeu: Dict[str, Any], platform_id: str) -> Dict[str,
             "format": fmt,
             "url": f"/media/{platform_id}/{ss_id}/{fname}",
             "filename": fname,
-            "source_url": str(m.get("url") or ""),
+            "source_url": src_url,
             "downloaded": False,
         })
+
+    regions_available = sorted({
+        *(titles.keys()),
+        *(release_dates.keys()),
+        *(item["region"] for item in media_inventory if item.get("region")),
+    })
 
     primary_title = (
         titles.get("jp")
@@ -702,24 +728,33 @@ class ScreenScraperService:
         jeux = (res.json().get("response") or {}).get("jeux") or []
         return [j for j in jeux if not self._is_nongame_placeholder(j)]
 
-    def search_by_name(self, platform_id: str, query_name: str, *, fallback: bool = True) -> List[Dict[str, Any]]:
+    def search_by_system_id(self, ss_system_id: Any, query_name: str, *, fallback: bool = True) -> List[Dict[str, Any]]:
         creds = load_ss_credentials(self.paths)
-        sys_id = PLATFORM_CATALOG.get(platform_id, {}).get("ss_id")
         raw_q = str(query_name or "").strip()
-        if not (creds.get("devid") and creds.get("devpassword") and sys_id and raw_q):
+        if not (creds.get("devid") and creds.get("devpassword") and ss_system_id and raw_q):
             return []
-        hits = self._query_recherche(creds, sys_id, raw_q)
+        hits = self._query_recherche(creds, ss_system_id, raw_q)
         if hits or not fallback:
             return hits
         for fb in self._build_search_fallbacks(raw_q)[:3]:
-            hits = self._query_recherche(creds, sys_id, fb)
+            hits = self._query_recherche(creds, ss_system_id, fb)
             if hits:
                 return hits
         return []
 
-    def fetch_game_by_id(self, platform_id: str, ss_game_id: str) -> Optional[Dict[str, Any]]:
-        creds = load_ss_credentials(self.paths)
+    def search_by_name(self, platform_id: str, query_name: str, *, fallback: bool = True) -> List[Dict[str, Any]]:
         sys_id = PLATFORM_CATALOG.get(platform_id, {}).get("ss_id")
+        return self.search_by_system_id(sys_id, query_name, fallback=fallback)
+
+    def fetch_game_by_id(
+        self,
+        platform_id: str,
+        ss_game_id: str,
+        *,
+        ss_system_id: Optional[Any] = None,
+    ) -> Optional[Dict[str, Any]]:
+        creds = load_ss_credentials(self.paths)
+        sys_id = ss_system_id or PLATFORM_CATALOG.get(platform_id, {}).get("ss_id")
         if not (creds.get("devid") and creds.get("devpassword") and sys_id):
             return None
         params = {
@@ -750,14 +785,26 @@ class ScreenScraperService:
             if keep_key in existing:
                 fresh[keep_key] = existing[keep_key]
 
-        # 保留自定义上传媒体记录，避免重刷 metadata 时丢失
+        # 保留自定义/借用媒体记录，避免重刷 metadata 时丢失或被同区官方条目覆盖
         fresh_inv = list(fresh.get("media_inventory") or [])
-        fresh_filenames = {str(it.get("filename") or "") for it in fresh_inv}
-        for old_item in existing.get("media_inventory") or []:
-            fname = str(old_item.get("filename") or "")
-            if old_item.get("custom") and fname and fname not in fresh_filenames:
-                fresh_inv.append(dict(old_item))
-                fresh_filenames.add(fname)
+        custom_items = [
+            dict(it)
+            for it in (existing.get("media_inventory") or [])
+            if isinstance(it, dict) and it.get("custom") and str(it.get("filename") or "")
+        ]
+        if custom_items:
+            custom_slots = {
+                (str(it.get("type") or ""), normalize_region(it.get("region")))
+                for it in custom_items
+            }
+            fresh_inv = [
+                it
+                for it in fresh_inv
+                if (str(it.get("type") or ""), normalize_region(it.get("region"))) not in custom_slots
+            ]
+            for old_item in custom_items:
+                old_item.pop("source_url", None)
+                fresh_inv.append(old_item)
                 reg = normalize_region(old_item.get("region"))
                 if reg not in fresh["regions_available"]:
                     fresh["regions_available"].append(reg)
@@ -1004,6 +1051,7 @@ class ScreenScraperService:
         region: str,
         filename: str,
         content: bytes,
+        borrowed_from: str = "",
     ) -> Dict[str, Any]:
         """上传/替换单个游戏媒体资源，原子落盘并刷新 metadata.json 与 miximage 缓存。"""
         if not content:
@@ -1080,6 +1128,8 @@ class ScreenScraperService:
         if w and h:
             entry["width"] = w
             entry["height"] = h
+        if borrowed_from:
+            entry["borrowed_from"] = str(borrowed_from)
         inv.append(entry)
         meta["media_inventory"] = inv
 

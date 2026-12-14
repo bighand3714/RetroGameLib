@@ -1530,7 +1530,9 @@
     const u = withTokenParam(state.cacheBust ? `${rawUrl}${sep}v=${state.cacheBust}` : rawUrl);
     const dim = it.width && it.height ? `${it.width}×${it.height}` : "";
     const reg = it.region || "wor";
-    const customBadge = it.custom ? ` <span class="tag ok">自定义</span>` : "";
+    const customBadge = it.borrowed_from
+      ? ` <span class="tag ok" title="借用来源：${escHtml(it.borrowed_from)}">借用</span>`
+      : (it.custom ? ` <span class="tag ok">自定义</span>` : "");
 
     let mainLabel = "";
     if (groupBy === "region") {
@@ -1540,7 +1542,11 @@
     } else {
       mainLabel = `${escHtml(it.type || "media")} (${escHtml(reg)})`;
     }
-    const subLine = dim ? `<div class="gallery-caption-sub">${escHtml(dim)}</div>` : "";
+    const dimLine = dim ? `<div class="gallery-caption-sub">${escHtml(dim)}</div>` : "";
+    const borrowLine = it.borrowed_from
+      ? `<div class="gallery-caption-sub gallery-borrow-src" title="${escHtml(it.borrowed_from)}">来源: ${escHtml(it.borrowed_from)}</div>`
+      : "";
+    const subLine = `${dimLine}${borrowLine}`;
 
     let thumbHtml = "";
     if (it.format === "mp4" || it.type === "video") {
@@ -1975,13 +1981,420 @@
     }
   }
 
+  const ASSET_TYPE_LABELS = {
+    box2dfront: "2D 封面",
+    box3d: "3D 盒装",
+    box2dside: "侧封",
+    box2dback: "封底",
+    support: "卡带/光盘",
+    wheel: "标题 Logo",
+    screenshottitle: "标题画面",
+    screenshot: "实机截图",
+    fanart: "同人背景",
+    manual: "说明书 PDF",
+    video: "演示视频 MP4",
+  };
+  const ASSET_EXTRA_SS_SYSTEMS = [
+    ["fds", "FDS 磁碟机 (#106)"],
+    ["gw", "Game & Watch (#52)"],
+    ["satellaview", "Satellaview (#107)"],
+  ];
+  const assetModalState = {
+    targetRegion: "jp",
+    onlyMissing: false,
+    selectedType: "wheel",
+    actionMode: "borrow",
+    borrowSrc: "ss",
+    borrowSeq: 0,
+  };
+
+  function openAssetUploadModal() {
+    const w = state.detailWork;
+    if (!w) return;
+    if (!w.ss_game_id) {
+      alert("请先绑定或刮削 ScreenScraper ID 后再管理/借用媒体资产");
+      return;
+    }
+    const galReg = ($("gallery-filter-region")?.value || "").trim().toLowerCase();
+    const defReg = String(w.default_region || "wor").toLowerCase();
+    assetModalState.targetRegion = galReg || defReg || "wor";
+    assetModalState.onlyMissing = false;
+    $("asset-only-missing").checked = false;
+    $("asset-upload-msg").textContent = "";
+    $("asset-upload-file").value = "";
+    $("asset-modal-title").textContent = `上传 / 替换与借用媒体资产 · ${displayTitle(w)}`;
+
+    // 初始化类型下拉与关键词
+    const typeSel = $("borrow-filter-type");
+    typeSel.innerHTML = GALLERY_TYPE_ORDER.map((t) => `<option value="${t}">${escHtml(ASSET_TYPE_LABELS[t] || t)} (${t})</option>`).join("");
+    const inv = (w.ss_metadata?.media_inventory || []).filter((it) => it.downloaded);
+    const curSet = new Set(inv.filter((it) => String(it.region || "wor").toLowerCase() === assetModalState.targetRegion).map((it) => it.type));
+    const firstMissing = GALLERY_TYPE_ORDER.find((t) => !curSet.has(t));
+    assetModalState.selectedType = (!curSet.has("wheel") ? "wheel" : firstMissing) || GALLERY_TYPE_ORDER[0];
+    assetModalState.actionMode = "borrow";
+    assetModalState.borrowSrc = "ss";
+
+    $("borrow-query-input").value = w.title_en || w.title_jp || w.title_zh || "";
+    $("borrow-ssid-input").value = "";
+    $("borrow-filter-type").value = assetModalState.selectedType;
+    $("borrow-filter-region").value = assetModalState.targetRegion;
+    $("borrow-include-variants").checked = false;
+    $("borrow-results-grid").innerHTML = "";
+    $("borrow-results-status").textContent = "可选择筛选条件后点击「🔍 搜索素材」，或切换「本作品其他区域 / 本地馆藏」。";
+
+    syncAssetActionModeUI();
+    syncBorrowSourceUI();
+    renderAssetModalGrid();
+    $("asset-upload-modal").classList.remove("hidden");
+  }
+
+  function syncAssetActionModeUI() {
+    const mode = assetModalState.actionMode;
+    document.querySelectorAll(".asset-mode-btn").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.mode === mode);
+    });
+    $("asset-pane-borrow").classList.toggle("hidden", mode !== "borrow");
+    $("asset-pane-upload").classList.toggle("hidden", mode !== "upload");
+  }
+
+  function syncBorrowSourceUI() {
+    const src = assetModalState.borrowSrc;
+    document.querySelectorAll(".borrow-src-btn").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.src === src);
+    });
+    const mtype = $("borrow-filter-type").value || assetModalState.selectedType || "wheel";
+    $("borrow-platform-wrap").classList.toggle("hidden", src === "self");
+    $("borrow-query-wrap").classList.toggle("hidden", src === "self");
+    $("borrow-ssid-wrap").classList.toggle("hidden", src !== "ss");
+    $("borrow-variants-wrap").classList.toggle("hidden", !((src === "ss" || src === "self") && mtype === "wheel"));
+    $("btn-borrow-search").classList.toggle("hidden", src === "self");
+
+    const platSel = $("borrow-filter-platform");
+    const prevPlat = platSel.value;
+    const allPlats = state.allPlatforms?.length ? state.allPlatforms : (state.platforms || []);
+    if (src === "ss") {
+      const extraOpts = ASSET_EXTRA_SS_SYSTEMS.map(([val, lbl]) => `<option value="${val}">${escHtml(lbl)}</option>`).join("");
+      const catOpts = allPlats
+        .filter((p) => p.ss_id)
+        .map((p) => `<option value="${escHtml(p.id)}">${escHtml(p.short || p.id)} · ${escHtml(p.name)} (#${p.ss_id})</option>`)
+        .join("");
+      platSel.innerHTML = `<option value="related">✨ 智能关联平台 (推荐)</option>${extraOpts}${catOpts}`;
+      if ([...platSel.options].some((o) => o.value === prevPlat)) {
+        platSel.value = prevPlat;
+      } else {
+        platSel.value = state.detailWork?.platform_id === "famicom" ? "fds" : "related";
+      }
+    } else if (src === "local") {
+      const catOpts = allPlats
+        .map((p) => `<option value="${escHtml(p.id)}">${escHtml(p.short || p.id)} · ${escHtml(p.name)}</option>`)
+        .join("");
+      platSel.innerHTML = `<option value="">全部本地平台</option>${catOpts}`;
+      if ([...platSel.options].some((o) => o.value === prevPlat)) {
+        platSel.value = prevPlat;
+      }
+    }
+    if (src === "self") {
+      runBorrowSearch();
+    }
+  }
+
+  function renderAssetModalGrid() {
+    const w = state.detailWork;
+    if (!w) return;
+    const inv = (w.ss_metadata?.media_inventory || []).filter((it) => it.downloaded);
+    const targetReg = assetModalState.targetRegion || "wor";
+
+    const regCounts = new Map();
+    inv.forEach((it) => {
+      const r = String(it.region || "wor").toLowerCase();
+      if (!regCounts.has(r)) regCounts.set(r, new Set());
+      if (GALLERY_TYPE_ORDER.includes(it.type)) regCounts.get(r).add(it.type);
+    });
+    const allRegs = Array.from(new Set([...GALLERY_REGION_ORDER, ...regCounts.keys(), targetReg])).filter(Boolean);
+    $("asset-region-tabs").innerHTML = allRegs.map((r) => {
+      const cnt = regCounts.get(r)?.size || 0;
+      const cls = `asset-reg-btn${cnt > 0 ? " has-data" : ""}${r === targetReg ? " active" : ""}`;
+      return `<button class="${cls}" type="button" data-reg="${escHtml(r)}">${escHtml(r.toUpperCase())}${cnt ? ` (${cnt})` : ""}</button>`;
+    }).join("");
+    $("asset-region-tabs").querySelectorAll(".asset-reg-btn").forEach((btn) => {
+      btn.onclick = () => {
+        assetModalState.targetRegion = btn.dataset.reg;
+        if (assetModalState.borrowSrc !== "self") {
+          $("borrow-filter-region").value = assetModalState.targetRegion;
+        }
+        renderAssetModalGrid();
+        if (assetModalState.borrowSrc === "self") runBorrowSearch();
+      };
+    });
+
+    const slotByType = new Map();
+    const worSharedByType = new Map();
+    inv.forEach((it) => {
+      const r = String(it.region || "wor").toLowerCase();
+      if (r === targetReg && !slotByType.has(it.type)) {
+        slotByType.set(it.type, it);
+      }
+      if (r === "wor" && !worSharedByType.has(it.type)) {
+        worSharedByType.set(it.type, it);
+      }
+    });
+
+    const readyCount = GALLERY_TYPE_ORDER.filter((t) => slotByType.has(t)).length;
+    const typesToShow = assetModalState.onlyMissing
+      ? GALLERY_TYPE_ORDER.filter((t) => !slotByType.has(t))
+      : GALLERY_TYPE_ORDER;
+
+    const gridWrap = $("asset-slot-grid");
+    gridWrap.innerHTML = "";
+    const sec = document.createElement("div");
+    sec.className = "media-group-section";
+    sec.innerHTML = `
+      <div class="media-group-bar">
+        <span class="media-group-key">区域:</span>
+        <span class="media-group-val">${escHtml(targetReg)}</span>
+        <span class="media-group-count">已就绪 ${readyCount} / ${GALLERY_TYPE_ORDER.length} 项（点击任意框体上传或借用）</span>
+      </div>
+      <div class="media-group-grid"></div>
+    `;
+    const grid = sec.querySelector(".media-group-grid");
+    if (!typesToShow.length) {
+      grid.innerHTML = `<div class="muted" style="grid-column:1/-1;padding:12px;">当前区域全部 ${GALLERY_TYPE_ORDER.length} 类媒体均已齐备。</div>`;
+    } else {
+      typesToShow.forEach((mtype) => {
+        const it = slotByType.get(mtype) || null;
+        const isSelected = assetModalState.selectedType === mtype;
+        const card = document.createElement("div");
+        card.className = `gallery-card asset-slot-card${it ? "" : " is-empty"}${isSelected ? " active" : ""}`;
+        const labelCn = ASSET_TYPE_LABELS[mtype] || mtype;
+        if (it) {
+          const rawUrl = it.url || `/media/${w.platform_id}/${w.ss_game_id}/${it.filename}`;
+          const sep = rawUrl.includes("?") ? "&" : "?";
+          const u = withTokenParam(state.cacheBust ? `${rawUrl}${sep}v=${state.cacheBust}` : rawUrl);
+          const dim = it.width && it.height ? `${it.width}×${it.height}` : "";
+          const badge = it.borrowed_from
+            ? ` <span class="tag ok" title="借用来源：${escHtml(it.borrowed_from)}">借用</span>`
+            : (it.custom ? ` <span class="tag ok">自定义</span>` : "");
+          const borrowSub = it.borrowed_from
+            ? `<div class="gallery-caption-sub gallery-borrow-src" title="${escHtml(it.borrowed_from)}">来源: ${escHtml(it.borrowed_from)}</div>`
+            : "";
+          let thumbHtml = "";
+          if (it.format === "mp4" || it.type === "video") {
+            thumbHtml = `<video src="${u}" muted preload="metadata"></video>`;
+          } else if (it.format === "pdf" || it.type === "manual") {
+            thumbHtml = `<span style="color:var(--accent-2);font-size:12px;">📄 PDF 说明书</span>`;
+          } else {
+            thumbHtml = `<img src="${u}" alt="${escHtml(it.filename || mtype)}" loading="lazy" />`;
+          }
+          card.innerHTML = `
+            <div class="gallery-thumb-box">${thumbHtml}</div>
+            <div class="gallery-caption">${escHtml(mtype)}${badge}<div class="gallery-caption-sub">${escHtml(labelCn)}${dim ? ` · ${escHtml(dim)}` : ""}</div>${borrowSub}</div>
+          `;
+        } else {
+          const worHint = targetReg !== "wor" && ["fanart", "video", "screenshot", "screenshottitle"].includes(mtype) && worSharedByType.has(mtype)
+            ? "（wor 已有共享）"
+            : "";
+          card.innerHTML = `
+            <div class="gallery-thumb-box">
+              <div class="asset-empty-placeholder">
+                <div class="asset-empty-title">无数据</div>
+                <div class="asset-empty-sub">点击上传 / 借用${escHtml(worHint)}</div>
+              </div>
+            </div>
+            <div class="gallery-caption">${escHtml(mtype)} <span class="tag">缺失</span><div class="gallery-caption-sub">${escHtml(labelCn)}</div></div>
+          `;
+        }
+        card.onclick = () => {
+          assetModalState.selectedType = mtype;
+          $("borrow-filter-type").value = mtype;
+          syncBorrowSourceUI();
+          renderAssetModalGrid();
+          $("asset-slot-panel")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+        };
+        grid.appendChild(card);
+      });
+    }
+    gridWrap.appendChild(sec);
+
+    // 更新底部槽位操作栏状态
+    const selType = assetModalState.selectedType;
+    const selLabel = ASSET_TYPE_LABELS[selType] || selType;
+    const curItem = slotByType.get(selType);
+    $("asset-slot-title").textContent = `当前槽位：${selLabel} (${selType}) · 区域 ${targetReg.toUpperCase()}`;
+    $("asset-slot-status").textContent = curItem
+      ? `已有文件 ${curItem.filename}${curItem.borrowed_from ? `（来自 ${curItem.borrowed_from}）` : ""}`
+      : "当前槽位无数据，可从下方借用或上传本地文件";
+    const fileInput = $("asset-upload-file");
+    if (selType === "video") fileInput.accept = "video/mp4,video/webm,.mp4,.webm";
+    else if (selType === "manual") fileInput.accept = "application/pdf,.pdf";
+    else fileInput.accept = "image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp";
+  }
+
+  async function runBorrowSearch() {
+    const w = state.detailWork;
+    if (!w) return;
+    const src = assetModalState.borrowSrc;
+    const mtype = $("borrow-filter-type").value || assetModalState.selectedType || "wheel";
+    const reg = $("borrow-filter-region").value;
+    const plat = $("borrow-filter-platform").value;
+    const q = $("borrow-query-input").value.trim();
+    const ssid = $("borrow-ssid-input").value.trim();
+    const incVars = $("borrow-include-variants").checked ? "1" : "0";
+    const statusEl = $("borrow-results-status");
+    const gridEl = $("borrow-results-grid");
+    const seq = ++assetModalState.borrowSeq;
+
+    if (src === "self") {
+      statusEl.textContent = "正在检索本作品其他区域素材（含已下载与 ScreenScraper 未下载）...";
+      gridEl.innerHTML = "";
+      try {
+        const qs = new URLSearchParams({
+          media_type: mtype,
+          region: reg,
+          exclude_region: assetModalState.targetRegion,
+          include_variants: incVars,
+        });
+        const data = await api(`/api/v2/works/${encodeURIComponent(w.work_key)}/assets/self-candidates?${qs.toString()}`);
+        if (seq !== assetModalState.borrowSeq) return;
+        const list = data.items || [];
+        statusEl.textContent = list.length
+          ? `本作品其他区域共找到 ${list.length} 项 ${mtype} 素材（含未下载的 SS 区域，点击「⬇ 借用导入」即可直接拉取）`
+          : `本作品其他区域暂无可借用的 ${mtype} 素材（可勾选「含 carbon/steel」或切换「🌐 ScreenScraper 跨平台」）`;
+        renderBorrowCandidates(list);
+      } catch (err) {
+        if (seq !== assetModalState.borrowSeq) return;
+        statusEl.textContent = `检索失败: ${err.message}`;
+        gridEl.innerHTML = "";
+      }
+      return;
+    }
+
+    if (src === "ss" && !q && !ssid) {
+      statusEl.textContent = "请输入关键词或 SS ID 后点击搜索";
+      gridEl.innerHTML = "";
+      return;
+    }
+
+    statusEl.textContent = src === "ss" ? "正在跨平台检索 ScreenScraper 素材..." : "正在检索本地媒体库...";
+    gridEl.innerHTML = "";
+    try {
+      let data;
+      if (src === "ss") {
+        const qs = new URLSearchParams({
+          platform: plat || "related",
+          source_platform: w.platform_id,
+          q,
+          ss_game_id: ssid,
+          media_type: mtype,
+          region: reg,
+          include_variants: incVars,
+        });
+        data = await api(`/api/v2/ss/borrow/search?${qs.toString()}`);
+      } else {
+        const qs = new URLSearchParams({
+          platform: plat,
+          q,
+          media_type: mtype,
+          region: reg,
+          exclude_work_key: w.work_key,
+        });
+        data = await api(`/api/v2/assets/local-search?${qs.toString()}`);
+      }
+      if (seq !== assetModalState.borrowSeq) return;
+      const items = data.items || [];
+      statusEl.textContent = items.length
+        ? `共找到 ${items.length} 条可借用素材（点击「借用导入」即写入 ${assetModalState.targetRegion.toUpperCase()} 区 ${assetModalState.selectedType}）`
+        : "未找到匹配的素材，可尝试切换来源平台、将区域改为「全部区域」或勾选「含 carbon/steel」后重试。";
+      renderBorrowCandidates(items);
+    } catch (err) {
+      if (seq !== assetModalState.borrowSeq) return;
+      statusEl.textContent = `检索失败: ${err.message}`;
+      gridEl.innerHTML = "";
+    }
+  }
+
+  function renderBorrowCandidates(items) {
+    const grid = $("borrow-results-grid");
+    grid.innerHTML = "";
+    items.forEach((it) => {
+      const card = document.createElement("div");
+      card.className = "borrow-cand-card";
+      const sep = String(it.preview_url || "").includes("?") ? "&" : "?";
+      const u = it.preview_url
+        ? withTokenParam(it.source === "ss" ? it.preview_url : `${it.preview_url}${state.cacheBust ? `${sep}v=${state.cacheBust}` : ""}`)
+        : "";
+      let previewHtml = `<span class="muted">无预览</span>`;
+      if (it.format === "mp4" || it.media_type === "video") {
+        previewHtml = u ? `<video src="${u}" muted preload="metadata"></video>` : previewHtml;
+      } else if (it.format === "pdf" || it.media_type === "manual") {
+        previewHtml = `<span style="color:var(--accent-2);font-size:12px;">📄 PDF</span>`;
+      } else if (u) {
+        previewHtml = `<img src="${u}" alt="${escHtml(it.game_title || "")}" loading="lazy" />`;
+      }
+      const sysLabel = it.system_name || it.platform_name || it.platform_id || "";
+      const dlTag = it.downloaded === false ? `<span class="tag warn">SS未下载</span>` : "";
+      card.innerHTML = `
+        <div class="gallery-thumb-box">${previewHtml}</div>
+        <div class="borrow-cand-meta"><b>${escHtml(it.game_title || "-")}</b></div>
+        <div class="borrow-cand-tags">
+          <span class="tag">${escHtml(String(it.region || "wor").toUpperCase())}</span>
+          <span class="tag">${escHtml(it.raw_type || it.media_type)}</span>
+          ${dlTag}
+          ${sysLabel ? `<span class="tag">${escHtml(sysLabel)}</span>` : ""}
+        </div>
+        <button class="btn btn-sm btn-blue borrow-apply-btn" type="button">⬇ 借用导入</button>
+      `;
+      card.querySelector(".borrow-apply-btn").onclick = () => applyBorrowCandidate(it, card.querySelector(".borrow-apply-btn"));
+      grid.appendChild(card);
+    });
+  }
+
+  async function applyBorrowCandidate(cand, btnEl) {
+    const w = state.detailWork;
+    if (!w) return;
+    const msg = $("asset-upload-msg");
+    const targetType = assetModalState.selectedType;
+    const targetReg = assetModalState.targetRegion;
+    if (btnEl) {
+      btnEl.disabled = true;
+      btnEl.textContent = "导入中...";
+    }
+    msg.textContent = `正在导入 ${cand.borrowed_from || cand.raw_type} 到 ${targetType} (${targetReg})...`;
+    try {
+      await api(`/api/v2/works/${encodeURIComponent(w.work_key)}/assets/borrow`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          source: cand.source,
+          media_type: targetType,
+          target_region: targetReg,
+          token: cand.token || "",
+          format: cand.format || "png",
+          source_work_key: cand.source_work_key || "",
+          source_filename: cand.source_filename || cand.filename || "",
+          borrowed_from: cand.borrowed_from || "",
+        }),
+      });
+      bumpCacheBust();
+      await openDetail(w.work_key);
+      renderAssetModalGrid();
+      msg.textContent = `已导入到 ${targetType} (${targetReg.toUpperCase()}) 并重置 Miximage`;
+    } catch (err) {
+      msg.textContent = `借用导入失败: ${err.message}`;
+    } finally {
+      if (btnEl) {
+        btnEl.disabled = false;
+        btnEl.textContent = "⬇ 借用导入";
+      }
+    }
+  }
+
   async function uploadCustomAssetForDetail() {
     if (!state.detailWork) return;
     const fileInput = $("asset-upload-file");
     const file = fileInput.files?.[0];
     if (!file) return alert("请先选择要上传的图片/视频/PDF 文件");
-    const mtype = $("asset-upload-type").value;
-    const reg = $("asset-upload-region").value;
+    const mtype = assetModalState.selectedType || "box2dfront";
+    const reg = assetModalState.targetRegion || "wor";
     const msg = $("asset-upload-msg");
     msg.textContent = "正在上传...";
     try {
@@ -1991,12 +2404,10 @@
         msg.textContent = `上传中 ${pct}%`;
       });
       fileInput.value = "";
-      state.cacheBust = Date.now();
+      bumpCacheBust();
       await openDetail(state.detailWork.work_key);
-      $("asset-upload-msg").textContent = `已替换 ${mtype} (${reg}) 并重置 miximage`;
-      setTimeout(() => {
-        $("asset-upload-modal")?.classList.add("hidden");
-      }, 600);
+      renderAssetModalGrid();
+      $("asset-upload-msg").textContent = `已上传替换 ${mtype} (${reg.toUpperCase()}) 并重置 Miximage`;
     } catch (err) {
       msg.textContent = `上传失败: ${err.message}`;
     }
@@ -6240,13 +6651,49 @@
   $("btn-gal-flat").onclick = () => setGalleryGroupBy("flat");
   $("gallery-filter-type").onchange = renderMediaGallery;
   $("gallery-filter-region").onchange = renderMediaGallery;
-  $("btn-open-asset-upload").onclick = () => {
-    $("asset-upload-msg").textContent = "";
-    $("asset-upload-modal").classList.remove("hidden");
-  };
+  $("btn-open-asset-upload").onclick = openAssetUploadModal;
   $("btn-close-asset-upload").onclick = () => $("asset-upload-modal").classList.add("hidden");
   $("asset-upload-modal-backdrop").onclick = () => $("asset-upload-modal").classList.add("hidden");
   $("btn-upload-asset").onclick = uploadCustomAssetForDetail;
+  $("asset-only-missing").onchange = () => {
+    assetModalState.onlyMissing = $("asset-only-missing").checked;
+    renderAssetModalGrid();
+  };
+  document.querySelectorAll(".asset-mode-btn").forEach((btn) => {
+    btn.onclick = () => {
+      assetModalState.actionMode = btn.dataset.mode || "borrow";
+      syncAssetActionModeUI();
+    };
+  });
+  document.querySelectorAll(".borrow-src-btn").forEach((btn) => {
+    btn.onclick = () => {
+      const nextSrc = btn.dataset.src || "ss";
+      assetModalState.borrowSrc = nextSrc;
+      if (nextSrc === "self") {
+        // 切换至“本作品其他区域”时默认展示全部其他区，避免被目标区过滤成空
+        $("borrow-filter-region").value = "";
+      }
+      syncBorrowSourceUI();
+    };
+  });
+  $("borrow-filter-type").onchange = () => {
+    assetModalState.selectedType = $("borrow-filter-type").value || assetModalState.selectedType;
+    syncBorrowSourceUI();
+    renderAssetModalGrid();
+  };
+  $("borrow-filter-region").onchange = () => {
+    if (assetModalState.borrowSrc === "self") runBorrowSearch();
+  };
+  $("borrow-include-variants").onchange = () => {
+    if (assetModalState.borrowSrc === "self") runBorrowSearch();
+  };
+  $("btn-borrow-search").onclick = runBorrowSearch;
+  $("borrow-query-input").addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      runBorrowSearch();
+    }
+  });
 
   $("btn-open-ss-config").onclick = () => { closeSettings(); openSsConfigModal(); };
   $("btn-back-ss-config").onclick = () => returnToSettingsFrom("ss-config-modal");
