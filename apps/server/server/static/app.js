@@ -1876,6 +1876,39 @@
     }
   }
 
+  async function buildDetailMiximage() {
+    const w = state.detailWork;
+    if (!w) return;
+    const btn = $("btn-gs-build-mix");
+    const msg = $("gs-mix-msg");
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = "合成中...";
+    }
+    if (msg) msg.textContent = "正在按当前布局与素材合成 Miximage...";
+    try {
+      const res = await api("/api/v2/miximages/prebuild", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ work_key: w.work_key, force: true }),
+      });
+      state.cacheBust = Date.now();
+      await openDetail(w.work_key);
+      if (msg) {
+        msg.textContent = res.built
+          ? `已重新合成：${res.miximage || "miximage"}`
+          : "没有可用的合成素材，请先补齐 media 图片";
+      }
+    } catch (err) {
+      if (msg) msg.textContent = `合成失败：${err.message}`;
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = "🖼 合成 Miximage";
+      }
+    }
+  }
+
   async function openGameSettingsModal() {
     if (!state.detailWork) return;
     const w = state.detailWork;
@@ -6602,6 +6635,7 @@
     $("game-settings-modal").classList.add("hidden");
     openSingleWorkScrapeModal("");
   };
+  $("btn-gs-build-mix").onclick = buildDetailMiximage;
   $("btn-close-sw").onclick = () => $("scrape-work-modal").classList.add("hidden");
   $("scrape-work-modal-backdrop").onclick = () => $("scrape-work-modal").classList.add("hidden");
   $("btn-sw-search").onclick = () => searchScrapeModalCandidates(false);

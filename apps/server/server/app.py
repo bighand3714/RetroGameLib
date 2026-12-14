@@ -2528,6 +2528,29 @@ def make_handler(ctx: ServerContext):
                 body = self._read_json_body()
                 if body is None:
                     return
+                work_key = str(body.get("work_key") or "").strip()
+                if work_key:
+                    work = ctx.db.get_work(work_key)
+                    if not work:
+                        return self._send_error_json("Work not found", 404)
+                    ss_game_id = str(work.get("ss_game_id") or "").strip()
+                    if not ss_game_id:
+                        return self._send_error_json("Work is not bound to ScreenScraper", 400)
+                    pid = str(work.get("platform_id") or "").strip()
+                    p = ensure_miximage(
+                        ctx.paths,
+                        pid,
+                        ss_game_id,
+                        work.get("default_region") or "wor",
+                        force=bool(body.get("force", True)),
+                    )
+                    return self._send_json({
+                        "ok": True,
+                        "work_key": work_key,
+                        "platform_id": pid,
+                        "built": 1 if p else 0,
+                        "miximage": f"/media/{pid}/{ss_game_id}/{p.name}" if p else "",
+                    })
                 pid = str(body.get("platform") or "").strip()
                 if pid not in PLATFORM_CATALOG:
                     return self._send_error_json("Unknown platform", 400)
