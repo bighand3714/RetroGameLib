@@ -430,6 +430,26 @@ class LibraryDB:
             row = conn.execute("SELECT * FROM saves_index WHERE save_key = ?", (save_key,)).fetchone()
         return dict(row) if row else None
 
+    def update_work_display(
+        self,
+        work_key: str,
+        *,
+        default_region: str,
+        media_summary: Optional[Dict[str, Any]] = None,
+    ) -> None:
+        now = time.strftime("%Y-%m-%dT%H:%M:%S%z")
+        with self._lock, self._connect() as conn:
+            if media_summary is None:
+                conn.execute(
+                    "UPDATE works SET default_region = ?, updated_at = ? WHERE work_key = ?",
+                    (default_region, now, work_key),
+                )
+            else:
+                conn.execute(
+                    "UPDATE works SET default_region = ?, media_summary_json = ?, updated_at = ? WHERE work_key = ?",
+                    (default_region, json.dumps(media_summary, ensure_ascii=False), now, work_key),
+                )
+
     def stats(self) -> Dict[str, int]:
         with self._lock, self._connect() as conn:
             w = conn.execute("SELECT COUNT(*) FROM works").fetchone()[0]

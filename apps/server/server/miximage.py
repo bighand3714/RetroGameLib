@@ -758,17 +758,30 @@ def _round_corners(img: Image.Image, radius: int = 16) -> Image.Image:
     return rgba
 
 
-def resolve_miximage_sources(gdir: Path, region: str = "wor") -> Dict[str, Optional[Path]]:
-    """根据元数据清单与区域回退策略解析 4 个图层对应的本地媒体文件。"""
+def resolve_miximage_sources(
+    gdir: Path,
+    region: str = "wor",
+    layer_regions: Optional[Dict[str, str]] = None,
+) -> Dict[str, Optional[Path]]:
+    """根据元数据清单、整体区域与每层区域覆盖解析 4 个图层。"""
     reg = normalize_region(region)
     meta = read_json(gdir / "metadata.json", {}) or {}
     inv = meta.get("media_inventory") or []
-    cands = media_region_candidates(reg)
+    overrides = layer_regions or {}
+
+    def _cands(layer: str) -> List[str]:
+        override = normalize_region(overrides.get(layer) or "")
+        return media_region_candidates(override) if override else media_region_candidates(reg)
+
+    shot_cands = _cands("screenshot")
+    box_cands = _cands("box")
+    support_cands = _cands("support")
+    wheel_cands = _cands("wheel")
     return {
-        "screenshot": _pick_media_file(gdir, inv, "screenshot", cands) or _pick_media_file(gdir, inv, "screenshottitle", cands),
-        "box": _pick_media_file(gdir, inv, "box3d", cands) or _pick_media_file(gdir, inv, "box2dfront", cands),
-        "support": _pick_media_file(gdir, inv, "support", cands),
-        "wheel": _pick_media_file(gdir, inv, "wheel", cands),
+        "screenshot": _pick_media_file(gdir, inv, "screenshot", shot_cands) or _pick_media_file(gdir, inv, "screenshottitle", shot_cands),
+        "box": _pick_media_file(gdir, inv, "box3d", box_cands) or _pick_media_file(gdir, inv, "box2dfront", box_cands),
+        "support": _pick_media_file(gdir, inv, "support", support_cands),
+        "wheel": _pick_media_file(gdir, inv, "wheel", wheel_cands),
     }
 
 
@@ -906,8 +919,12 @@ def render_miximage_from_dir(
     layout: Optional[Dict[str, Any]] = None,
     platform_id: str = "",
     paths: Optional[ServerPaths] = None,
+    layer_regions: Optional[Dict[str, str]] = None,
 ) -> Optional[Image.Image]:
-    sources = resolve_miximage_sources(gdir, region)
+    if layer_regions is None:
+        meta = read_json(gdir / "metadata.json", {}) or {}
+        layer_regions = meta.get("miximage_regions") if isinstance(meta.get("miximage_regions"), dict) else {}
+    sources = resolve_miximage_sources(gdir, region, layer_regions)
     loaded: Dict[str, Optional[Image.Image]] = {}
     try:
         for k, p in sources.items():
@@ -960,6 +977,7 @@ def ensure_miximage(
     *,
     force: bool = False,
     layout: Optional[Dict[str, Any]] = None,
+    layer_regions: Optional[Dict[str, str]] = None,
 ) -> Optional[Path]:
     """懒生成并缓存 `miximage_{region}.webp`（透明背景 Artbook 合成图）。"""
     reg = normalize_region(region)
@@ -975,7 +993,7 @@ def ensure_miximage(
         if out_path.exists() and out_path.stat().st_size > 0 and not force:
             return out_path
 
-        canvas = render_miximage_from_dir(gdir, reg, layout=layout, platform_id=platform_id, paths=paths)
+        canvas = render_miximage_from_dir(gdir, reg, layout=layout, platform_id=platform_id, paths=paths, layer_regions=layer_regions)
         if canvas is None:
             return None
 

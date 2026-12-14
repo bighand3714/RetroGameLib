@@ -1876,6 +1876,29 @@
     }
   }
 
+  function populateMixRegionControls(w) {
+    const regions = [];
+    for (const r of [...(w.regions || []), w.default_region, ...Object.values(w.ss_metadata?.miximage_regions || {})]) {
+      const reg = String(r || "").trim().toLowerCase();
+      if (reg && !regions.includes(reg)) regions.push(reg);
+    }
+    regions.sort((a, b) => a.localeCompare(b));
+    const options = regions.map((r) => `<option value="${escHtml(r)}">${escHtml(r.toUpperCase())}</option>`).join("");
+    const defaultSel = $("gs-mix-default-region");
+    if (defaultSel) {
+      defaultSel.innerHTML = options;
+      defaultSel.value = String(w.default_region || regions[0] || "wor").toLowerCase();
+    }
+    const prefs = w.ss_metadata?.miximage_regions || {};
+    for (const layer of ["screenshot", "box", "support", "wheel"]) {
+      const sel = $(`gs-mix-region-${layer}`);
+      if (!sel) continue;
+      sel.innerHTML = `<option value="">跟随默认</option>${options}`;
+      const value = String(prefs[layer] || "").toLowerCase();
+      sel.value = regions.includes(value) ? value : "";
+    }
+  }
+
   async function buildDetailMiximage() {
     const w = state.detailWork;
     if (!w) return;
@@ -1885,15 +1908,30 @@
       btn.disabled = true;
       btn.textContent = "合成中...";
     }
-    if (msg) msg.textContent = "正在按当前布局与素材合成 Miximage...";
+    if (msg) msg.textContent = "正在按当前布局与区域选择合成 Miximage...";
     try {
+      const defaultRegion = $("gs-mix-default-region")?.value || w.default_region || "wor";
+      const layerRegions = {};
+      for (const layer of ["screenshot", "box", "support", "wheel"]) {
+        const value = String($(`gs-mix-region-${layer}`)?.value || "").trim();
+        if (value) layerRegions[layer] = value;
+      }
       const res = await api("/api/v2/miximages/prebuild", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ work_key: w.work_key, force: true }),
+        body: JSON.stringify({
+          work_key: w.work_key,
+          force: true,
+          default_region: defaultRegion,
+          layer_regions: layerRegions,
+        }),
       });
       state.cacheBust = Date.now();
       await openDetail(w.work_key);
+      if (res.default_region && $("gs-mix-default-region")) {
+        $("gs-mix-default-region").value = String(res.default_region).toLowerCase();
+      }
+      if (state.currentPlatform) await fetchPlatformWorks();
       if (msg) {
         msg.textContent = res.built
           ? `已重新合成：${res.miximage || "miximage"}`
@@ -1919,6 +1957,7 @@
         state.works = res.works || [];
       } catch (_) {}
     }
+    populateMixRegionControls(w);
     renderGameSettingsReleases(w);
     $("game-settings-modal").classList.remove("hidden");
   }

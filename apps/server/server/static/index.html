@@ -1012,13 +1012,39 @@
           </div>
           <div class="detail-actions">
             <button id="btn-gs-scrape" class="btn btn-accent" type="button">⚡ 刮削 / 重抓此游戏 (SS)</button>
-            <button id="btn-gs-build-mix" class="btn btn-blue" type="button">🖼 合成 Miximage</button>
             <button id="btn-view-raw" class="btn btn-ghost" type="button">查看 Raw JSON</button>
             <button id="btn-audit-backfill" class="btn btn-ghost" type="button">离线审计/回填</button>
             <a id="btn-open-gamefaqs" class="btn btn-ghost hidden" href="#" target="_blank" rel="noopener">📘 打开 GameFAQs</a>
             <a id="btn-open-manual" class="btn btn-ghost hidden" href="#" target="_blank" rel="noopener">查看说明书 (PDF)</a>
           </div>
-          <div id="gs-mix-msg" class="muted" style="font-size:12px; margin-top:6px;"></div>
+        </div>
+
+        <div class="gs-section">
+          <div class="gs-section-head">
+            <h4>Miximage 图层区域</h4>
+            <span class="muted" style="font-size:11px;">留空 = 跟随默认区域</span>
+          </div>
+          <div class="gs-mix-region-grid">
+            <label>默认区域
+              <select id="gs-mix-default-region" class="select select-sm"></select>
+            </label>
+            <label>截图
+              <select id="gs-mix-region-screenshot" class="select select-sm"></select>
+            </label>
+            <label>盒子
+              <select id="gs-mix-region-box" class="select select-sm"></select>
+            </label>
+            <label>卡带/光盘
+              <select id="gs-mix-region-support" class="select select-sm"></select>
+            </label>
+            <label>Logo
+              <select id="gs-mix-region-wheel" class="select select-sm"></select>
+            </label>
+          </div>
+          <div class="inline-row" style="margin-top:10px; gap:10px; flex-wrap:wrap;">
+            <button id="btn-gs-build-mix" class="btn btn-blue" type="button">🖼 合成 Miximage</button>
+            <span id="gs-mix-msg" class="muted" style="font-size:12px;"></span>
+          </div>
         </div>
 
         <div class="gs-section">

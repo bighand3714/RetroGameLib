@@ -2537,17 +2537,37 @@ def make_handler(ctx: ServerContext):
                     if not ss_game_id:
                         return self._send_error_json("Work is not bound to ScreenScraper", 400)
                     pid = str(work.get("platform_id") or "").strip()
+                    default_region = normalize_region(body.get("default_region") or work.get("default_region") or "wor")
+                    raw_layers = body.get("layer_regions") if isinstance(body.get("layer_regions"), dict) else {}
+                    layer_regions: Dict[str, str] = {}
+                    for layer in ("screenshot", "box", "support", "wheel"):
+                        raw_reg = raw_layers.get(layer)
+                        if not raw_reg or not str(raw_reg).strip():
+                            continue
+                        layer_regions[layer] = normalize_region(str(raw_reg))
+                    meta_path = ctx.paths.media_dir / pid / ss_game_id / "metadata.json"
+                    meta = read_json(meta_path, {}) or {}
+                    meta["default_region"] = default_region
+                    meta["miximage_regions"] = layer_regions
+                    atomic_write_json(meta_path, meta)
                     p = ensure_miximage(
                         ctx.paths,
                         pid,
                         ss_game_id,
-                        work.get("default_region") or "wor",
+                        default_region,
                         force=bool(body.get("force", True)),
+                        layer_regions=layer_regions,
                     )
+                    if p:
+                        summary = dict(work.get("media_summary") or {})
+                        summary["miximage"] = f"/media/{pid}/{ss_game_id}/{p.name}"
+                        ctx.db.update_work_display(work_key, default_region=default_region, media_summary=summary)
                     return self._send_json({
                         "ok": True,
                         "work_key": work_key,
                         "platform_id": pid,
+                        "default_region": default_region,
+                        "layer_regions": layer_regions,
                         "built": 1 if p else 0,
                         "miximage": f"/media/{pid}/{ss_game_id}/{p.name}" if p else "",
                     })

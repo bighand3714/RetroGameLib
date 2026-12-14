@@ -780,8 +780,8 @@ class ScreenScraperService:
         existing = read_json(meta_path, {}) or {}
         fresh = parse_ss_jeu_to_metadata(jeu, platform_id)
 
-        # 保留人工 overrides、shell_color 与 GameFAQs 关联字段
-        for keep_key in ("overrides", "shell_color", "gamefaqs_key", "gamefaqs_id"):
+        # 保留人工 overrides、区域显示偏好与 GameFAQs 关联字段
+        for keep_key in ("overrides", "default_region", "miximage_regions", "shell_color", "gamefaqs_key", "gamefaqs_id"):
             if keep_key in existing:
                 fresh[keep_key] = existing[keep_key]
 

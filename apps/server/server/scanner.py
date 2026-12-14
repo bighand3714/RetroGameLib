@@ -708,7 +708,11 @@ def merge_work_metadata(
     preferred_rom_reg = releases[0]["region"] if releases else "wor"
     cand_regions = media_region_candidates(preferred_rom_reg)
     avail_regions = list(meta.get("regions_available") or [])
-    default_region = next((r for r in cand_regions if r in avail_regions), cand_regions[0] if cand_regions else "wor")
+    override_region = normalize_region(meta.get("default_region") or "")
+    if override_region and override_region in avail_regions:
+        default_region = override_region
+    else:
+        default_region = next((r for r in cand_regions if r in avail_regions), cand_regions[0] if cand_regions else "wor")
 
     media_summary: Dict[str, str] = {}
     if ss_game_id:
