@@ -748,22 +748,11 @@ def merge_work_metadata(
 
 
 def _pick_downloaded_asset(gdir: Path, inventory: List[Dict[str, Any]], mtype: str, region_order: List[str]) -> str:
-    by_reg: Dict[str, str] = {}
-    for item in inventory:
-        if item.get("type") == mtype and item.get("filename"):
-            fname = str(item["filename"])
-            if (gdir / fname).exists():
-                by_reg.setdefault(normalize_region(item.get("region")), fname)
-    for r in region_order:
-        if r in by_reg:
-            return by_reg[r]
-    if by_reg:
-        return next(iter(by_reg.values()))
-    # 兜底直接扫目录文件名（防止未写入 media_inventory 的文件漏掉）
-    for f in sorted(gdir.glob(f"{mtype}_*")):
-        if f.is_file() and not f.name.endswith(".part"):
-            return f.name
-    return ""
+    """统一复用 Miximage 的媒体选择逻辑，返回文件名。"""
+    from server.miximage import _pick_media_file
+
+    picked = _pick_media_file(gdir, inventory, mtype, region_order)
+    return picked.name if picked else ""
 
 
 def _resolve_gamefaqs_for_work(

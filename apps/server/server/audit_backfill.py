@@ -78,7 +78,13 @@ def audit_work_metadata(paths: ServerPaths, platform_id: str, ss_game_id: str) -
     missing_dimensions: List[str] = []
     if meta_dir.exists():
         for fp in sorted(meta_dir.iterdir()):
-            if not fp.is_file() or fp.name == "metadata.json" or fp.name.startswith("miximage_") or fp.name.endswith(".part"):
+            if (
+            not fp.is_file()
+            or fp.name == "metadata.json"
+            or fp.name.startswith("miximage_")
+            or fp.name.startswith(".miximage_")
+            or fp.name.endswith(".part")
+        ):
                 continue
             if fp.stat().st_size <= 0:
                 zero_byte_files.append(fp.name)
@@ -163,8 +169,16 @@ def backfill_work_metadata(
 
     if parsed:
         merged: Dict[str, Any] = dict(parsed)
-        # 保留手工编辑及外部关联
-        for keep_key in ("overrides", "shell_color", "gamefaqs_key", "gamefaqs_id"):
+        # 保留手工编辑、每游戏 Miximage 媒体偏好及外部关联
+        for keep_key in (
+            "overrides",
+            "shell_color",
+            "gamefaqs_key",
+            "gamefaqs_id",
+            "default_region",
+            "miximage_regions",
+            "miximage_layout",
+        ):
             if keep_key in existing:
                 merged[keep_key] = existing[keep_key]
         # 若 existing 中已有某些补全字段而 parsed 为空，也保留
@@ -214,7 +228,13 @@ def backfill_work_metadata(
     # 清理 0 字节残文件并扫描硬盘实际存在文件
     cleaned_zero = 0
     for fp in sorted(meta_dir.iterdir()):
-        if not fp.is_file() or fp.name == "metadata.json" or fp.name.startswith("miximage_") or fp.name.endswith(".part"):
+        if (
+            not fp.is_file()
+            or fp.name == "metadata.json"
+            or fp.name.startswith("miximage_")
+            or fp.name.startswith(".miximage_")
+            or fp.name.endswith(".part")
+        ):
             continue
         if fp.stat().st_size <= 0:
             try:

@@ -2926,6 +2926,7 @@
     }
     if (meta.kind === "scrape_work") return `作品：${meta.title || meta.workKey || "-"}`;
     if (meta.kind === "scan") return `扫描：${meta.platformId || "全部平台"}`;
+    if (meta.kind === "rebuild_miximages") return `Miximage 重建：${meta.title || meta.platformId || "全部平台"}`;
     return meta.label || "任务";
   }
 
@@ -2940,7 +2941,7 @@
     const s = String(stage || "");
     let active = 0;
     if (/下载/.test(s)) active = 1;
-    else if (/写入|整理|合成/.test(s)) active = 2;
+    else if (/写入|整理|合成|重建/.test(s)) active = 2;
     else if (/完成/.test(s)) active = 3;
     document.querySelectorAll("#job-status-steps .job-step").forEach((el, idx) => {
       el.classList.toggle("done", jobState === "done" || idx < active);
@@ -3004,7 +3005,9 @@
         ? "全局刮削任务"
         : job.kind === "scrape_work"
           ? "游戏刮削任务"
-          : "任务进度";
+          : job.kind === "rebuild_miximages"
+            ? "Miximage 重建任务"
+            : "任务进度";
     $("job-status-origin").textContent = jobOriginText(job);
     $("btn-job-go-page").textContent = jobReturnLabel(job);
     $("job-status-ring-pct").textContent = "0%";
@@ -5094,17 +5097,6 @@
     },
   };
 
-  const MIX_ASPECT_MAP = {
-    auto: null,
-    "4:3": 4 / 3,
-    "8:7": 8 / 7,
-    "3:2": 3 / 2,
-    "10:9": 10 / 9,
-    "16:9": 16 / 9,
-    "3:4": 3 / 4,
-    "1:1": 1,
-  };
-
   const mixStudio = {
     layout: null,
     savedGlobalLayout: null,
@@ -5116,10 +5108,10 @@
     editingProfile: "default", // "default"、6 类场景 key 或 "platform:<pid>"
     rebuildPlatformPinned: false,
     bezels: [],
-    bezelImages: {},
     activeLayer: "box",
     activeTab: "editor",
     samples: [],
+    allSamples: [],
     currentSample: null, // { platform_id, ss_game_id, region, title, platform_short, fanart_url, matched_profile }
     images: { screenshot: null, box: null, support: null, wheel: null },
     cropCache: { key: "", canvas: null, info: null },
@@ -5127,6 +5119,16 @@
     rects: {}, // { [key]: { px, py, w, h, handleX, handleY } }
     drag: null,
     pilTimer: null,
+    configV2: null,
+    serverPreview: { token: 0, loading: false, img: null, dataUrl: "", layout: null, recipe: null, ms: 0, error: "" },
+    previewTimer: null,
+    sourceAvailability: {},
+    layerRegions: {},
+    savedSnapshot: "",
+    history: [],
+    future: [],
+    lastHistoryAt: 0,
+    searchTimer: null,
   };
 
   function getActiveMixLayout() {
@@ -5157,43 +5159,6 @@
     }
   }
 
-  function getEffectiveScreenshotAspect(cfg) {
-    const am = cfg?.aspect_mode || "auto";
-    if (am && am !== "auto") return am;
-    const pid = (mixStudio.currentSample?.platform_id || "").toLowerCase();
-    const platAm = mixStudio.profilesCfg?.platform_aspects?.[pid];
-    return platAm || "auto";
-  }
-
-  const MIX_AUTO_BEZEL_BY_PLAT = {
-    gb: "gb",
-    gbc: "gbc",
-    gba: "gba",
-    gamegear: "gamegear",
-    wonderswan: "wonderswancolor",
-    wonderswancolor: "wonderswancolor",
-    ngp: "ngpc",
-    ngpc: "ngpc",
-  };
-
-  function resolveActiveBezelId(preset) {
-    const p = String(preset || "none");
-    if (p === "none" || !p) return "";
-    if (p === "auto") {
-      const pid = (mixStudio.currentSample?.platform_id || "").toLowerCase();
-      return MIX_AUTO_BEZEL_BY_PLAT[pid] || "";
-    }
-    return p;
-  }
-
-  function hexToRgba(hex, alpha255) {
-    const s = /^#[0-9a-fA-F]{6}$/.test(hex || "") ? hex : "#ffffff";
-    const r = parseInt(s.slice(1, 3), 16);
-    const g = parseInt(s.slice(3, 5), 16);
-    const b = parseInt(s.slice(5, 7), 16);
-    return `rgba(${r}, ${g}, ${b}, ${(Math.max(0, Math.min(255, alpha255)) / 255).toFixed(3)})`;
-  }
-
   function cloneJson(obj) {
     return JSON.parse(JSON.stringify(obj));
   }
@@ -5216,165 +5181,16 @@
     return [px, py];
   }
 
-  function fitContainSize(srcW, srcH, maxW, maxH) {
-    if (!srcW || !srcH) return [maxW, maxH];
-    const s = Math.min(maxW / srcW, maxH / srcH);
-    return [Math.max(1, Math.round(srcW * s)), Math.max(1, Math.round(srcH * s))];
-  }
-
-  function fitWithAspectSize(srcW, srcH, maxW, maxH, aspectMode) {
-    const ar = MIX_ASPECT_MAP[String(aspectMode || "auto").toLowerCase()];
-    if (!ar || ar <= 0) return fitContainSize(srcW, srcH, maxW, maxH);
-    if (maxW / Math.max(1, maxH) > ar) {
-      const nh = Math.max(1, maxH);
-      return [Math.max(1, Math.round(nh * ar)), nh];
-    }
-    const nw = Math.max(1, maxW);
-    return [nw, Math.max(1, Math.round(nw / ar))];
-  }
-
-  function getProcessedScreenshotSource(img, mode = "smart", threshold = 16) {
-    if (!img) return { source: null, w: 0, h: 0, info: null };
-    const sw = img.naturalWidth || img.width;
-    const sh = img.naturalHeight || img.height;
-    const m = String(mode || "smart").toLowerCase();
-    const thr = Math.max(0, Math.min(64, Number(threshold || 16)));
-    if (m === "off" || sw < 16 || sh < 16) {
-      return { source: img, w: sw, h: sh, info: { cropped: false, preservedLetterbox: false } };
-    }
-    const cacheKey = `${img.src || sw + "x" + sh}|${m}|${thr}`;
-    if (mixStudio.cropCache.key === cacheKey && mixStudio.cropCache.canvas) {
-      const c = mixStudio.cropCache.canvas;
-      return { source: c, w: c.width, h: c.height, info: mixStudio.cropCache.info };
-    }
-
-    const tmp = document.createElement("canvas");
-    tmp.width = sw;
-    tmp.height = sh;
-    const tctx = tmp.getContext("2d", { willReadFrequently: true });
-    tctx.drawImage(img, 0, 0, sw, sh);
-    let pixels;
-    try {
-      pixels = tctx.getImageData(0, 0, sw, sh).data;
-    } catch {
-      return { source: img, w: sw, h: sh, info: { cropped: false, preservedLetterbox: false } };
-    }
-
-    const isBlack = (idx) => Math.max(pixels[idx], pixels[idx + 1], pixels[idx + 2]) <= thr;
-    const rowLimit = Math.floor(sw * 0.015);
-    let y0 = 0;
-    while (y0 < sh) {
-      let bright = 0;
-      for (let x = 0; x < sw; x++) {
-        if (!isBlack((y0 * sw + x) * 4) && ++bright > rowLimit) break;
-      }
-      if (bright > rowLimit) break;
-      y0++;
-    }
-    let y1 = sh - 1;
-    while (y1 >= y0) {
-      let bright = 0;
-      for (let x = 0; x < sw; x++) {
-        if (!isBlack((y1 * sw + x) * 4) && ++bright > rowLimit) break;
-      }
-      if (bright > rowLimit) break;
-      y1--;
-    }
-    if (y1 - y0 + 1 < sh * 0.2) {
-      return { source: img, w: sw, h: sh, info: { cropped: false, preservedLetterbox: false } };
-    }
-
-    const activeH = y1 - y0 + 1;
-    const colLimit = Math.floor(activeH * 0.015);
-    let x0 = 0;
-    while (x0 < sw) {
-      let bright = 0;
-      for (let y = y0; y <= y1; y++) {
-        if (!isBlack((y * sw + x0) * 4) && ++bright > colLimit) break;
-      }
-      if (bright > colLimit) break;
-      x0++;
-    }
-    let x1 = sw - 1;
-    while (x1 >= x0) {
-      let bright = 0;
-      for (let y = y0; y <= y1; y++) {
-        if (!isBlack((y * sw + x1) * 4) && ++bright > colLimit) break;
-      }
-      if (bright > colLimit) break;
-      x1--;
-    }
-    if (x1 - x0 + 1 < sw * 0.2) {
-      return { source: img, w: sw, h: sh, info: { cropped: false, preservedLetterbox: false } };
-    }
-
-    let preservedLetterbox = false;
-    if (m === "smart") {
-      const origAr = sw / Math.max(1, sh);
-      const topFrac = y0 / sh;
-      const botFrac = (sh - 1 - y1) / sh;
-      const leftFrac = x0 / sw;
-      const rightFrac = (sw - 1 - x1) / sw;
-      const innerAr = (x1 - x0 + 1) / Math.max(1, y1 - y0 + 1);
-      if (
-        origAr >= 1.18 && origAr <= 1.48 &&
-        leftFrac <= 0.04 && rightFrac <= 0.04 &&
-        topFrac >= 0.06 && botFrac >= 0.06 &&
-        Math.abs(topFrac - botFrac) <= 0.06 &&
-        innerAr >= 1.60
-      ) {
-        y0 = 0;
-        y1 = sh - 1;
-        preservedLetterbox = true;
-      }
-    }
-
-    if (x0 <= 0 && y0 <= 0 && x1 >= sw - 1 && y1 >= sh - 1) {
-      const info = { cropped: false, preservedLetterbox };
-      mixStudio.cropCache = { key: cacheKey, canvas: tmp, info };
-      return { source: tmp, w: sw, h: sh, info };
-    }
-    const cw = x1 - x0 + 1;
-    const ch = y1 - y0 + 1;
-    const out = document.createElement("canvas");
-    out.width = cw;
-    out.height = ch;
-    out.getContext("2d").drawImage(tmp, x0, y0, cw, ch, 0, 0, cw, ch);
-    const info = { cropped: true, preservedLetterbox, box: [x0, y0, x1 + 1, y1 + 1] };
-    mixStudio.cropCache = { key: cacheKey, canvas: out, info };
-    return { source: out, w: cw, h: ch, info };
-  }
-
   function getLayerBoxSize(key) {
-    const activeLayout = getActiveMixLayout();
-    const cfg = activeLayout?.layers?.[key];
+    const rect = mixStudio.rects?.[key];
+    if (rect && rect.w > 0 && rect.h > 0) return [rect.w, rect.h];
+    const cfg = getActiveMixLayout()?.layers?.[key];
     if (!cfg) return [100, 100];
-    const mScale = Math.max(0.6, Math.min(1.6, Number(cfg.mask_scale || 100) / 100));
-    const effW = Math.max(24, Math.round(cfg.max_w * mScale));
-    const effH = Math.max(24, Math.round(cfg.max_h * mScale));
-    const img = mixStudio.images[key];
-
-    if (key === "screenshot") {
-      const bezelId = resolveActiveBezelId(cfg.mask_preset);
-      const bezelMeta = mixStudio.bezels.find((b) => b.id === bezelId);
-      if (bezelId && bezelMeta?.size) {
-        return fitContainSize(bezelMeta.size[0], bezelMeta.size[1], effW, effH);
-      }
-      const proc = getProcessedScreenshotSource(img, cfg.crop_mode, cfg.crop_threshold);
-      const [w, h] = proc.source
-        ? fitWithAspectSize(proc.w, proc.h, effW, effH, getEffectiveScreenshotAspect(cfg))
-        : [Math.round(effW * 0.75), Math.round(effH * 0.75)];
-      const bw = Number(cfg.border_width || 0);
-      const ba = Number(cfg.border_alpha || 0);
-      const extra = (bw > 0 && ba > 0) ? bw * 2 : 0;
-      return [w + extra, h + extra];
-    }
-
-    const [w, h] = img ? fitContainSize(img.naturalWidth || img.width, img.naturalHeight || img.height, effW, effH) : [Math.round(effW * 0.75), Math.round(effH * 0.75)];
-    const bw = Number(cfg.border_width || 0);
-    const ba = Number(cfg.border_alpha || 0);
-    const extra = (bw > 0 && ba > 0) ? bw * 2 : 0;
-    return [w + extra, h + extra];
+    const scale = Math.max(0.6, Math.min(1.6, Number(cfg.mask_scale || 100) / 100));
+    return [
+      Math.max(24, Math.round(Number(cfg.max_w || 100) * scale)),
+      Math.max(24, Math.round(Number(cfg.max_h || 100) * scale)),
+    ];
   }
 
   function drawRoundedClip(ctx, x, y, w, h, r) {
@@ -5392,159 +5208,67 @@
     ctx.closePath();
   }
 
+  function boxesToRects(boxes) {
+    const out = {};
+    Object.entries(boxes || {}).forEach(([key, b]) => {
+      if (!b || !b.w || !b.h) return;
+      out[key] = {
+        px: b.x,
+        py: b.y,
+        w: b.w,
+        h: b.h,
+        handleX: b.x + b.w,
+        handleY: b.y + b.h,
+        visible: b.visible,
+        hasImage: b.has_image,
+      };
+    });
+    return out;
+  }
+
+  function getPreviewLayout() {
+    return mixStudio.serverPreview?.layout || getActiveMixLayout();
+  }
+
+  function resetMixServerPreview() {
+    const token = (mixStudio.serverPreview?.token || 0) + 1;
+    mixStudio.serverPreview = {
+      token,
+      loading: false,
+      img: null,
+      dataUrl: "",
+      layout: null,
+      recipe: null,
+      ms: 0,
+      error: "",
+    };
+    mixStudio.rects = {};
+  }
+
   function composeMixToCanvas(canvasEl, { showOverlays = true } = {}) {
-    const activeLayout = getActiveMixLayout();
-    if (!canvasEl || !activeLayout) return;
-    const cw = activeLayout.canvas_width || 960;
-    const ch = activeLayout.canvas_height || 720;
+    const effective = getPreviewLayout();
+    if (!canvasEl || !effective) return;
+    const cw = effective.canvas_width || 960;
+    const ch = effective.canvas_height || 720;
     if (canvasEl.width !== cw) canvasEl.width = cw;
     if (canvasEl.height !== ch) canvasEl.height = ch;
-
     const ctx = canvasEl.getContext("2d");
     ctx.clearRect(0, 0, cw, ch);
 
-    const layersCfg = activeLayout.layers;
-    const order = Object.keys(MIX_LAYER_META);
-    const sorted = [...order].sort((a, b) => (layersCfg[a].z - layersCfg[b].z) || (order.indexOf(a) - order.indexOf(b)));
-    const rects = {};
-
-    sorted.forEach((key) => {
-      const cfg = layersCfg[key];
-      if (!cfg || !cfg.visible) return;
-      const img = mixStudio.images[key];
-      if (!img) return;
-
-      const mScale = Math.max(0.6, Math.min(1.6, Number(cfg.mask_scale || 100) / 100));
-      const effMaxW = Math.max(24, Math.round(cfg.max_w * mScale));
-      const effMaxH = Math.max(24, Math.round(cfg.max_h * mScale));
-      const rad = Number(cfg.radius || 0);
-
-      let off;
-      let totalW;
-      let totalH;
-
-      if (key === "screenshot") {
-        const proc = getProcessedScreenshotSource(img, cfg.crop_mode, cfg.crop_threshold);
-        const bezelId = resolveActiveBezelId(cfg.mask_preset);
-        const bezelMeta = mixStudio.bezels.find((b) => b.id === bezelId);
-        const bezelImg = bezelId ? mixStudio.bezelImages[bezelId] : null;
-        const aspectMode = getEffectiveScreenshotAspect(cfg);
-
-        if (bezelId && bezelMeta && bezelImg) {
-          const [bwOut, bhOut] = fitContainSize(bezelMeta.size[0], bezelMeta.size[1], effMaxW, effMaxH);
-          const [wx, wy, ww, wh] = bezelMeta.window;
-          const sxr = bwOut / Math.max(1, bezelMeta.size[0]);
-          const syr = bhOut / Math.max(1, bezelMeta.size[1]);
-          const twx = Math.round(wx * sxr);
-          const twy = Math.round(wy * syr);
-          const tww = Math.max(1, Math.round(ww * sxr));
-          const twh = Math.max(1, Math.round(wh * syr));
-
-          const [iw, ih] = fitWithAspectSize(proc.w, proc.h, tww, twh, aspectMode);
-          const ix = twx + Math.floor((tww - iw) / 2);
-          const iy = twy + Math.floor((twh - ih) / 2);
-
-          totalW = bwOut;
-          totalH = bhOut;
-          off = document.createElement("canvas");
-          off.width = totalW;
-          off.height = totalH;
-          const octx = off.getContext("2d");
-          octx.save();
-          if (rad > 0) {
-            drawRoundedClip(octx, 0, 0, totalW, totalH, rad);
-            octx.clip();
-          }
-          octx.fillStyle = "#0a0c0e";
-          octx.fillRect(Math.max(0, twx - 2), Math.max(0, twy - 2), tww + 4, twh + 4);
-          octx.drawImage(proc.source, ix, iy, iw, ih);
-          octx.drawImage(bezelImg, 0, 0, totalW, totalH);
-          octx.restore();
-        } else {
-          const [iw, ih] = fitWithAspectSize(proc.w, proc.h, effMaxW, effMaxH, aspectMode);
-          const bw = Number(cfg.border_width || 0);
-          const ba = Number(cfg.border_alpha || 0);
-          const hasBorder = bw > 0 && ba > 0;
-          totalW = iw + (hasBorder ? bw * 2 : 0);
-          totalH = ih + (hasBorder ? bw * 2 : 0);
-          off = document.createElement("canvas");
-          off.width = totalW;
-          off.height = totalH;
-          const octx = off.getContext("2d");
-          if (hasBorder) {
-            octx.save();
-            if (rad > 0) drawRoundedClip(octx, 0, 0, totalW, totalH, rad + bw);
-            else { octx.beginPath(); octx.rect(0, 0, totalW, totalH); }
-            octx.fillStyle = hexToRgba(cfg.border_color, ba);
-            octx.fill();
-            octx.restore();
-          }
-          const ix = hasBorder ? bw : 0;
-          const iy = hasBorder ? bw : 0;
-          octx.save();
-          if (rad > 0) {
-            drawRoundedClip(octx, ix, iy, iw, ih, rad);
-            octx.clip();
-          }
-          octx.drawImage(proc.source, ix, iy, iw, ih);
-          octx.restore();
-        }
-      } else {
-        const [iw, ih] = fitContainSize(img.naturalWidth || img.width, img.naturalHeight || img.height, effMaxW, effMaxH);
-        const bw = Number(cfg.border_width || 0);
-        const ba = Number(cfg.border_alpha || 0);
-        const hasBorder = bw > 0 && ba > 0;
-        totalW = iw + (hasBorder ? bw * 2 : 0);
-        totalH = ih + (hasBorder ? bw * 2 : 0);
-        off = document.createElement("canvas");
-        off.width = totalW;
-        off.height = totalH;
-        const octx = off.getContext("2d");
-        if (hasBorder) {
-          octx.save();
-          if (rad > 0) drawRoundedClip(octx, 0, 0, totalW, totalH, rad + bw);
-          else { octx.beginPath(); octx.rect(0, 0, totalW, totalH); }
-          octx.fillStyle = hexToRgba(cfg.border_color, ba);
-          octx.fill();
-          octx.restore();
-        }
-        const ix = hasBorder ? bw : 0;
-        const iy = hasBorder ? bw : 0;
-        octx.save();
-        if (rad > 0) {
-          drawRoundedClip(octx, ix, iy, iw, ih, rad);
-          octx.clip();
-        }
-        octx.drawImage(img, ix, iy, iw, ih);
-        octx.restore();
-      }
-
-      const [px, py] = computeMixAnchoredPos(cw, ch, totalW, totalH, cfg.anchor, cfg.x, cfg.y);
-      rects[key] = { px, py, w: totalW, h: totalH, handleX: px + totalW, handleY: py + totalH };
-
-      ctx.save();
-      const sRaw = Number(cfg.shadow_alpha || 0);
-      const sAlpha = sRaw / 255;
-      if (sAlpha > 0) {
-        ctx.shadowColor = `rgba(0, 0, 0, ${sAlpha.toFixed(3)})`;
-        ctx.shadowBlur = Number(cfg.shadow_blur || 0);
-        ctx.shadowOffsetX = Number(cfg.shadow_x || 0);
-        ctx.shadowOffsetY = Number(cfg.shadow_y || 0);
-        // 高浓度阴影加叠一次模拟深阴影厚度
-        if (sRaw > 175) {
-          ctx.drawImage(off, px, py);
-        }
-      }
-      ctx.drawImage(off, px, py);
-      ctx.restore();
-    });
-
-    if (canvasEl.id === "mix-canvas") {
-      mixStudio.rects = rects;
+    // 画面完全来自服务端渲染结果；前端只叠加辅助线与交互手柄
+    const previewImg = mixStudio.serverPreview?.img;
+    if (previewImg) {
+      ctx.drawImage(previewImg, 0, 0, cw, ch);
+    } else {
+      ctx.fillStyle = "rgba(255,255,255,0.35)";
+      ctx.font = "16px sans-serif";
+      ctx.textAlign = "center";
+      ctx.fillText(mixStudio.serverPreview?.loading ? "服务端渲染中..." : "等待服务端渲染", cw / 2, ch / 2);
+      ctx.textAlign = "start";
     }
-
     if (!showOverlays) return;
 
+    const rects = mixStudio.rects || {};
     // 辅助线：中心十字 + 三等分 + 1:1 视觉方框参考
     if ($("chk-mix-guides")?.checked) {
       ctx.save();
@@ -5557,12 +5281,9 @@
       [ch / 3, (ch * 2) / 3].forEach((gy) => {
         ctx.beginPath(); ctx.moveTo(0, gy); ctx.lineTo(cw, gy); ctx.stroke();
       });
-
       ctx.strokeStyle = "rgba(240, 184, 117, 0.38)";
       ctx.beginPath(); ctx.moveTo(cw / 2, 0); ctx.lineTo(cw / 2, ch); ctx.stroke();
       ctx.beginPath(); ctx.moveTo(0, ch / 2); ctx.lineTo(cw, ch / 2); ctx.stroke();
-
-      // 1:1 居中参照区域 (720x720)
       const sqLeft = (cw - ch) / 2;
       ctx.strokeStyle = "rgba(56, 189, 248, 0.45)";
       ctx.setLineDash([8, 6]);
@@ -5576,16 +5297,15 @@
     // 图层边框与激活手柄
     if ($("chk-mix-boxes")?.checked) {
       Object.entries(rects).forEach(([key, r]) => {
-        const isActive = key === mixStudio.activeLayer;
         const meta = MIX_LAYER_META[key];
+        if (!meta) return;
+        const isActive = key === mixStudio.activeLayer;
         ctx.save();
         ctx.strokeStyle = isActive ? "#e07343" : `${meta.color}88`;
         ctx.lineWidth = isActive ? 2.5 : 1.2;
         ctx.setLineDash(isActive ? [] : [4, 4]);
         ctx.strokeRect(r.px, r.py, r.w, r.h);
-
         if (isActive) {
-          // 坐标角标
           const tag = `${meta.label} (${r.px}, ${r.py}) · ${r.w}×${r.h}`;
           ctx.font = "bold 12px monospace";
           const tw = ctx.measureText(tag).width + 12;
@@ -5594,8 +5314,6 @@
           ctx.fillRect(r.px, ty, tw, 20);
           ctx.fillStyle = "#f0b875";
           ctx.fillText(tag, r.px + 6, ty + 14);
-
-          // 右下缩放手柄
           ctx.fillStyle = "#e07343";
           ctx.strokeStyle = "#fff";
           ctx.lineWidth = 2;
@@ -5610,12 +5328,104 @@
   }
 
   function renderMixCleanDataUrl() {
+    if (mixStudio.serverPreview?.dataUrl) return mixStudio.serverPreview.dataUrl;
     const off = document.createElement("canvas");
     composeMixToCanvas(off, { showOverlays: false });
     return off.toDataURL("image/webp", 0.9);
   }
 
-  function refreshMixStudioViews() {
+  function getMixPreviewTarget() {
+    const ep = String(mixStudio.editingProfile || "default");
+    if (ep === "default") return { profileOverride: "__base__", activePlatformLayout: false };
+    if (ep.startsWith("platform:")) return { profileOverride: null, activePlatformLayout: true };
+    return { profileOverride: ep, activePlatformLayout: false };
+  }
+
+  function buildMixConfigDraft(overrides = {}) {
+    const profiles = {};
+    Object.entries(mixStudio.profilesCfg?.profiles || {}).forEach(([k, v]) => { profiles[k] = v; });
+    const platformLayouts = cloneJson(mixStudio.profilesCfg?.platform_layouts || {});
+    return {
+      base_layout: cloneJson(mixStudio.layout || {}),
+      enabled: Boolean(mixStudio.profilesCfg?.enabled),
+      profile_diffs: profiles,
+      platform_layout_diffs: platformLayouts,
+      platform_aspects: cloneJson(mixStudio.profilesCfg?.platform_aspects || {}),
+      rules: overrides.rules !== undefined ? overrides.rules : cloneJson(mixStudio.configV2?.rules || []),
+      traits: overrides.traits !== undefined ? overrides.traits : cloneJson(mixStudio.configV2?.traits || {}),
+    };
+  }
+
+  function scheduleMixPreview(immediate = false) {
+    clearTimeout(mixStudio.previewTimer);
+    mixStudio.previewTimer = setTimeout(() => { requestMixServerPreview(); }, immediate ? 40 : 240);
+  }
+
+  async function requestMixServerPreview() {
+    const s = mixStudio.currentSample || {};
+    const hasCustom = Object.keys(mixStudio.customImagesB64 || {}).length > 0;
+    if (!hasCustom && !(s.platform_id && s.ss_game_id)) {
+      setMixStatus("当前无有效样本图片，请先选择游戏样本或点击占位样板。");
+      return;
+    }
+    const token = ++mixStudio.serverPreview.token;
+    mixStudio.serverPreview.loading = true;
+    const metaEl = $("mix-preview-meta");
+    if (metaEl) metaEl.textContent = "服务端渲染中...";
+    const t0 = performance.now();
+    try {
+      const payload = {
+        platform_id: hasCustom ? "" : s.platform_id,
+        ss_game_id: hasCustom ? "" : s.ss_game_id,
+        region: hasCustom ? "wor" : (s.region || "wor"),
+        layer_regions: hasCustom ? {} : (mixStudio.layerRegions || {}),
+        custom_images_b64: hasCustom ? mixStudio.customImagesB64 : null,
+      };
+      if (hasCustom) {
+        payload.layout = cloneJson(getActiveMixLayout());
+      } else {
+        const target = getMixPreviewTarget();
+        payload.config_draft = buildMixConfigDraft();
+        payload.profile_override = target.profileOverride;
+        payload.active_platform_layout = target.activePlatformLayout;
+      }
+      const res = await api("/api/v2/miximages/preview", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      if (token !== mixStudio.serverPreview.token) return;
+      const img = await loadImageFromUrl(res.data_url);
+      if (token !== mixStudio.serverPreview.token) return;
+      mixStudio.serverPreview.img = img;
+      mixStudio.serverPreview.dataUrl = res.data_url || "";
+      mixStudio.serverPreview.layout = res.layout || getActiveMixLayout();
+      mixStudio.serverPreview.recipe = res.recipe || null;
+      mixStudio.serverPreview.ms = Math.round(performance.now() - t0);
+      mixStudio.serverPreview.error = "";
+      mixStudio.rects = boxesToRects(res.layer_boxes);
+      if (res.recipe?.matched && mixStudio.currentSample) {
+        mixStudio.currentSample.matched_profile = res.recipe.matched;
+      }
+      if (res.recipe?.sources) {
+        const avail = {};
+        ["screenshot", "box", "support", "wheel"].forEach((k) => {
+          avail[k] = Boolean(res.recipe.sources[k]);
+        });
+        mixStudio.sourceAvailability = avail;
+      }
+      updateMixPreviewViews();
+    } catch (err) {
+      if (token !== mixStudio.serverPreview.token) return;
+      mixStudio.serverPreview.error = err.message || "服务端渲染失败";
+      if (metaEl) metaEl.textContent = `渲染失败：${mixStudio.serverPreview.error}`;
+      setMixStatus(`服务端渲染失败: ${mixStudio.serverPreview.error}`);
+    } finally {
+      if (token === mixStudio.serverPreview.token) mixStudio.serverPreview.loading = false;
+    }
+  }
+
+  function updateMixPreviewViews() {
     composeMixToCanvas($("mix-canvas"), { showOverlays: true });
     renderMixLayerCards();
     const actRect = mixStudio.rects?.[mixStudio.activeLayer];
@@ -5624,18 +5434,126 @@
       const sz = actRect ? ` · 实渲 ${actRect.w}×${actRect.h}px` : "";
       $("mix-active-layer-title").textContent = `当前图层：${actMeta.label} (${actMeta.badge})${sz}`;
     }
-
-    if (mixStudio.activeTab === "real") {
-      if ($("chk-mix-real-pil")?.checked) {
-        scheduleMixPilPreview(true);
-      } else {
-        const url = renderMixCleanDataUrl();
-        $("mix-real-img-a").src = url;
-        $("mix-real-img-b").src = url;
+    const url = mixStudio.serverPreview.dataUrl || "";
+    if (url) {
+      if ($("mix-real-img-a")) $("mix-real-img-a").src = url;
+      if ($("mix-real-img-b")) $("mix-real-img-b").src = url;
+      if ($("mix-pil-img")) {
+        $("mix-pil-img").src = url;
+        $("mix-pil-img").classList.remove("hidden");
+        $("mix-pil-empty")?.classList.add("hidden");
       }
-    } else if (mixStudio.activeTab === "pil") {
-      scheduleMixPilPreview(false);
     }
+    if ($("mix-pil-meta")) {
+      $("mix-pil-meta").textContent = mixStudio.serverPreview.ms
+        ? `服务端渲染完成 · 尺寸 ${getPreviewLayout()?.canvas_width || 960}×${getPreviewLayout()?.canvas_height || 720} · 耗时 ${mixStudio.serverPreview.ms} ms`
+        : "";
+    }
+    if ($("mix-preview-meta")) {
+      $("mix-preview-meta").textContent = mixStudio.serverPreview.ms ? `服务端渲染 ${mixStudio.serverPreview.ms}ms` : "";
+    }
+    updateMixMatchedBadge();
+    updateMixDirtyState();
+  }
+
+  function refreshMixStudioViews() {
+    // 作废尚未返回的旧预览，避免旧配置在短暂窗口内覆盖新视图
+    mixStudio.serverPreview.token += 1;
+    updateMixPreviewViews();
+    scheduleMixPreview();
+  }
+
+  function stableMixStringify(value) {
+    if (Array.isArray(value)) return `[${value.map((v) => stableMixStringify(v)).join(",")}]`;
+    if (value && typeof value === "object") {
+      return `{${Object.keys(value).sort().map((k) => `${JSON.stringify(k)}:${stableMixStringify(value[k])}`).join(",")}}`;
+    }
+    return JSON.stringify(value);
+  }
+
+  function captureMixEditableState() {
+    return {
+      layout: cloneJson(mixStudio.layout || {}),
+      enabled: Boolean(mixStudio.profilesCfg?.enabled),
+      platform_aspects: cloneJson(mixStudio.profilesCfg?.platform_aspects || {}),
+      profiles: cloneJson(mixStudio.profilesCfg?.profiles || {}),
+      platform_layouts: cloneJson(mixStudio.profilesCfg?.platform_layouts || {}),
+      rules: cloneJson(mixStudio.configV2?.rules || []),
+      traits: cloneJson(mixStudio.configV2?.traits || {}),
+    };
+  }
+
+  function mixStateSignature() {
+    return stableMixStringify(captureMixEditableState());
+  }
+
+  function hasMixChanges() {
+    return Boolean(mixStudio.savedSnapshot) && mixStateSignature() !== mixStudio.savedSnapshot;
+  }
+
+  function markMixSaved() {
+    mixStudio.savedSnapshot = mixStateSignature();
+    updateMixDirtyState();
+  }
+
+  function updateMixDirtyState() {
+    const el = $("mix-dirty-state");
+    if (!el) return;
+    const dirty = hasMixChanges();
+    el.textContent = dirty ? "有未保存修改" : "未修改";
+    el.style.color = dirty ? "#f0b875" : "";
+  }
+
+  function pushMixHistory(coalesceMs = 0) {
+    if (!mixStudio.layout || !mixStudio.profilesCfg) return;
+    const now = Date.now();
+    if (coalesceMs && mixStudio.lastHistoryAt && now - mixStudio.lastHistoryAt < coalesceMs) {
+      mixStudio.lastHistoryAt = now;
+      return;
+    }
+    mixStudio.lastHistoryAt = now;
+    mixStudio.history.push(captureMixEditableState());
+    if (mixStudio.history.length > 40) mixStudio.history.shift();
+    mixStudio.future = [];
+  }
+
+  function applyMixEditableState(state) {
+    if (!state) return;
+    mixStudio.layout = cloneJson(state.layout || mixStudio.defaultLayout || {});
+    if (!mixStudio.profilesCfg) {
+      mixStudio.profilesCfg = { enabled: false, profiles: {}, platform_aspects: {}, platform_layouts: {} };
+    }
+    mixStudio.profilesCfg.enabled = Boolean(state.enabled);
+    mixStudio.profilesCfg.platform_aspects = cloneJson(state.platform_aspects || {});
+    mixStudio.profilesCfg.profiles = cloneJson(state.profiles || {});
+    mixStudio.profilesCfg.platform_layouts = cloneJson(state.platform_layouts || {});
+    if (mixStudio.configV2) {
+      mixStudio.configV2.rules = cloneJson(state.rules || []);
+      mixStudio.configV2.traits = cloneJson(state.traits || {});
+    }
+    renderMixProfileControls();
+    renderMixInspector();
+    refreshMixStudioViews();
+  }
+
+  function undoMixEdit() {
+    if (!mixStudio.history.length) {
+      setMixStatus("没有可撤销的编辑");
+      return;
+    }
+    mixStudio.future.push(captureMixEditableState());
+    applyMixEditableState(mixStudio.history.pop());
+    setMixStatus("已撤销上一步编辑");
+  }
+
+  function redoMixEdit() {
+    if (!mixStudio.future.length) {
+      setMixStatus("没有可重做的编辑");
+      return;
+    }
+    mixStudio.history.push(captureMixEditableState());
+    applyMixEditableState(mixStudio.future.pop());
+    setMixStatus("已重做");
   }
 
   function loadImageFromUrl(url) {
@@ -5648,7 +5566,7 @@
       im.crossOrigin = "anonymous";
       im.onload = () => resolve(im);
       im.onerror = () => resolve(null);
-      im.src = withTokenParam(url);
+      im.src = /^(data:|blob:)/i.test(url) ? url : withTokenParam(url);
     });
   }
 
@@ -5724,6 +5642,7 @@
       },
     }[kind] || null;
     if (!specs) return;
+    resetMixServerPreview();
 
     mixStudio.currentSample = {
       platform_id: "",
@@ -5733,6 +5652,8 @@
       platform_short: specs.short,
       sub: specs.sub,
       fanart_url: "",
+      matched_profile: null,
+      regions: ["wor"],
     };
     mixStudio.customImagesB64 = {
       screenshot: specs.screenshot,
@@ -5740,14 +5661,11 @@
       support: specs.support,
       wheel: specs.wheel,
     };
-    const [ss, bx, sp, wh] = await Promise.all([
-      loadImageFromUrl(specs.screenshot),
-      loadImageFromUrl(specs.box),
-      loadImageFromUrl(specs.support),
-      loadImageFromUrl(specs.wheel),
-    ]);
+    mixStudio.layerRegions = {};
     mixStudio.cropCache = { key: "", canvas: null, info: null };
-    mixStudio.images = { screenshot: ss, box: bx, support: sp, wheel: wh };
+    mixStudio.images = { screenshot: null, box: null, support: null, wheel: null };
+    mixStudio.sourceAvailability = { screenshot: true, box: true, support: true, wheel: true };
+    populateMixLayerRegionControls(["wor"], {});
     renderMixProfileControls();
     updateMixSampleTextAndFanart();
     refreshMixStudioViews();
@@ -5772,12 +5690,8 @@
   }
 
   async function loadBezelImages(bezels) {
+    // 遮罩图片与实际窗口均由服务端读取；前端只保留模板列表用于选择
     mixStudio.bezels = bezels || [];
-    await Promise.all(mixStudio.bezels.map(async (b) => {
-      if (!mixStudio.bezelImages[b.id]) {
-        mixStudio.bezelImages[b.id] = await loadImageFromUrl(b.url);
-      }
-    }));
   }
 
   function getMixPlatformLabel(pid) {
@@ -5800,7 +5714,7 @@
       }
     };
     (state.platforms || []).forEach((p) => addPlat(p.id, p.short, p.name));
-    (mixStudio.samples || []).forEach((s) => addPlat(s.platform_id, s.platform_short, s.platform_id));
+    (mixStudio.allSamples || mixStudio.samples || []).forEach((s) => addPlat(s.platform_id, s.platform_short, s.platform_id));
     Object.keys(mixStudio.profilesCfg?.platform_layouts || {}).forEach((k) => addPlat(k, k.toUpperCase(), k));
 
     const savedLayouts = mixStudio.profilesCfg?.platform_layouts || {};
@@ -5812,14 +5726,8 @@
     });
     sel.innerHTML = opts.join("");
 
-    const samplePid = String(mixStudio.currentSample?.platform_id || "").toLowerCase();
-    if (mixStudio.rebuildPlatformPinned) {
-      sel.value = prevVal && platMap.has(prevVal) ? prevVal : "";
-    } else if (samplePid && platMap.has(samplePid)) {
-      sel.value = samplePid;
-    } else {
-      sel.value = "";
-    }
+    // 重制范围独立于当前样本与编辑目标，切换样本不会改变重制范围
+    sel.value = prevVal && platMap.has(prevVal) ? prevVal : "";
     updateMixActionButtonsText();
   }
 
@@ -5843,6 +5751,49 @@
     const btnSaveRebuild = $("btn-mix-save-rebuild");
     if (btnSaveRebuild) {
       btnSaveRebuild.textContent = targetPid ? `⚡ 保存并重制 ${targetPid.toUpperCase()}` : "⚡ 保存并重制全部";
+    }
+  }
+
+  function updateMixMatchedBadge() {
+    const badge = $("mix-matched-badge");
+    if (!badge) return;
+    const ep = String(mixStudio.editingProfile || "default");
+    const pid = (mixStudio.currentSample?.platform_id || "").toLowerCase();
+    const mp = mixStudio.currentSample?.matched_profile || null;
+    if (!pid && !mp) {
+      badge.textContent = "占位样板";
+      badge.title = "";
+      return;
+    }
+    const editingLabel = ep === "default"
+      ? "全局默认布局"
+      : ep.startsWith("platform:")
+        ? `平台 ${ep.slice(9).toUpperCase()} 专属布局`
+        : `${mixStudio.profilesMeta?.[ep]?.name || ep}`;
+    const matchText = mp
+      ? `${mp.profile_name || mp.profile_id || "未知规则"}${mp.reason ? `（${mp.reason}）` : ""}`
+      : "未知";
+    const sampleHasPlatformLayout = Boolean(pid && mixStudio.profilesCfg?.platform_layouts?.[pid]);
+    if (ep === "default" && mixStudio.profilesCfg?.enabled) {
+      badge.textContent = `⚠ 场景规则已启用：全局默认布局不参与真实渲染；当前编辑 ${editingLabel}，样本命中 ${matchText}${sampleHasPlatformLayout ? "；该平台另有专属布局会优先叠加" : ""}`;
+      badge.title = "要影响真实渲染，请编辑命中的场景规则或平台专属布局";
+    } else if (ep === "default" && sampleHasPlatformLayout) {
+      badge.textContent = `⚠ 样本所在平台 ${pid.toUpperCase()} 有专属布局，实际渲染会优先使用；画布按全局默认布局预演`;
+      badge.title = "平台专属布局会优先于全局默认布局";
+    } else if (ep.startsWith("platform:")) {
+      const targetPid = ep.slice(9).toLowerCase();
+      if (pid && targetPid !== pid) {
+        badge.textContent = `⚠ 正在编辑平台 ${targetPid.toUpperCase()} 布局，但当前样本平台是 ${pid.toUpperCase()}；画布按样本平台预演`;
+      } else {
+        badge.textContent = `🎯 正在编辑 ${editingLabel}；样本命中 ${matchText}`;
+      }
+      badge.title = "平台专属布局会优先于场景规则";
+    } else if (ep !== "default" && mp && ep !== mp.profile_id) {
+      badge.textContent = `⚠ 正在编辑 ${editingLabel}，样本命中 ${matchText}；画布按当前编辑对象预演${sampleHasPlatformLayout ? "；该平台另有专属布局会优先叠加" : ""}`;
+      badge.title = "当前编辑对象与样本实际命中不同，保存时请确认目标";
+    } else {
+      badge.textContent = `样本命中：${matchText} · 正在编辑：${editingLabel}${sampleHasPlatformLayout && ep !== "default" ? " · 该平台另有专属布局会优先叠加" : ""}`;
+      badge.title = mixStudio.profilesMeta?.[mp?.profile_id]?.desc || "";
     }
   }
 
@@ -5878,21 +5829,9 @@
       btnClearPlat.classList.toggle("hidden", !String(mixStudio.editingProfile || "").startsWith("platform:"));
     }
 
-    const mp = mixStudio.currentSample?.matched_profile;
-    const badge = $("mix-matched-badge");
-    const pid = (mixStudio.currentSample?.platform_id || "").toLowerCase();
-    if (badge) {
-      if (pid && platLayouts[pid]) {
-        badge.textContent = `🎯 已绑定平台专属布局 (${pid.toUpperCase()})`;
-        badge.title = "此平台优先使用专属保存的布局参数";
-      } else if (mp) {
-        badge.textContent = `当前样本命中: ${mp.profile_name} (${mp.reason})`;
-        badge.title = mixStudio.profilesMeta?.[mp.profile_id]?.desc || "";
-      } else {
-        badge.textContent = "占位样板";
-      }
-    }
+    updateMixMatchedBadge();
 
+    const pid = (mixStudio.currentSample?.platform_id || "").toLowerCase();
     const platSel = $("mix-platform-aspect-select");
     const platLbl = $("mix-plat-aspect-label");
     if (platLbl) {
@@ -5905,11 +5844,16 @@
     populateMixRebuildPlatforms();
   }
 
-  async function loadMixSampleFromServer(pid, gid, reg) {
+  async function loadMixSampleFromServer(pid, gid, reg, layerRegions) {
     if (!pid || !gid) return;
     setMixStatus(`正在加载素材 ${pid}/${gid} (${reg})...`);
+    resetMixServerPreview();
     try {
-      const data = await api(`/api/v2/miximages/sample-assets?platform_id=${encodeURIComponent(pid)}&ss_game_id=${encodeURIComponent(gid)}&region=${encodeURIComponent(reg || "wor")}`);
+      let url = `/api/v2/miximages/sample-assets?platform_id=${encodeURIComponent(pid)}&ss_game_id=${encodeURIComponent(gid)}&region=${encodeURIComponent(reg || "wor")}`;
+      if (layerRegions !== undefined && layerRegions !== null) {
+        url += `&layer_regions=${encodeURIComponent(JSON.stringify(layerRegions))}`;
+      }
+      const data = await api(url);
       mixStudio.customImagesB64 = {};
       mixStudio.cropCache = { key: "", canvas: null, info: null };
       mixStudio.currentSample = {
@@ -5921,30 +5865,42 @@
         sub: [data.platform_short, data.developer || data.publisher, `区域: ${data.region}`].filter(Boolean).join(" · "),
         fanart_url: data.fanart_url || "",
         matched_profile: data.matched_profile || null,
+        regions: data.regions || [data.region || reg],
       };
+      mixStudio.layerRegions = cloneJson(data.layer_regions || {});
       const srcs = data.sources || {};
-      const [ss, bx, sp, wh] = await Promise.all([
-        loadImageFromUrl(srcs.screenshot),
-        loadImageFromUrl(srcs.box),
-        loadImageFromUrl(srcs.support),
-        loadImageFromUrl(srcs.wheel),
-      ]);
-      mixStudio.images = { screenshot: ss, box: bx, support: sp, wheel: wh };
+      mixStudio.sourceAvailability = {
+        screenshot: Boolean(srcs.screenshot),
+        box: Boolean(srcs.box),
+        support: Boolean(srcs.support),
+        wheel: Boolean(srcs.wheel),
+      };
+      mixStudio.images = { screenshot: null, box: null, support: null, wheel: null };
+      const regSel = $("mix-sample-region");
+      if (regSel) {
+        const regs = data.regions || [data.region || reg];
+        regSel.innerHTML = regs.map((r) => `<option value="${escHtml(r)}">${escHtml(r)}</option>`).join("");
+        regSel.value = data.region || reg;
+      }
+      populateMixLayerRegionControls(data.regions || [data.region || reg], data.layer_regions || {});
       const pidLower = String(pid || "").toLowerCase();
-      if (mixStudio.profilesCfg?.platform_layouts?.[pidLower]) {
-        mixStudio.editingProfile = `platform:${pidLower}`;
-      } else if (String(mixStudio.editingProfile || "").startsWith("platform:")) {
-        mixStudio.editingProfile = mixStudio.profilesCfg?.enabled
-          ? (mixStudio.currentSample.matched_profile?.profile_id || "console_4_3")
-          : "default";
+      const ep = String(mixStudio.editingProfile || "default");
+      const mp = mixStudio.currentSample.matched_profile?.profile_id;
+      if (ep === "default" || ep.startsWith("platform:")) {
+        if (mixStudio.profilesCfg?.platform_layouts?.[pidLower]) {
+          mixStudio.editingProfile = `platform:${pidLower}`;
+        } else if (mixStudio.profilesCfg?.enabled) {
+          mixStudio.editingProfile = mp || "console_4_3";
+        } else {
+          mixStudio.editingProfile = "default";
+        }
       }
       renderMixProfileControls();
       renderMixInspector();
       updateMixSampleTextAndFanart();
       refreshMixStudioViews();
-      const loadedCnt = [ss, bx, sp, wh].filter(Boolean).length;
-      setMixStatus(`已加载「${mixStudio.currentSample.title}」(${data.region})，可用图层 ${loadedCnt}/4`);
-      if (mixStudio.activeTab === "pil") scheduleMixPilPreview(true);
+      const loadedCnt = Object.values(mixStudio.sourceAvailability).filter(Boolean).length;
+      setMixStatus(`已加载「${mixStudio.currentSample.title}」(${data.region})，可用图层 ${loadedCnt}/4；编辑目标：${mixStudio.editingProfile}`);
     } catch (err) {
       setMixStatus(`加载样本失败: ${err.message}`);
     }
@@ -5960,7 +5916,7 @@
       const cfg = layers[key];
       const rect = mixStudio.rects[key];
       const active = key === mixStudio.activeLayer ? "active" : "";
-      const hasImg = Boolean(mixStudio.images[key]);
+      const hasImg = Boolean(mixStudio.sourceAvailability?.[key] || mixStudio.customImagesB64?.[key] || mixStudio.images?.[key]);
       const dimTxt = rect ? `${rect.w}×${rect.h}` : (hasImg ? "隐藏" : "无图");
       return `
         <div class="mix-layer-card ${active}" data-layer="${key}">
@@ -5992,6 +5948,7 @@
     box.querySelectorAll(".mix-vis-chk").forEach((chk) => {
       chk.onchange = () => {
         const k = chk.dataset.layer;
+        pushMixHistory();
         getActiveMixLayout().layers[k].visible = chk.checked;
         refreshMixStudioViews();
       };
@@ -6000,6 +5957,7 @@
       btn.onclick = () => {
         const k = btn.dataset.layer;
         const dz = Number(btn.dataset.dz || 0);
+        pushMixHistory();
         const cur = Number(getActiveMixLayout().layers[k].z || 1);
         getActiveMixLayout().layers[k].z = Math.max(1, Math.min(20, cur + dz));
         if (k === mixStudio.activeLayer) renderMixInspector();
@@ -6013,6 +5971,7 @@
     const key = mixStudio.activeLayer;
     const cfg = activeLayout?.layers?.[key];
     if (!cfg || cfg.anchor === newAnchor) return;
+    pushMixHistory();
     const cw = activeLayout.canvas_width || 960;
     const ch = activeLayout.canvas_height || 720;
     const [w, h] = getLayerBoxSize(key);
@@ -6034,6 +5993,54 @@
     refreshMixStudioViews();
   }
 
+  function getInheritedMixFieldValue(layerKey, fieldKey) {
+    const ep = String(mixStudio.editingProfile || "default");
+    const baseLayout = mixStudio.layout || {};
+    if (ep === "default") {
+      return mixStudio.defaultLayout?.layers?.[layerKey]?.[fieldKey];
+    }
+    if (ep.startsWith("platform:")) {
+      const targetPid = ep.slice(9).toLowerCase();
+      const pid = String(mixStudio.currentSample?.platform_id || "").toLowerCase();
+      if (!pid || pid !== targetPid) return baseLayout?.layers?.[layerKey]?.[fieldKey];
+      let eff = baseLayout;
+      if (mixStudio.profilesCfg?.enabled) {
+        const mpId = mixStudio.currentSample?.matched_profile?.profile_id || "console_4_3";
+        eff = mixStudio.profilesCfg?.profiles?.[mpId] || baseLayout;
+      }
+      eff = cloneJson(eff);
+      const traits = mixStudio.configV2?.traits || {};
+      const shot = eff?.layers?.screenshot;
+      if (shot) {
+        const bezel = traits.bezel?.[pid];
+        if (bezel && ["", "none", "auto"].includes(String(shot.mask_preset || ""))) shot.mask_preset = bezel;
+        const asp = traits.aspect?.[pid];
+        if (asp && shot.aspect_mode === "auto") shot.aspect_mode = asp;
+        const manual = mixStudio.profilesCfg?.platform_aspects?.[pid];
+        if (manual && shot.aspect_mode === "auto") shot.aspect_mode = manual;
+      }
+      return eff?.layers?.[layerKey]?.[fieldKey];
+    }
+    return baseLayout?.layers?.[layerKey]?.[fieldKey];
+  }
+
+  function resetMixField(field) {
+    const activeLayout = getActiveMixLayout();
+    const key = mixStudio.activeLayer;
+    const cfg = activeLayout?.layers?.[key];
+    if (!cfg) return;
+    const inherited = getInheritedMixFieldValue(key, field);
+    if (inherited === undefined) {
+      setMixStatus("当前字段没有可继承的值");
+      return;
+    }
+    pushMixHistory();
+    cfg[field] = inherited;
+    renderMixInspector();
+    refreshMixStudioViews();
+    setMixStatus(`已把 ${field} 恢复为继承值（未保存）`);
+  }
+
   function renderMixInspector() {
     const activeLayout = getActiveMixLayout();
     const key = mixStudio.activeLayer;
@@ -6051,6 +6058,8 @@
       btn.onclick = () => switchMixLayerAnchor(btn.dataset.anchor);
     });
 
+    const cw = Number(activeLayout?.canvas_width || 960);
+    const ch = Number(activeLayout?.canvas_height || 720);
     const isShot = key === "screenshot";
     const extrasBox = $("mix-screenshot-extras");
     if (extrasBox) {
@@ -6058,10 +6067,25 @@
       if (isShot) {
         $("mix-crop-mode").value = cfg.crop_mode || "smart";
         $("mix-aspect-mode").value = cfg.aspect_mode || "auto";
+        if ($("mix-aspect-fit")) $("mix-aspect-fit").value = cfg.aspect_fit || "stretch";
         $("mix-border-color").value = cfg.border_color || "#ffffff";
+        const pid = (mixStudio.currentSample?.platform_id || "").toLowerCase();
+        const showTraits = Boolean(mixStudio.profilesCfg?.enabled)
+          && String(mixStudio.editingProfile || "default") !== "default";
+        const bezelTrait = showTraits ? (mixStudio.configV2?.traits?.bezel?.[pid] || "") : "";
+        const aspectTrait = showTraits ? (mixStudio.configV2?.traits?.aspect?.[pid] || "") : "";
+        const aspSel = $("mix-aspect-mode");
+        if (aspSel?.options?.[0]) {
+          aspSel.options[0].textContent = aspectTrait
+            ? `跟随平台特性 (${aspectTrait})`
+            : "原图比例 (auto)";
+        }
         const maskSel = $("mix-mask-preset");
+        const noneLabel = bezelTrait
+          ? `跟随平台特性 (${bezelTrait})`
+          : "默认边框遮罩（可调粗细/弧度/颜色）";
         const opts = [
-          `<option value="none">默认边框遮罩（可调粗细/弧度/颜色）</option>`,
+          `<option value="none">${escHtml(noneLabel)}</option>`,
           `<option value="auto">按掌机自动适配 (GB / GBC / GBA)</option>`,
           ...mixStudio.bezels.map((b) => `<option value="${escHtml(b.id)}">${escHtml(b.label)}</option>`),
         ];
@@ -6071,20 +6095,20 @@
     }
 
     const fields = [
-      { k: "x", label: "水平偏移 / 边距 X", min: -480, max: 960, step: 1 },
-      { k: "y", label: "垂直偏移 / 边距 Y", min: -360, max: 720, step: 1 },
-      { k: "max_w", label: "最大宽度 max_w", min: 40, max: 960, step: 2 },
-      { k: "max_h", label: "最大高度 max_h", min: 40, max: 720, step: 2 },
+      { k: "x", label: "水平偏移 / 边距 X", min: -cw, max: cw, step: 1 },
+      { k: "y", label: "垂直偏移 / 边距 Y", min: -ch, max: ch, step: 1 },
+      { k: "max_w", label: "最大宽度 max_w", min: 24, max: cw, step: 2 },
+      { k: "max_h", label: "最大高度 max_h", min: 24, max: ch, step: 2 },
       { k: "mask_scale", label: isShot ? "遮罩/边框缩放 %" : "整体等比缩放 %", min: 60, max: 160, step: 2 },
-      { k: "radius", label: "边缘弧度 radius", min: 0, max: 80, step: 1 },
+      { k: "radius", label: "边缘弧度 radius", min: 0, max: 120, step: 1 },
       { k: "border_width", label: "默认边框粗细", min: 0, max: 32, step: 1 },
       { k: "border_alpha", label: "默认边框透明度", min: 0, max: 255, step: 5 },
       { k: "shadow_alpha", label: "阴影深浅 (0-255)", min: 0, max: 255, step: 5 },
       { k: "shadow_blur", label: "阴影扩散 blur", min: 0, max: 48, step: 1 },
-      { k: "shadow_x", label: "阴影偏移 X", min: -48, max: 48, step: 1 },
-      { k: "shadow_y", label: "阴影偏移 Y", min: -48, max: 48, step: 1 },
+      { k: "shadow_x", label: "阴影偏移 X", min: -64, max: 64, step: 1 },
+      { k: "shadow_y", label: "阴影偏移 Y", min: -64, max: 64, step: 1 },
       ...(isShot ? [{ k: "crop_threshold", label: "去黑边亮度阈值", min: 0, max: 64, step: 2 }] : []),
-      { k: "z", label: "层级 Z-Index", min: 1, max: 10, step: 1 },
+      { k: "z", label: "层级 Z-Index", min: 1, max: 20, step: 1 },
     ];
 
     const grid = $("mix-controls-grid");
@@ -6092,17 +6116,24 @@
       <div class="mix-ctrl-item">
         <div class="mix-ctrl-head">
           <span>${f.label}</span>
-          <input type="number" class="mix-ctrl-num" data-field="${f.k}" min="${f.min}" max="${f.max}" step="${f.step}" value="${cfg[f.k] ?? 0}" />
+          <span class="inline-row" style="gap:4px;">
+            <input type="number" class="mix-ctrl-num" data-field="${f.k}" min="${f.min}" max="${f.max}" step="${f.step}" value="${cfg[f.k] ?? 0}" />
+            <button type="button" class="btn btn-ghost btn-sm mix-field-reset" data-reset-field="${f.k}" title="恢复为继承值">↺</button>
+          </span>
         </div>
         <input type="range" class="mix-ctrl-range" data-field="${f.k}" min="${f.min}" max="${f.max}" step="${f.step}" value="${cfg[f.k] ?? 0}" />
       </div>
     `).join("");
 
+    grid.querySelectorAll(".mix-field-reset").forEach((btn) => {
+      btn.onclick = () => resetMixField(btn.dataset.resetField);
+    });
     grid.querySelectorAll(".mix-ctrl-range, .mix-ctrl-num").forEach((inp) => {
       inp.oninput = () => {
         const f = inp.dataset.field;
         const val = Number(inp.value);
         if (Number.isNaN(val)) return;
+        pushMixHistory(700);
         cfg[f] = Math.round(val);
         grid.querySelectorAll(`[data-field="${f}"]`).forEach((s) => { if (s !== inp) s.value = cfg[f]; });
 
@@ -6142,94 +6173,140 @@
   }
 
   async function renderMixPilPreview() {
-    const activeLayout = getActiveMixLayout();
-    if (!activeLayout) return;
-    const s = mixStudio.currentSample || {};
-    const hasCustom = Object.keys(mixStudio.customImagesB64 || {}).length > 0;
-    if (!hasCustom && !(s.platform_id && s.ss_game_id)) {
-      setMixStatus("当前无有效样本图片，请先选择游戏样本或点击占位样板。");
-      return;
-    }
-    const layoutForPreview = cloneJson(activeLayout);
-    const platAm = getEffectiveScreenshotAspect(layoutForPreview.layers.screenshot);
-    if (platAm && platAm !== "auto") {
-      layoutForPreview.layers.screenshot.aspect_mode = platAm;
-    }
-
-    const t0 = performance.now();
-    setMixStatus("正在调用服务端 Python PIL 渲染实图...");
-    try {
-      const res = await api("/api/v2/miximages/preview", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          platform_id: hasCustom ? "" : s.platform_id,
-          ss_game_id: hasCustom ? "" : s.ss_game_id,
-          region: s.region || "wor",
-          layout: layoutForPreview,
-          custom_images_b64: hasCustom ? mixStudio.customImagesB64 : null,
-        }),
-      });
-      const ms = Math.round(performance.now() - t0);
-      $("mix-pil-img").src = res.data_url;
-      $("mix-pil-img").classList.remove("hidden");
-      $("mix-pil-empty").classList.add("hidden");
-      $("mix-pil-meta").textContent = `PIL 渲染完成 · 尺寸 ${res.width}×${res.height} · 耗时 ${ms} ms`;
-      if (mixStudio.activeTab === "real" && $("chk-mix-real-pil")?.checked) {
-        $("mix-real-img-a").src = res.data_url;
-        $("mix-real-img-b").src = res.data_url;
-      }
-      setMixStatus(`PIL 实图渲染完成 (${ms} ms)`);
-    } catch (err) {
-      setMixStatus(`PIL 渲染失败: ${err.message}`);
-    }
+    await requestMixServerPreview();
   }
 
   function scheduleMixPilPreview(immediate = false) {
-    clearTimeout(mixStudio.pilTimer);
-    mixStudio.pilTimer = setTimeout(renderMixPilPreview, immediate ? 60 : 280);
+    scheduleMixPreview(immediate);
+  }
+
+  function applyMixServerConfigFields(res) {
+    if (!res || typeof res !== "object") return;
+    if (res.layout) {
+      mixStudio.layout = cloneJson(res.layout);
+      mixStudio.savedGlobalLayout = cloneJson(res.layout);
+    }
+    if (res.default_layout) mixStudio.defaultLayout = cloneJson(res.default_layout);
+    if (res.profiles_cfg) mixStudio.profilesCfg = cloneJson(res.profiles_cfg);
+    if (res.default_profiles) mixStudio.defaultProfiles = cloneJson(res.default_profiles);
+    if (res.profiles_meta) mixStudio.profilesMeta = res.profiles_meta;
+    if (res.profile_order) mixStudio.profileOrder = res.profile_order;
+    if (res.config_v2) mixStudio.configV2 = cloneJson(res.config_v2);
+  }
+
+  function computeMixChangedScopes() {
+    if (!mixStudio.savedSnapshot) return null;
+    let saved;
+    try { saved = JSON.parse(mixStudio.savedSnapshot); } catch (_) { return null; }
+    const cur = captureMixEditableState();
+    const changed = {
+      base: stableMixStringify(cur.layout) !== stableMixStringify(saved.layout),
+      enabled: cur.enabled !== Boolean(saved.enabled),
+      aspects: stableMixStringify(cur.platform_aspects) !== stableMixStringify(saved.platform_aspects || {}),
+      rules: stableMixStringify(cur.rules) !== stableMixStringify(saved.rules || []),
+      traits: stableMixStringify(cur.traits) !== stableMixStringify(saved.traits || {}),
+      profiles: [],
+      platforms: [],
+    };
+    const profileKeys = new Set([...Object.keys(cur.profiles || {}), ...Object.keys(saved.profiles || {})]);
+    profileKeys.forEach((key) => {
+      if (stableMixStringify(cur.profiles?.[key]) !== stableMixStringify(saved.profiles?.[key])) changed.profiles.push(key);
+    });
+    const platformKeys = new Set([...Object.keys(cur.platform_layouts || {}), ...Object.keys(saved.platform_layouts || {})]);
+    platformKeys.forEach((key) => {
+      if (stableMixStringify(cur.platform_layouts?.[key]) !== stableMixStringify(saved.platform_layouts?.[key])) changed.platforms.push(key);
+    });
+    return changed;
+  }
+
+  function mixChangedAny(changed) {
+    return Boolean(
+      changed && (
+        changed.base || changed.enabled || changed.aspects || changed.rules || changed.traits ||
+        changed.profiles.length || changed.platforms.length
+      )
+    );
+  }
+
+  function buildMixSavePatch(changed) {
+    const patch = {};
+    if (changed.base) patch.layout = cloneJson(mixStudio.layout);
+    if (changed.profiles.length) {
+      patch.profile_diffs = {};
+      changed.profiles.forEach((id) => {
+        const has = Object.prototype.hasOwnProperty.call(mixStudio.profilesCfg.profiles || {}, id);
+        patch.profile_diffs[id] = has ? cloneJson(mixStudio.profilesCfg.profiles[id]) : null;
+      });
+    }
+    if (changed.platforms.length) {
+      patch.platform_layout_diffs = {};
+      changed.platforms.forEach((pid) => {
+        const has = Object.prototype.hasOwnProperty.call(mixStudio.profilesCfg.platform_layouts || {}, pid);
+        patch.platform_layout_diffs[pid] = has ? cloneJson(mixStudio.profilesCfg.platform_layouts[pid]) : null;
+      });
+    }
+    if (changed.enabled) patch.enabled = Boolean(mixStudio.profilesCfg.enabled);
+    if (changed.aspects) patch.platform_aspects = cloneJson(mixStudio.profilesCfg.platform_aspects || {});
+    if (changed.rules) patch.rules = cloneJson(mixStudio.configV2?.rules || []);
+    if (changed.traits) patch.traits = cloneJson(mixStudio.configV2?.traits || {});
+    return patch;
   }
 
   async function saveMixLayoutToServer(rebuild = false) {
-    if (!mixStudio.layout) return;
-    const rebuildPid = ($("mix-rebuild-platform")?.value || "").trim().toLowerCase();
+    if (!mixStudio.layout) return false;
+    const changed = computeMixChangedScopes();
+    const unchanged = !mixChangedAny(changed);
     const ep = String(mixStudio.editingProfile || "default");
-    const layoutToSend = (!ep.startsWith("platform:") || !mixStudio.savedGlobalLayout)
-      ? mixStudio.layout
-      : mixStudio.savedGlobalLayout;
-    setMixStatus(
-      rebuild
-        ? `正在保存布局规则并重制${rebuildPid ? `平台「${rebuildPid}」` : "全部平台"}的 Miximage...`
-        : "正在保存布局与规则到 server_config.json..."
-    );
-    try {
-      const res = await api("/api/v2/miximages/layout", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          layout: layoutToSend,
-          profiles_cfg: mixStudio.profilesCfg,
-          rebuild,
-          platform: rebuildPid || null,
-          include_missing: Boolean(rebuild),
-        }),
+    if (changed) {
+      const otherLabels = [];
+      if (changed.base && ep !== "default") otherLabels.push("全局默认布局");
+      changed.profiles.forEach((id) => {
+        if (ep !== id) otherLabels.push(`场景 ${id}`);
       });
-      mixStudio.layout = cloneJson(res.layout);
-      mixStudio.savedGlobalLayout = cloneJson(res.layout);
-      if (res.profiles_cfg) mixStudio.profilesCfg = cloneJson(res.profiles_cfg);
-      renderMixProfileControls();
-      bumpCacheBust();
-      if (state.detailWork) openDetail(state.detailWork.work_key);
-      else if (state.selectedWork) showStaticMiximageOrFallback();
-
-      if (rebuild && res.rebuild_stats) {
-        const scopeText = rebuildPid ? `平台 ${rebuildPid.toUpperCase()}` : "全部平台";
-        setMixStatus(`✅ 已保存并重制完成（${scopeText}）：成功 ${res.rebuild_stats.rebuilt} 张，失败 ${res.rebuild_stats.failed} 张（刷新列表或详情页即刻生效）`);
-      } else {
-        setMixStatus("✅ 布局与规则已保存！");
+      changed.platforms.forEach((pid) => {
+        if (ep !== `platform:${pid}`) otherLabels.push(`平台 ${pid.toUpperCase()} 布局`);
+      });
+      if (otherLabels.length) {
+        const ok = confirm(
+          `检测到其他范围也有未保存修改：${otherLabels.join("、")}。\n\n` +
+          "确定 = 一并保存；取消 = 不保存任何修改。"
+        );
+        if (!ok) {
+          setMixStatus("已取消保存；没有写入任何修改。");
+          return false;
+        }
       }
+    }
+    if (unchanged) {
+      setMixStatus("没有需要保存的布局修改。");
+    } else {
+      setMixStatus("正在保存 Miximage 配置到 server_config.json...");
+    }
+    try {
+      if (!unchanged) {
+        const patch = buildMixSavePatch(changed);
+        const res = await api("/api/v2/miximages/layout", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ config_patch: patch }),
+        });
+        applyMixServerConfigFields(res);
+        markMixSaved();
+        renderMixProfileControls();
+        renderMixInspector();
+        refreshMixStudioViews();
+        bumpCacheBust();
+        if (state.detailWork) openDetail(state.detailWork.work_key);
+        else if (state.selectedWork) showStaticMiximageOrFallback();
+        setMixStatus("✅ Miximage 配置已保存；下次请求会按缓存指纹自动重建受影响的图片。");
+      }
+      if (rebuild) {
+        await rebuildMiximagesForSelectedPlatform({ skipConfirm: true });
+      }
+      return true;
     } catch (err) {
       setMixStatus(`保存失败: ${err.message}`);
+      return false;
     }
   }
 
@@ -6250,79 +6327,35 @@
     }
     if (!mixStudio.profilesCfg.platform_layouts) mixStudio.profilesCfg.platform_layouts = {};
     mixStudio.profilesCfg.platform_layouts[targetPid] = activeLay;
-    if (ep === "default" && mixStudio.savedGlobalLayout) {
-      mixStudio.layout = cloneJson(mixStudio.savedGlobalLayout);
-    }
     mixStudio.editingProfile = `platform:${targetPid}`;
-    setMixStatus(`正在保存平台「${targetPid}」的专属布局...`);
-    try {
-      const res = await api("/api/v2/miximages/layout", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          layout: mixStudio.savedGlobalLayout || mixStudio.layout,
-          profiles_cfg: mixStudio.profilesCfg,
-          platform_layout_id: targetPid,
-          platform_layout: activeLay,
-          rebuild: false,
-        }),
-      });
-      mixStudio.layout = cloneJson(res.layout);
-      mixStudio.savedGlobalLayout = cloneJson(res.layout);
-      if (res.profiles_cfg) mixStudio.profilesCfg = cloneJson(res.profiles_cfg);
-      renderMixProfileControls();
-      renderMixInspector();
-      refreshMixStudioViews();
-      bumpCacheBust();
-      setMixStatus(`✅ 已保存平台 ${targetPid.toUpperCase()} 专属布局！可使用「重制所选平台」或「保存并重制」应用到硬盘缓存。`);
-    } catch (err) {
-      setMixStatus(`保存平台布局失败: ${err.message}`);
-    }
+    await saveMixLayoutToServer(false);
   }
 
   async function clearMixPlatformLayoutFromServer() {
     const ep = String(mixStudio.editingProfile || "default");
     if (!ep.startsWith("platform:")) return;
     const pid = ep.slice(9).toLowerCase();
-    if (!confirm(`确定移除平台「${pid}」的专属布局，改回使用智能场景规则 / 全局默认布局吗？`)) return;
+    if (!confirm(`确定移除平台「${pid}」的专属布局，改回使用智能规则 / 全局默认布局吗？`)) return;
     if (mixStudio.profilesCfg?.platform_layouts) {
       delete mixStudio.profilesCfg.platform_layouts[pid];
     }
     const mpId = mixStudio.currentSample?.matched_profile?.profile_id;
     mixStudio.editingProfile = mixStudio.profilesCfg?.enabled && mpId ? mpId : "default";
-    setMixStatus(`正在移除平台「${pid}」专属布局...`);
-    try {
-      const res = await api("/api/v2/miximages/layout", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          layout: mixStudio.savedGlobalLayout || mixStudio.layout,
-          profiles_cfg: mixStudio.profilesCfg,
-          platform_layout_id: pid,
-          clear_platform_layout: true,
-          rebuild: false,
-        }),
-      });
-      mixStudio.layout = cloneJson(res.layout);
-      mixStudio.savedGlobalLayout = cloneJson(res.layout);
-      if (res.profiles_cfg) mixStudio.profilesCfg = cloneJson(res.profiles_cfg);
-      renderMixProfileControls();
-      renderMixInspector();
-      refreshMixStudioViews();
-      bumpCacheBust();
-      setMixStatus(`✅ 已移除平台 ${pid.toUpperCase()} 专属布局。`);
-    } catch (err) {
-      setMixStatus(`移除失败: ${err.message}`);
-    }
+    await saveMixLayoutToServer(false);
   }
 
-  async function rebuildMiximagesForSelectedPlatform() {
-    const targetPid = ($("mix-rebuild-platform")?.value || "").trim().toLowerCase();
+  async function rebuildMiximagesForSelectedPlatform(options = {}) {
+    const targetPid = options.platform !== undefined
+      ? String(options.platform || "").trim().toLowerCase()
+      : ($("mix-rebuild-platform")?.value || "").trim().toLowerCase();
     const label = targetPid ? `平台「${targetPid.toUpperCase()}」` : "全部平台";
-    if (!confirm(`确认按当前服务端已保存规则与平台布局重制${label}的 Miximage 吗？`)) return;
+    if (!options.skipConfirm) {
+      const ok = confirm(`确认按当前服务端已保存规则与平台布局重制${label}的 Miximage 吗？`);
+      if (!ok) return;
+    }
     const btn = $("btn-mix-rebuild-only");
     if (btn) btn.disabled = true;
-    setMixStatus(`正在重制${label}的 Miximage（含补全缺失图片）...`);
+    setMixStatus(`正在启动${label}的 Miximage 重制任务...`);
     try {
       const res = await api("/api/v2/miximages/rebuild", {
         method: "POST",
@@ -6330,12 +6363,27 @@
         body: JSON.stringify({
           platform: targetPid || null,
           include_missing: true,
+          async: true,
+          force: Boolean(options.force),
         }),
       });
+      if (!res.job) {
+        throw new Error("服务端未返回重建任务");
+      }
+      const st = await runTrackedJob(res.job.job_id, null, {
+        kind: "rebuild_miximages",
+        platformId: targetPid || "",
+        title: `Miximage 重建：${targetPid ? targetPid.toUpperCase() : "全部平台"}`,
+      });
+      if (st?.state === "cancelled") {
+        setMixStatus(`${label} Miximage 重制已停止。`);
+        return;
+      }
       bumpCacheBust();
       if (state.detailWork) openDetail(state.detailWork.work_key);
       else if (state.selectedWork) showStaticMiximageOrFallback();
-      setMixStatus(`✅ ${label} Miximage 重制完成：成功 ${res.rebuilt ?? 0} 张，失败 ${res.failed ?? 0} 张。`);
+      const stats = st?.result || {};
+      setMixStatus(`✅ ${label} Miximage 重制完成：成功 ${stats.rebuilt ?? "?"} 张，失败 ${stats.failed ?? 0} 张。`);
     } catch (err) {
       setMixStatus(`重制失败: ${err.message}`);
     } finally {
@@ -6343,55 +6391,255 @@
     }
   }
 
+  function renderMixSampleOptions() {
+    const sel = $("mix-sample-game");
+    if (!sel) return;
+    const items = mixStudio.samples || [];
+    const cur = mixStudio.currentSample;
+    const curVal = cur && cur.platform_id && cur.ss_game_id ? `${cur.platform_id}::${cur.ss_game_id}` : "";
+    const opts = items.map((it) => `
+      <option value="${escHtml(it.platform_id)}::${escHtml(it.ss_game_id)}">
+        [${escHtml(it.platform_short)}] ${escHtml(it.title)} (${escHtml(it.ss_game_id)})
+      </option>
+    `);
+    if (curVal && !items.some((it) => `${it.platform_id}::${it.ss_game_id}` === curVal)) {
+      opts.unshift(`<option value="${escHtml(curVal)}">[${escHtml(cur.platform_short || "")}] ${escHtml(cur.title || curVal)} (${escHtml(cur.region || "")})</option>`);
+    }
+    sel.innerHTML = opts.length ? opts.join("") : `<option value="">（没有匹配样本）</option>`;
+    if (curVal) sel.value = curVal;
+  }
+
+  function populateMixLayerRegionControls(regions, savedRegions) {
+    const regionList = Array.from(new Set((regions || []).filter(Boolean)));
+    if (!regionList.length) regionList.push("wor");
+    ["screenshot", "box", "support", "wheel"].forEach((layer) => {
+      const sel = $(`mix-layer-region-${layer}`);
+      if (!sel) return;
+      sel.innerHTML = `<option value="">跟随默认</option>` +
+        regionList.map((r) => `<option value="${escHtml(r)}">${escHtml(String(r).toUpperCase())}</option>`).join("");
+      const value = String((savedRegions || {})[layer] || "").toLowerCase();
+      sel.value = regionList.includes(value) ? value : "";
+    });
+  }
+
+  function syncMixLayerRegionsFromInputs() {
+    const out = {};
+    ["screenshot", "box", "support", "wheel"].forEach((layer) => {
+      const sel = $(`mix-layer-region-${layer}`);
+      const val = String(sel?.value || "").trim();
+      if (val) out[layer] = val;
+    });
+    mixStudio.layerRegions = out;
+  }
+
+  async function loadMixSampleOptions(query) {
+    try {
+      const res = await api(`/api/v2/miximages/samples?limit=300&q=${encodeURIComponent(query || "")}`);
+      mixStudio.samples = res.items || [];
+      if (!query) mixStudio.allSamples = mixStudio.samples.slice();
+      renderMixSampleOptions();
+      const cur = mixStudio.currentSample;
+      if (cur?.platform_id && cur?.ss_game_id) {
+        const sel = $("mix-sample-game");
+        if (sel) sel.value = `${cur.platform_id}::${cur.ss_game_id}`;
+      }
+    } catch (err) {
+      setMixStatus(`搜索样本失败: ${err.message}`);
+    }
+  }
+
+  async function saveMixRegionPreferences() {
+    const s = mixStudio.currentSample;
+    if (!s?.platform_id || !s?.ss_game_id) {
+      setMixStatus("请先选择库内真实游戏样本，再保存每游戏区域设置。");
+      return;
+    }
+    syncMixLayerRegionsFromInputs();
+    const defaultRegion = $("mix-sample-region")?.value || s.region || "wor";
+    const statusEl = $("mix-region-status");
+    if (statusEl) statusEl.textContent = "正在保存并合成...";
+    try {
+      const res = await api("/api/v2/miximages/preferences", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          platform_id: s.platform_id,
+          ss_game_id: s.ss_game_id,
+          default_region: defaultRegion,
+          layer_regions: mixStudio.layerRegions,
+          build: true,
+          force: true,
+        }),
+      });
+      mixStudio.currentSample.region = res.default_region || defaultRegion;
+      mixStudio.layerRegions = cloneJson(res.layer_regions || {});
+      bumpCacheBust();
+      if (statusEl) {
+        statusEl.textContent = res.built ? `已保存并合成 ${res.miximage || ""}` : "已保存区域，但没有可用素材合成";
+      }
+      await loadMixSampleFromServer(s.platform_id, s.ss_game_id, mixStudio.currentSample.region, mixStudio.layerRegions);
+    } catch (err) {
+      if (statusEl) statusEl.textContent = `保存区域失败: ${err.message}`;
+      setMixStatus(`保存区域失败: ${err.message}`);
+    }
+  }
+
   async function openMixStudioModal() {
     $("mix-studio-modal").classList.remove("hidden");
     mixStudio.rebuildPlatformPinned = false;
-    setMixStatus("正在读取当前服务端 Miximage 布局、场景规则与遮罩模板...");
+    mixStudio.savedSnapshot = "";
+    mixStudio.history = [];
+    mixStudio.future = [];
+    mixStudio.lastHistoryAt = 0;
+    mixStudio.currentSample = null;
+    mixStudio.customImagesB64 = {};
+    mixStudio.layerRegions = {};
+    mixStudio.rects = {};
+    mixStudio.sourceAvailability = {};
+    mixStudio.images = { screenshot: null, box: null, support: null, wheel: null };
+    resetMixServerPreview();
+    $("mix-canvas")?.getContext("2d")?.clearRect(0, 0, 960, 720);
+    setMixStatus("正在读取当前服务端 Miximage 配置、规则、平台特性与遮罩模板...");
     try {
       const [cfgRes, samRes] = await Promise.all([
         api("/api/v2/miximages/layout"),
-        api("/api/v2/miximages/samples"),
+        api("/api/v2/miximages/samples?limit=400"),
       ]);
-      mixStudio.layout = cloneJson(cfgRes.layout);
-      mixStudio.savedGlobalLayout = cloneJson(cfgRes.layout);
-      mixStudio.defaultLayout = cloneJson(cfgRes.default_layout);
-      mixStudio.profilesCfg = cloneJson(cfgRes.profiles_cfg || { enabled: false, profiles: {}, platform_aspects: {}, platform_layouts: {} });
-      mixStudio.defaultProfiles = cloneJson(cfgRes.default_profiles || {});
-      mixStudio.profilesMeta = cfgRes.profiles_meta || {};
-      mixStudio.profileOrder = cfgRes.profile_order || [];
-      mixStudio.editingProfile = mixStudio.profilesCfg.enabled ? "console_4_3" : "default";
-      await loadBezelImages(cfgRes.bezels || []);
+      applyMixServerConfigFields(cfgRes);
+      mixStudio.editingProfile = "default";
       mixStudio.samples = samRes.items || [];
-
+      mixStudio.allSamples = mixStudio.samples.slice();
+      mixStudio.currentSample = null;
+      markMixSaved();
+      await loadBezelImages(cfgRes.bezels || []);
+      renderMixSampleOptions();
       renderMixProfileControls();
-      const sel = $("mix-sample-game");
       if (mixStudio.samples.length) {
-        sel.innerHTML = mixStudio.samples.map((it) => `
-          <option value="${escHtml(it.platform_id)}::${escHtml(it.ss_game_id)}">
-            [${escHtml(it.platform_short)}] ${escHtml(it.title)} (${escHtml(it.ss_game_id)})
-          </option>
-        `).join("");
-
         const preferred = state.detailWork || state.selectedWork;
         let initSample = mixStudio.samples[0];
         if (preferred?.ss_game_id) {
           const hit = mixStudio.samples.find((it) => it.platform_id === preferred.platform_id && it.ss_game_id === String(preferred.ss_game_id));
           if (hit) initSample = hit;
         }
-        sel.value = `${initSample.platform_id}::${initSample.ss_game_id}`;
         const regSel = $("mix-sample-region");
         const regs = initSample.regions || ["wor", "jp", "us"];
         regSel.innerHTML = regs.map((r) => `<option value="${escHtml(r)}">${escHtml(r)}</option>`).join("");
         regSel.value = initSample.default_region || regs[0];
+        populateMixLayerRegionControls(regs, initSample.layer_regions || {});
         await loadMixSampleFromServer(initSample.platform_id, initSample.ss_game_id, regSel.value);
       } else {
-        sel.innerHTML = `<option value="">（当前库暂无本地媒体，使用占位样板）</option>`;
         await loadMixMockPreset("fc");
       }
       renderMixInspector();
       refreshMixStudioViews();
+      markMixSaved();
     } catch (err) {
       setMixStatus(`初始化失败: ${err.message}`);
+    }
+  }
+
+  function parseMixJsonField(id, label) {
+    const raw = String($(id)?.value || "").trim();
+    if (!raw) throw new Error(`${label}不能为空`);
+    try {
+      return JSON.parse(raw);
+    } catch (err) {
+      throw new Error(`${label} JSON 解析失败：${err.message}`);
+    }
+  }
+
+  function openMixRulesModal() {
+    const cfg = mixStudio.configV2 || {};
+    $("mix-rules-json").value = JSON.stringify(cfg.rules || [], null, 2);
+    $("mix-traits-json").value = JSON.stringify(cfg.traits || {}, null, 2);
+    $("mix-rules-result").textContent = "";
+    $("mix-rules-status").textContent = "修改只影响工作室草稿，点击「应用到工作室」后再用工作室的保存按钮落盘。";
+    $("mix-rules-modal").classList.remove("hidden");
+  }
+
+  function closeMixRulesModal() {
+    $("mix-rules-modal").classList.add("hidden");
+  }
+
+  function applyMixRulesModal() {
+    try {
+      const rules = parseMixJsonField("mix-rules-json", "布局规则");
+      const traits = parseMixJsonField("mix-traits-json", "平台特性");
+      if (!Array.isArray(rules) || !rules.length) throw new Error("布局规则必须是非空数组");
+      if (!traits || Array.isArray(traits) || typeof traits !== "object") throw new Error("平台特性必须是 JSON 对象");
+      pushMixHistory();
+      if (!mixStudio.configV2) mixStudio.configV2 = {};
+      mixStudio.configV2.rules = rules;
+      mixStudio.configV2.traits = traits;
+      closeMixRulesModal();
+      renderMixProfileControls();
+      renderMixInspector();
+      refreshMixStudioViews();
+      setMixStatus("规则/特性已应用到工作室草稿（未保存，点击保存按钮落盘）");
+    } catch (err) {
+      $("mix-rules-status").textContent = `应用失败：${err.message}`;
+    }
+  }
+
+  function resetMixRulesModal() {
+    const cfg = mixStudio.configV2 || {};
+    $("mix-rules-json").value = JSON.stringify(cfg.default_rules || [], null, 2);
+    $("mix-traits-json").value = JSON.stringify(cfg.default_traits || {}, null, 2);
+    $("mix-rules-status").textContent = "已填入系统默认规则与平台特性（尚未应用）。";
+    $("mix-rules-result").textContent = "";
+  }
+
+  async function previewMixRulesModal() {
+    const btn = $("btn-mix-rules-preview");
+    const statusEl = $("mix-rules-status");
+    const resultEl = $("mix-rules-result");
+    let rules;
+    let traits;
+    try {
+      rules = parseMixJsonField("mix-rules-json", "布局规则");
+      traits = parseMixJsonField("mix-traits-json", "平台特性");
+      if (!Array.isArray(rules) || !rules.length) throw new Error("布局规则必须是非空数组");
+      if (!traits || Array.isArray(traits) || typeof traits !== "object") throw new Error("平台特性必须是 JSON 对象");
+    } catch (err) {
+      statusEl.textContent = `预演失败：${err.message}`;
+      return;
+    }
+    if (btn) btn.disabled = true;
+    statusEl.textContent = "正在扫描全库并模拟规则影响...";
+    resultEl.textContent = "";
+    try {
+      const res = await api("/api/v2/miximages/rules/preview", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          config_draft: buildMixConfigDraft({ rules, traits }),
+        }),
+      });
+      const lines = [
+        `样本总数：${res.total ?? 0}`,
+        `生效布局会变化：${res.changed_count ?? 0}`,
+        "",
+        "布局命中分布：",
+      ];
+      (res.distribution || []).forEach((d) => {
+        lines.push(`  ${d.profile_name || d.profile_id}: ${d.count}`);
+      });
+      if (res.rule_counts?.length) {
+        lines.push("", "规则命中次数（含被更高优先级覆盖）：");
+        res.rule_counts.forEach((r) => lines.push(`  ${r.rule_id}: ${r.count}`));
+      }
+      if (res.changed_samples?.length) {
+        lines.push("", "变化样例：");
+        res.changed_samples.forEach((it) => {
+          lines.push(`  [${it.platform_id}] ${it.title} (${it.ss_game_id}) ${it.profile_before || "-"} -> ${it.profile_after || "-"}`);
+        });
+      }
+      resultEl.textContent = lines.join("\n");
+      statusEl.textContent = "预演完成（未保存任何改动）。";
+    } catch (err) {
+      statusEl.textContent = `预演失败：${err.message}`;
+    } finally {
+      if (btn) btn.disabled = false;
     }
   }
 
@@ -6400,7 +6648,7 @@
     if (!canvas) return;
 
     const toCanvasCoords = (ev) => {
-      const activeLayout = getActiveMixLayout();
+      const activeLayout = getPreviewLayout() || getActiveMixLayout();
       const rect = canvas.getBoundingClientRect();
       const cw = activeLayout?.canvas_width || 960;
       const ch = activeLayout?.canvas_height || 720;
@@ -6417,6 +6665,7 @@
       const actRect = mixStudio.rects[mixStudio.activeLayer];
       if (actRect && Math.hypot(cx - actRect.handleX, cy - actRect.handleY) <= 14) {
         const cfg = activeLayout.layers[mixStudio.activeLayer];
+        pushMixHistory();
         mixStudio.drag = {
           mode: "resize",
           layer: mixStudio.activeLayer,
@@ -6424,6 +6673,7 @@
           startCy: cy,
           origW: cfg.max_w,
           origH: cfg.max_h,
+          startRect: { ...actRect },
         };
         canvas.setPointerCapture(ev.pointerId);
         canvas.classList.add("dragging");
@@ -6444,6 +6694,7 @@
         renderMixInspector();
       }
       const cfg = layersCfg[hit];
+      pushMixHistory();
       mixStudio.drag = {
         mode: "move",
         layer: hit,
@@ -6452,6 +6703,7 @@
         origX: cfg.x,
         origY: cfg.y,
         anchor: cfg.anchor,
+        startRect: mixStudio.rects[hit] ? { ...mixStudio.rects[hit] } : null,
       };
       canvas.setPointerCapture(ev.pointerId);
       canvas.classList.add("dragging");
@@ -6467,14 +6719,28 @@
       const cfg = activeLayout.layers[mixStudio.drag.layer];
       if (!cfg) return;
 
+      const dragRect = mixStudio.rects[mixStudio.drag.layer];
+      const startRect = mixStudio.drag.startRect;
       if (mixStudio.drag.mode === "move") {
         const anc = mixStudio.drag.anchor;
         const [vp, hp] = anc === "center" ? ["middle", "center"] : anc.split("-");
         cfg.x = mixStudio.drag.origX + (hp === "right" ? -dx : dx);
         cfg.y = mixStudio.drag.origY + (vp === "bottom" ? -dy : dy);
+        if (dragRect && startRect) {
+          dragRect.px = startRect.px + dx;
+          dragRect.py = startRect.py + dy;
+          dragRect.handleX = dragRect.px + dragRect.w;
+          dragRect.handleY = dragRect.py + dragRect.h;
+        }
       } else if (mixStudio.drag.mode === "resize") {
-        cfg.max_w = Math.max(40, Math.min(activeLayout.canvas_width || 960, mixStudio.drag.origW + dx));
-        cfg.max_h = Math.max(40, Math.min(activeLayout.canvas_height || 720, mixStudio.drag.origH + dy));
+        cfg.max_w = Math.max(24, Math.min(activeLayout.canvas_width || 960, mixStudio.drag.origW + dx));
+        cfg.max_h = Math.max(24, Math.min(activeLayout.canvas_height || 720, mixStudio.drag.origH + dy));
+        if (dragRect && startRect && mixStudio.drag.origW > 0 && mixStudio.drag.origH > 0) {
+          dragRect.w = Math.max(24, Math.round(startRect.w * (cfg.max_w / mixStudio.drag.origW)));
+          dragRect.h = Math.max(24, Math.round(startRect.h * (cfg.max_h / mixStudio.drag.origH)));
+          dragRect.handleX = dragRect.px + dragRect.w;
+          dragRect.handleY = dragRect.py + dragRect.h;
+        }
       }
       syncInspectorInputValues();
       refreshMixStudioViews();
@@ -6484,6 +6750,7 @@
       if (!mixStudio.drag) return;
       mixStudio.drag = null;
       canvas.classList.remove("dragging");
+      scheduleMixPreview(true);
     };
     canvas.addEventListener("pointerup", endDrag);
     canvas.addEventListener("pointercancel", endDrag);
@@ -6492,12 +6759,33 @@
   // 事件绑定
   async function refreshAppCache(rebuildMix = false) {
     const msgEl = $("settings-cache-msg");
-    if (msgEl) msgEl.textContent = rebuildMix ? "正在清空并全库重建 Miximage 缓存..." : "正在刷新前后端缓存与列表索引...";
+    if (msgEl) msgEl.textContent = rebuildMix ? "正在启动全库 Miximage 后台重建..." : "正在刷新前后端缓存与列表索引...";
     try {
+      let rebuilt = 0;
+      let failed = 0;
+      if (rebuildMix) {
+        const jobRes = await api("/api/v2/miximages/rebuild", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ async: true, include_missing: false, force: true }),
+        });
+        if (!jobRes.job) throw new Error("服务端未返回重建任务");
+        const st = await runTrackedJob(jobRes.job.job_id, null, {
+          kind: "rebuild_miximages",
+          title: "全部平台",
+        });
+        const stats = st?.result || {};
+        rebuilt = stats.rebuilt ?? 0;
+        failed = stats.failed ?? 0;
+        if (st?.state === "cancelled") {
+          if (msgEl) msgEl.textContent = "Miximage 重建已停止";
+          return;
+        }
+      }
       const res = await api("/api/v2/cache/refresh", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ clear_miximages: false, rebuild_miximages: rebuildMix }),
+        body: JSON.stringify({ clear_miximages: false, rebuild_miximages: false }),
       });
       bumpCacheBust();
       await loadHealth();
@@ -6509,7 +6797,7 @@
       }
       if (msgEl) {
         msgEl.textContent = rebuildMix
-          ? `✅ 已重建 ${res.rebuilt_miximages || 0} 张 Miximage（失败 ${res.failed_miximages || 0}）并刷新页面图片缓存`
+          ? `✅ 已重建 ${rebuilt} 张 Miximage（失败 ${failed}）并刷新页面图片缓存`
           : "✅ 页面图片与数据索引缓存已刷新（所有预览图已强制更新版本号）";
       }
     } catch (err) {
@@ -6922,10 +7210,17 @@
   $("btn-ss-mgr-backfill").onclick = backfillAllSsArchives;
 
   // Miximage 调校工作室事件
+  const closeMixStudioModal = () => {
+    if (hasMixChanges() && !confirm("当前有未保存的 Miximage 修改，确定关闭工作室吗？")) return;
+    $("mix-studio-modal").classList.add("hidden");
+  };
   $("btn-open-mix-studio").onclick = () => { closeSettings(); openMixStudioModal(); };
-  $("btn-back-mix-studio").onclick = () => returnToSettingsFrom("mix-studio-modal");
-  $("btn-close-mix-studio").onclick = () => $("mix-studio-modal").classList.add("hidden");
-  $("mix-studio-modal-backdrop").onclick = () => $("mix-studio-modal").classList.add("hidden");
+  $("btn-back-mix-studio").onclick = () => {
+    if (hasMixChanges() && !confirm("当前有未保存的 Miximage 修改，确定返回设置吗？")) return;
+    returnToSettingsFrom("mix-studio-modal");
+  };
+  $("btn-close-mix-studio").onclick = closeMixStudioModal;
+  $("mix-studio-modal-backdrop").onclick = closeMixStudioModal;
   $("tab-mix-editor").onclick = () => switchMixTab("editor");
   $("tab-mix-real").onclick = () => switchMixTab("real");
   $("tab-mix-pil").onclick = () => switchMixTab("pil");
@@ -6937,7 +7232,6 @@
   };
   $("chk-mix-guides").onchange = refreshMixStudioViews;
   $("chk-mix-boxes").onchange = refreshMixStudioViews;
-  $("chk-mix-real-pil").onchange = refreshMixStudioViews;
   $("btn-mix-render-pil").onclick = () => {
     switchMixTab("pil");
     renderMixPilPreview();
@@ -6946,24 +7240,53 @@
     const val = $("mix-sample-game").value;
     if (!val || !val.includes("::")) return;
     const [pid, gid] = val.split("::");
-    const item = mixStudio.samples.find((it) => it.platform_id === pid && it.ss_game_id === gid);
+    const item = (mixStudio.samples || []).find((it) => it.platform_id === pid && it.ss_game_id === gid)
+      || (mixStudio.allSamples || []).find((it) => it.platform_id === pid && it.ss_game_id === gid);
+    const same = mixStudio.currentSample && mixStudio.currentSample.platform_id === pid && mixStudio.currentSample.ss_game_id === gid;
     const regSel = $("mix-sample-region");
     const regs = item?.regions || ["wor"];
     regSel.innerHTML = regs.map((r) => `<option value="${escHtml(r)}">${escHtml(r)}</option>`).join("");
     regSel.value = item?.default_region || regs[0];
-    loadMixSampleFromServer(pid, gid, regSel.value);
+    if (same) syncMixLayerRegionsFromInputs();
+    const lr = same ? mixStudio.layerRegions : (item?.layer_regions || undefined);
+    loadMixSampleFromServer(pid, gid, regSel.value, lr);
   };
   $("btn-mix-load-sample").onclick = () => {
     const val = $("mix-sample-game").value;
     if (!val || !val.includes("::")) return;
     const [pid, gid] = val.split("::");
-    loadMixSampleFromServer(pid, gid, $("mix-sample-region").value);
+    syncMixLayerRegionsFromInputs();
+    loadMixSampleFromServer(pid, gid, $("mix-sample-region").value, mixStudio.layerRegions);
   };
+  $("mix-sample-region").onchange = () => {
+    const s = mixStudio.currentSample;
+    if (!s?.platform_id || !s?.ss_game_id) return;
+    syncMixLayerRegionsFromInputs();
+    loadMixSampleFromServer(s.platform_id, s.ss_game_id, $("mix-sample-region").value, mixStudio.layerRegions);
+  };
+  $("mix-sample-search").oninput = () => {
+    clearTimeout(mixStudio.searchTimer);
+    const q = $("mix-sample-search").value.trim();
+    mixStudio.searchTimer = setTimeout(() => loadMixSampleOptions(q), 250);
+  };
+  ["screenshot", "box", "support", "wheel"].forEach((layer) => {
+    const sel = $(`mix-layer-region-${layer}`);
+    if (sel) {
+      sel.onchange = () => {
+        syncMixLayerRegionsFromInputs();
+        const statusEl = $("mix-region-status");
+        if (statusEl) statusEl.textContent = "区域已修改，点击「保存区域并合成」落盘";
+        refreshMixStudioViews();
+      };
+    }
+  });
+  $("btn-mix-save-regions").onclick = saveMixRegionPreferences;
   document.querySelectorAll(".mix-mock-btn").forEach((btn) => {
     btn.onclick = () => loadMixMockPreset(btn.dataset.mock);
   });
   $("chk-mix-profiles-enabled").onchange = () => {
     if (!mixStudio.profilesCfg) return;
+    pushMixHistory();
     mixStudio.profilesCfg.enabled = $("chk-mix-profiles-enabled").checked;
     if (mixStudio.profilesCfg.enabled && mixStudio.editingProfile === "default") {
       const mp = mixStudio.currentSample?.matched_profile?.profile_id || "console_4_3";
@@ -6976,6 +7299,7 @@
   $("mix-profile-select").onchange = () => {
     mixStudio.editingProfile = $("mix-profile-select").value || "default";
     if (mixStudio.editingProfile !== "default" && !mixStudio.editingProfile.startsWith("platform:") && mixStudio.profilesCfg && !mixStudio.profilesCfg.enabled) {
+      pushMixHistory();
       mixStudio.profilesCfg.enabled = true;
       if ($("chk-mix-profiles-enabled")) $("chk-mix-profiles-enabled").checked = true;
     }
@@ -6988,32 +7312,19 @@
     mixStudio.rebuildPlatformPinned = true;
     const chosenPid = ($("mix-rebuild-platform").value || "").trim().toLowerCase();
     updateMixActionButtonsText();
-    if (!chosenPid) return;
-    const curSamplePid = String(mixStudio.currentSample?.platform_id || "").trim().toLowerCase();
-    if (curSamplePid === chosenPid) return;
-    const hit = (mixStudio.samples || []).find((it) => String(it.platform_id || "").toLowerCase() === chosenPid);
-    if (hit) {
-      const sampleSel = $("mix-sample-game");
-      if (sampleSel) sampleSel.value = `${hit.platform_id}::${hit.ss_game_id}`;
-      const regSel = $("mix-sample-region");
-      const regs = hit.regions || ["wor"];
-      if (regSel) {
-        regSel.innerHTML = regs.map((r) => `<option value="${escHtml(r)}">${escHtml(r)}</option>`).join("");
-        regSel.value = hit.default_region || regs[0];
-      }
-      loadMixSampleFromServer(hit.platform_id, hit.ss_game_id, regSel?.value || regs[0]);
-    } else {
-      setMixStatus(`已切换重制范围为 ${chosenPid.toUpperCase()}（该平台暂无已刮削样本，当前画布保留原预览图，可直接调校或重制）`);
-    }
+    setMixStatus(chosenPid
+      ? `已切换重制范围为平台「${chosenPid.toUpperCase()}」（不会改变当前样本或编辑目标）`
+      : "已切换重制范围为全部平台（不会改变当前样本或编辑目标）");
   };
   $("btn-mix-clear-platform").onclick = clearMixPlatformLayoutFromServer;
   $("btn-mix-save-platform").onclick = saveMixPlatformLayoutToServer;
-  $("btn-mix-rebuild-only").onclick = rebuildMiximagesForSelectedPlatform;
+  $("btn-mix-rebuild-only").onclick = () => rebuildMiximagesForSelectedPlatform();
   $("btn-mix-jump-matched").onclick = () => {
     const mp = mixStudio.currentSample?.matched_profile?.profile_id;
     if (!mp) return;
     mixStudio.editingProfile = mp;
     if (mixStudio.profilesCfg && !mixStudio.profilesCfg.enabled) {
+      pushMixHistory();
       mixStudio.profilesCfg.enabled = true;
     }
     renderMixProfileControls();
@@ -7023,6 +7334,7 @@
   $("mix-platform-aspect-select").onchange = () => {
     const pid = (mixStudio.currentSample?.platform_id || "").toLowerCase();
     if (!pid || !mixStudio.profilesCfg) return;
+    pushMixHistory();
     if (!mixStudio.profilesCfg.platform_aspects) mixStudio.profilesCfg.platform_aspects = {};
     const val = $("mix-platform-aspect-select").value;
     if (val) mixStudio.profilesCfg.platform_aspects[pid] = val;
@@ -7033,29 +7345,35 @@
   $("mix-crop-mode").onchange = () => {
     const cfg = getActiveMixLayout()?.layers?.screenshot;
     if (!cfg) return;
+    pushMixHistory();
     cfg.crop_mode = $("mix-crop-mode").value;
     refreshMixStudioViews();
   };
   $("mix-aspect-mode").onchange = () => {
     const cfg = getActiveMixLayout()?.layers?.screenshot;
     if (!cfg) return;
+    pushMixHistory();
     cfg.aspect_mode = $("mix-aspect-mode").value;
+    refreshMixStudioViews();
+  };
+  $("mix-aspect-fit").onchange = () => {
+    const cfg = getActiveMixLayout()?.layers?.screenshot;
+    if (!cfg) return;
+    pushMixHistory();
+    cfg.aspect_fit = $("mix-aspect-fit").value || "stretch";
     refreshMixStudioViews();
   };
   $("mix-mask-preset").onchange = async () => {
     const cfg = getActiveMixLayout()?.layers?.screenshot;
     if (!cfg) return;
+    pushMixHistory();
     cfg.mask_preset = $("mix-mask-preset").value;
-    const bid = resolveActiveBezelId(cfg.mask_preset);
-    if (bid && !mixStudio.bezelImages[bid]) {
-      const bMeta = mixStudio.bezels.find((b) => b.id === bid);
-      if (bMeta) mixStudio.bezelImages[bid] = await loadImageFromUrl(bMeta.url);
-    }
     refreshMixStudioViews();
   };
   $("mix-border-color").oninput = () => {
     const cfg = getActiveMixLayout()?.layers?.screenshot;
     if (!cfg) return;
+    pushMixHistory(700);
     cfg.border_color = $("mix-border-color").value || "#ffffff";
     refreshMixStudioViews();
   };
@@ -7076,7 +7394,10 @@
       });
       await loadBezelImages(res.bezels || []);
       const cfg = getActiveMixLayout()?.layers?.screenshot;
-      if (cfg) cfg.mask_preset = res.bezel_id;
+      if (cfg) {
+        pushMixHistory();
+        cfg.mask_preset = res.bezel_id;
+      }
       renderMixInspector();
       refreshMixStudioViews();
       setMixStatus(`✅ 已从 ScreenScraper 拉取并应用 ${pid} 系统真实遮罩 (${res.bezel_id})`);
@@ -7099,7 +7420,10 @@
         });
         await loadBezelImages(res.bezels || []);
         const cfg = getActiveMixLayout()?.layers?.screenshot;
-        if (cfg) cfg.mask_preset = res.bezel_id;
+        if (cfg) {
+          pushMixHistory();
+          cfg.mask_preset = res.bezel_id;
+        }
         renderMixInspector();
         refreshMixStudioViews();
         setMixStatus(`已上传并应用自定义遮罩：${res.bezel_id}`);
@@ -7115,6 +7439,7 @@
     if (!key) return;
     const src = key === "default" ? mixStudio.defaultLayout : MIX_PRESETS[key];
     if (src) {
+      pushMixHistory();
       setActiveMixLayout(cloneJson(src));
       renderMixInspector();
       refreshMixStudioViews();
@@ -7130,6 +7455,7 @@
     const cw = activeLayout.canvas_width || 960;
     const [w] = getLayerBoxSize(key);
     const [, hp] = cfg.anchor === "center" ? ["middle", "center"] : cfg.anchor.split("-");
+    pushMixHistory();
     cfg.x = hp === "center" ? 0 : Math.round((cw - w) / 2);
     renderMixInspector();
     refreshMixStudioViews();
@@ -7142,6 +7468,7 @@
     const ch = activeLayout.canvas_height || 720;
     const [, h] = getLayerBoxSize(key);
     const [vp] = cfg.anchor === "center" ? ["middle", "center"] : cfg.anchor.split("-");
+    pushMixHistory();
     cfg.y = vp === "middle" ? 0 : Math.round((ch - h) / 2);
     renderMixInspector();
     refreshMixStudioViews();
@@ -7150,6 +7477,7 @@
     const activeLayout = getActiveMixLayout();
     const src = activeLayout?.layers?.[mixStudio.activeLayer];
     if (!src) return;
+    pushMixHistory();
     Object.values(activeLayout.layers).forEach((l) => {
       l.shadow_alpha = src.shadow_alpha;
       l.shadow_blur = src.shadow_blur;
@@ -7164,6 +7492,7 @@
     const key = mixStudio.activeLayer;
     const baseSrc = mixStudio.editingProfile !== "default" ? mixStudio.defaultProfiles?.[mixStudio.editingProfile] : mixStudio.defaultLayout;
     if (!baseSrc?.layers?.[key] || !activeLayout) return;
+    pushMixHistory();
     activeLayout.layers[key] = cloneJson(baseSrc.layers[key]);
     renderMixInspector();
     refreshMixStudioViews();
@@ -7189,8 +7518,11 @@
     if (!activeLayout) return;
     copyText(JSON.stringify(activeLayout, null, 2), $("btn-mix-copy-json"));
   };
+  $("btn-mix-undo").onclick = undoMixEdit;
+  $("btn-mix-redo").onclick = redoMixEdit;
   $("btn-mix-reset").onclick = async () => {
     if (!mixStudio.defaultLayout) return;
+    pushMixHistory();
     const ep = String(mixStudio.editingProfile || "default");
     if (ep.startsWith("platform:")) {
       const pid = ep.slice(9).toLowerCase();
@@ -7215,6 +7547,26 @@
     if (!confirm(`确认保存当前布局并重制${scopeLabel}的 Miximage 吗？`)) return;
     saveMixLayoutToServer(true);
   };
+  $("btn-mix-open-rules").onclick = openMixRulesModal;
+  $("btn-close-mix-rules").onclick = closeMixRulesModal;
+  $("mix-rules-modal-backdrop").onclick = closeMixRulesModal;
+  $("btn-mix-rules-apply").onclick = applyMixRulesModal;
+  $("btn-mix-rules-preview").onclick = previewMixRulesModal;
+  $("btn-mix-rules-reset").onclick = resetMixRulesModal;
+  window.addEventListener("keydown", (e) => {
+    if ($("mix-studio-modal")?.classList.contains("hidden")) return;
+    if ($("mix-rules-modal") && !$("mix-rules-modal").classList.contains("hidden")) return;
+    const editable = ["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName || "");
+    if (editable) return;
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") {
+      e.preventDefault();
+      if (e.shiftKey) redoMixEdit();
+      else undoMixEdit();
+    } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "y") {
+      e.preventDefault();
+      redoMixEdit();
+    }
+  });
   initMixCanvasEvents();
 
   // 键盘浏览列表：上下逐项、左右跳分组，并自动滚动到可见区域

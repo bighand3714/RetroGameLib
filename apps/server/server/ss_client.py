@@ -781,7 +781,7 @@ class ScreenScraperService:
         fresh = parse_ss_jeu_to_metadata(jeu, platform_id)
 
         # 保留人工 overrides、区域显示偏好与 GameFAQs 关联字段
-        for keep_key in ("overrides", "default_region", "miximage_regions", "shell_color", "gamefaqs_key", "gamefaqs_id"):
+        for keep_key in ("overrides", "default_region", "miximage_regions", "miximage_layout", "shell_color", "gamefaqs_key", "gamefaqs_id"):
             if keep_key in existing:
                 fresh[keep_key] = existing[keep_key]
 
@@ -961,7 +961,6 @@ class ScreenScraperService:
             progress_cb({"current": 0, "total": total_planned, "label": f"待下载 {total_planned} 个媒体文件"})
 
         downloaded_count = 0
-        touched_regions: set[str] = set()
         for idx, item in enumerate(planned, start=1):
             src_url = item.get("source_url")
             dst = meta_dir / item["filename"]
@@ -987,7 +986,6 @@ class ScreenScraperService:
                         if check_and_crop_gba_us_side(dst) and logger:
                             logger(f"自动裁剪 GBA 侧封黑框 {platform_id}/{ss_game_id}/{item['filename']}")
                     downloaded_count += 1
-                    touched_regions.add(str(item.get("region") or "wor"))
                     if logger:
                         logger(f"下载 {platform_id}/{ss_game_id}/{item['filename']}")
             except Exception as exc:
@@ -1014,9 +1012,8 @@ class ScreenScraperService:
                         item["width"] = w
                         item["height"] = h
             atomic_write_json(meta_path, stored)
-            for reg in touched_regions:
-                invalidate_miximages(self.paths, platform_id, str(ss_game_id), reg)
-            invalidate_miximages(self.paths, platform_id, str(ss_game_id), "wor")
+            # 层区域覆盖可能跨区引用素材，媒体变化时统一失效全部 miximage 缓存
+            invalidate_miximages(self.paths, platform_id, str(ss_game_id))
         return downloaded_count
 
     def fetch_single_region(
@@ -1027,10 +1024,10 @@ class ScreenScraperService:
         *,
         logger: Optional[Callable[[str], None]] = None,
     ) -> Dict[str, Any]:
-        """按需单区补抓媒体并失效对应 miximage 缓存。"""
+        """按需单区补抓媒体并失效该游戏全部 miximage 缓存。"""
         reg = normalize_region(region)
         count = self.download_missing_regions(platform_id, ss_game_id, [reg], logger=logger)
-        invalidate_miximages(self.paths, platform_id, str(ss_game_id), reg)
+        invalidate_miximages(self.paths, platform_id, str(ss_game_id))
         meta_path = self.paths.media_dir / platform_id / str(ss_game_id) / "metadata.json"
         meta = read_json(meta_path, {}) or {}
         return {

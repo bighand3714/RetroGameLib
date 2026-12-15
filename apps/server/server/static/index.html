@@ -1080,9 +1080,12 @@
           <button id="btn-back-mix-studio" class="btn btn-ghost btn-sm" type="button">← 返回设置</button>
           <h3>🎨 Miximage 四图位置调校工作室</h3>
           <span class="pill">画布 960 × 720</span>
+          <span id="mix-dirty-state" class="pill">未修改</span>
         </div>
         <div class="inline-row" style="flex-wrap:wrap; gap:8px;">
           <button id="btn-mix-copy-json" class="btn btn-ghost btn-sm" type="button">📋 复制参数 JSON</button>
+          <button id="btn-mix-undo" class="btn btn-ghost btn-sm" type="button" title="撤销上一步编辑 (Ctrl+Z)">↶ 撤销</button>
+          <button id="btn-mix-redo" class="btn btn-ghost btn-sm" type="button" title="重做 (Ctrl+Y)">↷ 重做</button>
           <button id="btn-mix-reset" class="btn btn-ghost btn-sm" type="button">↩ 恢复默认</button>
           <button id="btn-mix-save" class="btn btn-accent btn-sm" type="button">💾 保存布局</button>
           <button id="btn-mix-save-platform" class="btn btn-blue btn-sm" type="button" title="将当前画布参数单独保存为所选平台的专属布局（不覆盖全局默认）">🎯 保存平台布局</button>
@@ -1095,6 +1098,7 @@
         <div class="mix-toolbar">
           <div class="inline-row" style="flex-wrap:wrap; gap:8px;">
             <span class="muted" style="font-size:12px;">测试样本：</span>
+            <input id="mix-sample-search" class="input input-sm" type="search" placeholder="搜索样本..." style="width:140px;" autocomplete="off" />
             <select id="mix-sample-game" class="select select-sm" style="max-width:260px;"></select>
             <select id="mix-sample-region" class="select select-sm" style="width:90px;">
               <option value="wor">wor</option>
@@ -1107,6 +1111,15 @@
             <button class="btn btn-ghost btn-sm mix-mock-btn" type="button" data-mock="fc">FC 横盒+卡带</button>
             <button class="btn btn-ghost btn-sm mix-mock-btn" type="button" data-mock="ps2">PS2 竖盒+光盘</button>
             <button class="btn btn-ghost btn-sm mix-mock-btn" type="button" data-mock="gba">GBA 方盒+卡带</button>
+          </div>
+          <div class="inline-row mix-region-row" style="flex-wrap:wrap; gap:8px;">
+            <span class="muted" style="font-size:12px;">每游戏图层区域：</span>
+            <label style="font-size:12px;">截图 <select id="mix-layer-region-screenshot" class="select select-sm"><option value="">跟随默认</option></select></label>
+            <label style="font-size:12px;">盒装 <select id="mix-layer-region-box" class="select select-sm"><option value="">跟随默认</option></select></label>
+            <label style="font-size:12px;">卡带/光盘 <select id="mix-layer-region-support" class="select select-sm"><option value="">跟随默认</option></select></label>
+            <label style="font-size:12px;">Logo <select id="mix-layer-region-wheel" class="select select-sm"><option value="">跟随默认</option></select></label>
+            <button id="btn-mix-save-regions" class="btn btn-blue btn-sm" type="button">💾 保存区域并合成</button>
+            <span id="mix-region-status" class="muted" style="font-size:11px;"></span>
           </div>
           <div class="inline-row" style="flex-wrap:wrap; gap:8px;">
             <span class="muted" style="font-size:12px;">布局预设：</span>
@@ -1139,6 +1152,7 @@
             </div>
             <span id="mix-matched-badge" class="tag" style="font-size:11px;">场景识别中</span>
             <button id="btn-mix-jump-matched" class="btn btn-ghost btn-sm" type="button" title="切换到当前样本命中的合并规则进行编辑">定位到命中规则</button>
+            <button id="btn-mix-open-rules" class="btn btn-ghost btn-sm" type="button" title="编辑布局规则并预演对全库的影响">🧩 规则与预演</button>
             <div class="inline-row" style="gap:6px;margin-left:auto;">
               <span class="muted" style="font-size:12px;" id="mix-plat-aspect-label">本平台截图比例：</span>
               <select id="mix-platform-aspect-select" class="select select-sm">
@@ -1173,7 +1187,8 @@
                 </select>
                 <label class="toggle-inline"><input id="chk-mix-guides" type="checkbox" checked /><span>辅助线与 1:1 框</span></label>
                 <label class="toggle-inline"><input id="chk-mix-boxes" type="checkbox" checked /><span>图层边框</span></label>
-                <button id="btn-mix-render-pil" class="btn btn-blue btn-sm" type="button">▶ 生成 PIL 实图</button>
+                <button id="btn-mix-render-pil" class="btn btn-blue btn-sm" type="button">▶ 服务端渲染</button>
+                <span id="mix-preview-meta" class="muted" style="font-size:11px;"></span>
               </div>
             </div>
 
@@ -1191,10 +1206,7 @@
             <div id="mix-panel-real" class="mix-panel-view hidden">
               <div class="mix-real-bar">
                 <span class="muted" style="font-size:12px;">以下完全按 RetroGameLib 真实容器比例与背景样式渲染当前调整效果：</span>
-                <label class="toggle-inline" style="font-size:12px;">
-                  <input id="chk-mix-real-pil" type="checkbox" />
-                  <span>使用后端 PIL 精确渲染（勾选后自动请求服务端合成）</span>
-                </label>
+                <span class="muted" style="font-size:12px;">画面与几何由服务端统一渲染，与实际缓存图一致。</span>
               </div>
               <div class="mix-real-cards">
                 <div class="mix-real-card">
@@ -1309,6 +1321,14 @@
                     </select>
                   </label>
                   <label class="mix-ctrl-item">
+                    <span>比例适配方式</span>
+                    <select id="mix-aspect-fit" class="select select-sm">
+                      <option value="stretch">拉伸铺满</option>
+                      <option value="crop">裁切铺满</option>
+                      <option value="letterbox">留边适配</option>
+                    </select>
+                  </label>
+                  <label class="mix-ctrl-item">
                     <span>边框遮罩样式</span>
                     <select id="mix-mask-preset" class="select select-sm"></select>
                   </label>
@@ -1332,6 +1352,37 @@
             <div id="mix-studio-status" class="audit-box" style="margin-top:auto;">就绪</div>
           </div>
         </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="mix-rules-modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-backdrop" id="mix-rules-modal-backdrop"></div>
+    <div class="modal-card modal-wide">
+      <div class="modal-head">
+        <div class="inline-row" style="flex-wrap:wrap; gap:10px;">
+          <h3>🧩 Miximage 规则与影响预演</h3>
+        </div>
+        <div class="inline-row" style="flex-wrap:wrap; gap:8px;">
+          <button id="btn-mix-rules-reset" class="btn btn-ghost btn-sm" type="button">恢复默认规则/特性</button>
+          <button id="btn-mix-rules-preview" class="btn btn-blue btn-sm" type="button">🔎 模拟影响</button>
+          <button id="btn-mix-rules-apply" class="btn btn-accent btn-sm" type="button">✓ 应用到工作室</button>
+          <button id="btn-close-mix-rules" class="btn btn-ghost btn-sm" type="button">关闭</button>
+        </div>
+      </div>
+      <div class="modal-body">
+        <div class="gs-section">
+          <h4>布局规则（JSON）</h4>
+          <p class="muted" style="font-size:12px;">条件支持 platforms / missing_any / screenshot_ar_lt|gte / box_ar_lt|gte；优先级高者先命中，facet 目前为 layout。</p>
+          <textarea id="mix-rules-json" class="textarea" rows="13" spellcheck="false" style="width:100%;font-family:monospace;font-size:12px;"></textarea>
+        </div>
+        <div class="gs-section">
+          <h4>平台特性（遮罩 / 截图比例，JSON）</h4>
+          <p class="muted" style="font-size:12px;">bezel 对应平台默认遮罩，aspect 对应平台默认截图比例；未列出的项继承内置值。</p>
+          <textarea id="mix-traits-json" class="textarea" rows="6" spellcheck="false" style="width:100%;font-family:monospace;font-size:12px;"></textarea>
+        </div>
+        <div id="mix-rules-status" class="audit-box">修改只影响工作室草稿，点击「应用到工作室」后再用工作室的保存按钮落盘。</div>
+        <div id="mix-rules-result" class="audit-box" style="white-space:pre-wrap;max-height:42vh;overflow:auto;"></div>
       </div>
     </div>
   </div>

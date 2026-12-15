@@ -1871,6 +1871,9 @@ class RetroServerTests(unittest.TestCase):
                 us_file = media_dir / "box2dfront_us.png"
                 jp_file.write_bytes(b"\x89PNG\r\n\x1a\nJP")
                 us_file.write_bytes(b"\x89PNG\r\n\x1a\nUS")
+                # 跨区域层覆盖场景：删除 jp 后，引用 jp 的 us 合成缓存也必须失效
+                (media_dir / "miximage_jp.webp").write_bytes(b"OLD_JP_MIX")
+                (media_dir / "miximage_us.webp").write_bytes(b"OLD_US_MIX")
                 (media_dir / "metadata.json").write_text(
                     json.dumps(
                         {
@@ -1903,6 +1906,8 @@ class RetroServerTests(unittest.TestCase):
                 self.assertEqual(del_reg_res["deleted_files"], 1)
                 self.assertFalse(jp_file.exists())
                 self.assertTrue(us_file.exists())
+                self.assertFalse((media_dir / "miximage_jp.webp").exists())
+                self.assertFalse((media_dir / "miximage_us.webp").exists())
                 detail_res = json.loads(urllib.request.urlopen(f"{base_url}/api/v2/works/{urllib.parse.quote('ss::famicom::9001')}").read())
                 self.assertEqual(detail_res["work"]["ss_metadata"]["regions_available"], ["us"])
             finally:
@@ -2362,6 +2367,278 @@ class RetroServerTests(unittest.TestCase):
             finally:
                 httpd.shutdown()
                 httpd.server_close()
+
+    def test_miximage_p0_region_prefs_backfill_and_fingerprint_cache(self) -> None:
+        import time
+        from server.audit_backfill import backfill_work_metadata
+        from server.miximage import (
+            apply_miximage_config_patch,
+            bezel_cache_key,
+            ensure_miximage,
+            get_miximage_layout,
+            merge_miximage_layout_patch,
+        )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            paths = ServerPaths(roms_root=tmp_path / "ROMs", data_root=tmp_path / "RetroGameLib")
+            paths.ensure_data_dirs()
+
+            atomic_write_json(
+                paths.raw_dir / "famicom_1278.json",
+                {"response": {"jeu": {"id": "1278", "roms": [{"romcrc": "AABBCCDD"}]}}},
+            )
+            gdir = paths.media_dir / "famicom" / "1278"
+            _make_png(gdir / "screenshot_jp.png", (256, 240), (30, 90, 200, 255))
+            atomic_write_json(gdir / "metadata.json", {
+                "id": "1278",
+                "platform_id": "famicom",
+                "titles": {"en": "Cache Test"},
+                "regions_available": ["jp"],
+                "default_region": "jp",
+                "miximage_regions": {"screenshot": "us"},
+                "media_inventory": [
+                    {"type": "screenshot", "region": "jp", "filename": "screenshot_jp.png", "downloaded": True},
+                ],
+            })
+
+            # 1) 回填必须保留每游戏区域偏好
+            backfill_work_metadata(paths, None, "famicom", "1278")
+            meta_after = read_json(gdir / "metadata.json", {}) or {}
+            self.assertEqual(meta_after.get("default_region"), "jp")
+            self.assertEqual(meta_after.get("miximage_regions"), {"screenshot": "us"})
+
+            # 2) 懒生成后修改布局，缓存指纹需自动判定失效并重建
+            mix_path = ensure_miximage(paths, "famicom", "1278", "jp")
+            self.assertIsNotNone(mix_path)
+            sidecar = gdir / ".miximage_jp.json"
+            self.assertTrue(sidecar.exists())
+            sig_before = (read_json(sidecar, {}) or {}).get("signature")
+            mtime_before = mix_path.stat().st_mtime_ns
+            new_base = merge_miximage_layout_patch(
+                get_miximage_layout(paths),
+                {"layers": {"box": {"x": 77}}},
+            )
+            apply_miximage_config_patch(paths, {"layout": new_base})
+            time.sleep(0.02)
+            mix_path2 = ensure_miximage(paths, "famicom", "1278", "jp")
+            self.assertIsNotNone(mix_path2)
+            self.assertGreater(mix_path2.stat().st_mtime_ns, mtime_before)
+            self.assertNotEqual((read_json(sidecar, {}) or {}).get("signature"), sig_before)
+
+            # 3) 遮罩缓存 key 必须随文件 mtime/size 变化
+            bdir = paths.server_dir / "bezels"
+            bdir.mkdir(parents=True, exist_ok=True)
+            bezel_fp = bdir / "cache_test.png"
+            Image.new("RGBA", (100, 80), (255, 255, 255, 255)).save(bezel_fp)
+            key1 = bezel_cache_key(bezel_fp)
+            time.sleep(0.02)
+            Image.new("RGBA", (120, 90), (255, 255, 255, 255)).save(bezel_fp)
+            key2 = bezel_cache_key(bezel_fp)
+            self.assertNotEqual(key1, key2)
+
+    def test_miximage_v2_rules_traits_preview_and_rule_preview(self) -> None:
+        import time
+        from server.miximage import (
+            DEFAULT_PROFILE_DIFFS,
+            apply_miximage_config_patch,
+            get_miximage_config_payload,
+            get_miximage_layout,
+            merge_miximage_layout_patch,
+            resolve_miximage_recipe,
+        )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            roms_root = tmp_path / "ROMs"
+            data_root = tmp_path / "RetroGameLib"
+            roms_root.mkdir(parents=True)
+            paths = ServerPaths(roms_root=roms_root, data_root=data_root)
+            paths.ensure_data_dirs()
+
+            def _setup(pid: str, sid: str, *, screenshot_size, box_size=None, support=True):
+                gdir = paths.media_dir / pid / sid
+                inv = [{"type": "screenshot", "region": "wor", "filename": "screenshot_wor.png", "downloaded": True}]
+                _make_png(gdir / "screenshot_wor.png", screenshot_size, (80, 120, 200, 255))
+                _make_png(gdir / "screenshot_jp.png", screenshot_size, (200, 120, 80, 255))
+                inv.append({"type": "screenshot", "region": "jp", "filename": "screenshot_jp.png", "downloaded": True})
+                if box_size:
+                    _make_png(gdir / "box2dfront_jp.png", box_size, (180, 90, 90, 255))
+                    inv.append({"type": "box2dfront", "region": "jp", "filename": "box2dfront_jp.png", "downloaded": True})
+                if support:
+                    _make_png(gdir / "support_jp.png", (200, 100), (90, 180, 90, 255))
+                    inv.append({"type": "support", "region": "jp", "filename": "support_jp.png", "downloaded": True})
+                _make_png(gdir / "wheel_wor.png", (300, 80), (255, 255, 255, 255))
+                inv.append({"type": "wheel", "region": "wor", "filename": "wheel_wor.png", "downloaded": True})
+                atomic_write_json(gdir / "metadata.json", {
+                    "id": sid,
+                    "platform_id": pid,
+                    "titles": {"en": f"{pid}-{sid}"},
+                    "regions_available": ["wor", "jp"],
+                    "media_inventory": inv,
+                })
+                return gdir
+
+            _setup("gba", "1", screenshot_size=(240, 160), box_size=(500, 300))
+            _setup("nds", "2", screenshot_size=(256, 192), box_size=(300, 400))
+            _setup("pico8", "3", screenshot_size=(320, 240), box_size=(300, 400), support=False)
+            apply_miximage_config_patch(paths, {"enabled": True})
+
+            # 1) 正交规则 + 平台特性：横盒胜出，但 GBA 遮罩/比例仍保留
+            recipe = resolve_miximage_recipe(paths, "gba", "1", "wor")
+            self.assertEqual(recipe["matched"]["profile_id"], "wide_box_landscape")
+            self.assertEqual(recipe["layout"]["layers"]["screenshot"]["mask_preset"], "gba")
+            self.assertEqual(recipe["layout"]["layers"]["screenshot"]["aspect_mode"], "3:2")
+            # 手动平台比例应能覆盖内置平台特性
+            apply_miximage_config_patch(paths, {"platform_aspects": {"gba": "4:3"}})
+            recipe_manual_aspect = resolve_miximage_recipe(paths, "gba", "1", "wor")
+            self.assertEqual(recipe_manual_aspect["layout"]["layers"]["screenshot"]["aspect_mode"], "4:3")
+            # 2) NDS 上屏横向截图不再被平台强制成竖屏
+            recipe_nds = resolve_miximage_recipe(paths, "nds", "2", "wor")
+            self.assertNotEqual(recipe_nds["matched"]["profile_id"], "vertical_tate_dual")
+            self.assertAlmostEqual(recipe_nds["features"]["screenshot_ar"], 1.333, places=3)
+            # 3) 数字平台缺载体进入兜底
+            recipe_pico = resolve_miximage_recipe(paths, "pico8", "3", "wor")
+            self.assertEqual(recipe_pico["matched"]["profile_id"], "minimal_missing")
+
+            # 4) 稀疏配置：保存与内置相同的 profile 不应固化成自定义
+            base = get_miximage_layout(paths)
+            builtin_full = merge_miximage_layout_patch(base, DEFAULT_PROFILE_DIFFS["wide_box_landscape"])
+            apply_miximage_config_patch(paths, {"profile_diffs": {"wide_box_landscape": builtin_full}})
+            payload = get_miximage_config_payload(paths)
+            self.assertNotIn("wide_box_landscape", payload["custom_profile_diffs"])
+            custom_full = json.loads(json.dumps(builtin_full))
+            custom_full["layers"]["box"]["x"] = 77
+            apply_miximage_config_patch(paths, {"profile_diffs": {"wide_box_landscape": custom_full}})
+            payload = get_miximage_config_payload(paths)
+            self.assertIn("wide_box_landscape", payload["custom_profile_diffs"])
+            self.assertEqual(payload["custom_profile_diffs"]["wide_box_landscape"]["layers"]["box"]["x"], 77)
+            # 修改基准布局时，profile 没覆盖的字段应继承新基准（而不是被旧快照冻结）
+            profile_full_before_base_change = merge_miximage_layout_patch(
+                payload["base_layout"], payload["profile_diffs"]["wide_box_landscape"]
+            )
+            new_base = merge_miximage_layout_patch(
+                payload["base_layout"], {"layers": {"screenshot": {"shadow_blur": 31}}}
+            )
+            apply_miximage_config_patch(paths, {
+                "layout": new_base,
+                "profile_diffs": {"wide_box_landscape": profile_full_before_base_change},
+            })
+            payload = get_miximage_config_payload(paths)
+            rec_inherit = resolve_miximage_recipe(paths, "gba", "1", "wor")
+            self.assertEqual(rec_inherit["layout"]["layers"]["screenshot"]["shadow_blur"], 31)
+            self.assertEqual(rec_inherit["layout"]["layers"]["box"]["x"], 77)
+
+            httpd, ctx = create_server("127.0.0.1", 0, roms_root=roms_root, data_root=data_root)
+            threading.Thread(target=httpd.serve_forever, daemon=True).start()
+            base_url = f"http://127.0.0.1:{httpd.server_address[1]}"
+            try:
+                # 4b) HTTP 范围保存接口
+                patch_req = urllib.request.Request(
+                    f"{base_url}/api/v2/miximages/layout",
+                    data=json.dumps({"config_patch": {"platform_aspects": {"gba": "4:3"}}}).encode("utf-8"),
+                    method="POST",
+                    headers={"Content-Type": "application/json"},
+                )
+                patch_res = json.loads(urllib.request.urlopen(patch_req).read())
+                self.assertTrue(patch_res["ok"])
+                self.assertEqual(patch_res["config_v2"]["platform_aspects"]["gba"], "4:3")
+                # 5) 预览接口接受草稿配置与层区域覆盖，并返回每层实测矩形
+                draft = {
+                    "base_layout": payload["base_layout"],
+                    "enabled": True,
+                    "custom_profile_diffs": payload["custom_profile_diffs"],
+                    "platform_layout_diffs": payload["platform_layout_diffs"],
+                    "platform_aspects": payload["platform_aspects"],
+                    "rules": payload["rules"],
+                    "traits": payload["traits"],
+                }
+                preview_req = urllib.request.Request(
+                    f"{base_url}/api/v2/miximages/preview",
+                    data=json.dumps({
+                        "platform_id": "gba",
+                        "ss_game_id": "1",
+                        "region": "wor",
+                        "layer_regions": {"screenshot": "jp"},
+                        "config_draft": draft,
+                    }).encode("utf-8"),
+                    method="POST",
+                    headers={"Content-Type": "application/json"},
+                )
+                preview = json.loads(urllib.request.urlopen(preview_req).read())
+                self.assertTrue(preview["ok"])
+                self.assertEqual(preview["recipe"]["matched"]["profile_id"], "wide_box_landscape")
+                self.assertEqual(preview["recipe"]["sources"]["screenshot"]["filename"], "screenshot_jp.png")
+                self.assertEqual(preview["layout"]["layers"]["screenshot"]["mask_preset"], "gba")
+                self.assertEqual(preview["layer_boxes"]["box"]["w"] > 0, True)
+
+                # 6) 预置区域偏好接口保存并合成
+                pref_req = urllib.request.Request(
+                    f"{base_url}/api/v2/miximages/preferences",
+                    data=json.dumps({
+                        "platform_id": "gba",
+                        "ss_game_id": "1",
+                        "default_region": "wor",
+                        "layer_regions": {"screenshot": "jp"},
+                        "build": True,
+                        "force": True,
+                    }).encode("utf-8"),
+                    method="POST",
+                    headers={"Content-Type": "application/json"},
+                )
+                pref = json.loads(urllib.request.urlopen(pref_req).read())
+                self.assertTrue(pref["ok"])
+                self.assertTrue(pref["built"])
+                meta = read_json(paths.media_dir / "gba" / "1" / "metadata.json", {}) or {}
+                self.assertEqual(meta.get("miximage_regions"), {"screenshot": "jp"})
+
+                # 7) 规则影响预演
+                all_console_rules = [{
+                    "id": "all_console",
+                    "name": "all console",
+                    "facet": "layout",
+                    "priority": 200,
+                    "profile": "console_4_3",
+                    "when": {},
+                }]
+                draft["rules"] = all_console_rules
+                rule_req = urllib.request.Request(
+                    f"{base_url}/api/v2/miximages/rules/preview",
+                    data=json.dumps({"config_draft": draft}).encode("utf-8"),
+                    method="POST",
+                    headers={"Content-Type": "application/json"},
+                )
+                rule_res = json.loads(urllib.request.urlopen(rule_req).read())
+                self.assertTrue(rule_res["ok"])
+                self.assertGreaterEqual(rule_res["total"], 3)
+                self.assertGreaterEqual(rule_res["changed_count"], 1)
+
+                # 8) 后台增量重建任务
+                job_req = urllib.request.Request(
+                    f"{base_url}/api/v2/miximages/rebuild",
+                    data=json.dumps({
+                        "platform": "gba",
+                        "include_missing": True,
+                        "async": True,
+                        "force": False,
+                    }).encode("utf-8"),
+                    method="POST",
+                    headers={"Content-Type": "application/json"},
+                )
+                job_res = json.loads(urllib.request.urlopen(job_req).read())
+                self.assertTrue(job_res["ok"])
+                job_id = job_res["job"]["job_id"]
+                final_job = {}
+                for _ in range(100):
+                    final_job = json.loads(urllib.request.urlopen(f"{base_url}/api/v2/jobs/{job_id}").read())["job"]
+                    if final_job.get("state") in ("done", "error", "cancelled"):
+                        break
+                    time.sleep(0.05)
+                self.assertEqual(final_job.get("state"), "done")
+            finally:
+                httpd.shutdown()
+                httpd.server_close()
+
 
 
 if __name__ == "__main__":

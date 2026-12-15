@@ -73,17 +73,24 @@ from server.miximage import (
     MIXIMAGE_PROFILE_ORDER,
     MIXIMAGE_PROFILES_META,
     _pick_media_file,
+    apply_miximage_config_patch,
+    build_miximage_config_from_draft,
     classify_game_profile,
     clear_miximage_caches,
     ensure_miximage,
+    get_miximage_config_internal,
+    get_miximage_config_payload,
     get_miximage_layout,
     get_miximage_profiles_cfg,
+    invalidate_miximages,
     list_available_bezels,
     normalize_miximage_layout,
+    preview_miximage_rule_changes,
+    recipe_public_view,
     rebuild_existing_miximages,
-    render_miximage_preview_bytes,
+    render_miximage_preview_result,
     resolve_bezel_path,
-    resolve_miximage_sources,
+    resolve_miximage_recipe,
     save_miximage_layout,
 )
 from server.network import build_lan_info, port_in_use
@@ -467,6 +474,79 @@ class ServerContext:
                         file_total=0,
                         title=res.get("title") or work_title,
                         label=f"刮削完成：SS #{res.get('ss_game_id')}（新增/更新 {res.get('downloaded_files', 0)} 项）",
+                        result=res,
+                    )
+            except Exception as exc:
+                self._update_job(job_id, state="error", error=redact_secrets(str(exc)))
+
+        threading.Thread(target=_worker, daemon=True).start()
+        return job
+
+    def start_miximage_rebuild_job(
+        self,
+        *,
+        platform_id: Optional[str] = None,
+        include_missing: bool = True,
+        force: bool = False,
+    ) -> Dict[str, Any]:
+        job_id = uuid.uuid4().hex[:12]
+        platform_label = platform_id.upper() if platform_id else "全部平台"
+        job = {
+            "job_id": job_id,
+            "kind": "rebuild_miximages",
+            "platform_id": platform_id or "",
+            "title": f"Miximage 重建：{platform_label}",
+            "stage": "准备中",
+            "filename": "",
+            "file_current": 0,
+            "file_total": 0,
+            "state": "running",
+            "current": 0,
+            "total": 1,
+            "label": "正在扫描需要重建的 Miximage...",
+            "logs": [],
+            "result": None,
+            "error": "",
+            "started_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+            "updated_at": time.time(),
+        }
+        with self.jobs_lock:
+            self.jobs[job_id] = job
+
+        def _worker() -> None:
+            try:
+                with self.scan_lock:
+                    res = rebuild_existing_miximages(
+                        self.paths,
+                        platform_id=platform_id,
+                        include_missing=include_missing,
+                        force=force,
+                        db=self.db,
+                        should_stop=lambda: self.is_cancelled(job_id),
+                        progress_cb=lambda p: self._update_job(
+                            job_id,
+                            current=int(p.get("current") or 0),
+                            total=max(1, int(p.get("total") or 1)),
+                            label=str(p.get("label") or ""),
+                            stage=str(p.get("stage") or "重建 Miximage"),
+                        ),
+                    )
+                if self.is_cancelled(job_id) or res.get("cancelled"):
+                    self._update_job(
+                        job_id,
+                        state="cancelled",
+                        stage="已停止",
+                        label="Miximage 重建已停止",
+                        result=res,
+                    )
+                else:
+                    self._update_job(
+                        job_id,
+                        state="done",
+                        current=max(1, int(res.get("total") or 1)),
+                        total=max(1, int(res.get("total") or 1)),
+                        stage="完成",
+                        label=f"Miximage 重建完成：成功 {res.get('rebuilt', 0)}，失败 {res.get('failed', 0)}",
                         result=res,
                     )
             except Exception as exc:
@@ -987,9 +1067,16 @@ def _guess_mime(path: Path) -> str:
     return mime or "application/octet-stream"
 
 
-def _list_miximage_samples(ctx: ServerContext, platform_filter: str = "") -> List[Dict[str, Any]]:
-    """列举 media_dir 中可用于 Miximage 调试的真实作品素材目录。"""
+def _list_miximage_samples(
+    ctx: ServerContext,
+    platform_filter: str = "",
+    query: str = "",
+    limit: int = 400,
+) -> List[Dict[str, Any]]:
+    """列举 media_dir 中可用于 Miximage 调试的真实作品素材目录（支持搜索）。"""
     media_root = ctx.paths.media_dir
+    limit = max(1, min(1000, int(limit or 400)))
+    needle = str(query or "").strip().lower()
     if not media_root.exists():
         return []
     db_titles: Dict[Tuple[str, str], Dict[str, Any]] = {}
@@ -1041,16 +1128,20 @@ def _list_miximage_samples(ctx: ServerContext, platform_filter: str = "") -> Lis
                 or gid
             )
             default_reg = w_info.get("default_region") or regs[0]
+            if needle and needle not in str(title).lower() and needle not in gid.lower():
+                continue
             items.append({
                 "platform_id": pid,
                 "platform_short": pmeta.get("short") or pid.upper(),
                 "platform_name": pmeta.get("name") or pid,
                 "ss_game_id": gid,
+                "work_key": str(w_info.get("work_key") or ""),
                 "title": str(title),
                 "regions": regs,
                 "default_region": default_reg if default_reg in regs else regs[0],
+                "layer_regions": meta.get("miximage_regions") if isinstance(meta.get("miximage_regions"), dict) else {},
             })
-            if len(items) >= 400:
+            if len(items) >= limit:
                 return items
     return items
 
@@ -1060,6 +1151,7 @@ def _get_miximage_sample_assets(
     platform_id: str,
     ss_game_id: str,
     region: str = "wor",
+    layer_regions: Optional[Dict[str, str]] = None,
 ) -> Optional[Dict[str, Any]]:
     gdir = safe_child(ctx.paths.media_dir, f"{platform_id}/{ss_game_id}")
     if gdir is None or not gdir.exists() or not gdir.is_dir():
@@ -1067,47 +1159,59 @@ def _get_miximage_sample_assets(
     reg = normalize_region(region)
     meta = read_json(gdir / "metadata.json", {}) or {}
     inv = meta.get("media_inventory") or []
-    sources = resolve_miximage_sources(gdir, reg)
+    regions: List[str] = []
+    for entry in inv:
+        r = normalize_region(entry.get("region"))
+        if r and r not in regions:
+            regions.append(r)
+    if not regions:
+        regions = [reg]
+    recipe = resolve_miximage_recipe(
+        ctx.paths, platform_id, ss_game_id, reg, layer_regions=layer_regions
+    )
+    if not recipe:
+        return None
     fanart_p = _pick_media_file(gdir, inv, "fanart", media_region_candidates(reg))
 
-    def _to_url(p: Optional[Path]) -> Optional[str]:
-        if not p or not p.exists():
+    def _to_url(filename: Optional[str]) -> Optional[str]:
+        if not filename:
             return None
-        return f"/media/{urllib.parse.quote(platform_id)}/{urllib.parse.quote(ss_game_id)}/{urllib.parse.quote(p.name)}"
+        return (
+            f"/media/{urllib.parse.quote(platform_id)}/"
+            f"{urllib.parse.quote(ss_game_id)}/{urllib.parse.quote(str(filename))}"
+        )
 
-    from PIL import Image
-    loaded_dims: Dict[str, Any] = {}
-    for k, p in sources.items():
-        if p and p.exists():
-            try:
-                with Image.open(p) as im:
-                    loaded_dims[k] = im.copy()
-            except Exception:
-                pass
-    matched_profile = classify_game_profile(platform_id, loaded_dims)
-    p_cfg = get_miximage_profiles_cfg(ctx.paths)
-    matched_profile["has_platform_layout"] = str(platform_id or "").strip().lower() in (p_cfg.get("platform_layouts") or {})
-    for im in loaded_dims.values():
-        try:
-            im.close()
-        except Exception:
-            pass
-
+    source_paths = recipe.get("source_paths") or {}
+    sources = {
+        layer: _to_url((recipe.get("sources") or {}).get(layer, {}).get("filename") if recipe.get("sources") and recipe["sources"].get(layer) else None)
+        for layer in ("screenshot", "box", "support", "wheel")
+    }
+    # 诊断里返回的文件必须真实存在
+    for layer in list(sources.keys()):
+        fp = source_paths.get(layer)
+        if not fp or not fp.exists():
+            sources[layer] = None
     titles_obj = meta.get("titles") or {}
     title = titles_obj.get("zh") or titles_obj.get("ja") or titles_obj.get("en") or ss_game_id
     pmeta = PLATFORM_CATALOG.get(platform_id, {})
+    matched_profile = dict(recipe.get("matched") or {})
     return {
         "ok": True,
         "platform_id": platform_id,
         "platform_short": pmeta.get("short") or platform_id.upper(),
         "ss_game_id": ss_game_id,
         "region": reg,
+        "regions": regions,
         "title": str(title),
         "developer": str(meta.get("developer") or ""),
         "publisher": str(meta.get("publisher") or ""),
-        "fanart_url": _to_url(fanart_p),
-        "sources": {k: _to_url(v) for k, v in sources.items()},
+        "fanart_url": _to_url(fanart_p.name if fanart_p else None),
+        "sources": sources,
+        "source_info": recipe.get("sources") or {},
+        "box_front": recipe.get("box_front"),
+        "layer_regions": recipe.get("layer_regions") or {},
         "matched_profile": matched_profile,
+        "recipe": recipe_public_view(recipe),
     }
 
 
@@ -1634,6 +1738,7 @@ def make_handler(ctx: ServerContext):
                     "profiles_meta": MIXIMAGE_PROFILES_META,
                     "profile_order": list(MIXIMAGE_PROFILE_ORDER),
                     "default_profiles": DEFAULT_MIXIMAGE_PROFILES,
+                    "config_v2": get_miximage_config_payload(ctx.paths),
                     "bezels": list_available_bezels(ctx.paths),
                 })
 
@@ -1655,7 +1760,13 @@ def make_handler(ctx: ServerContext):
                 if not self._check_auth(False):
                     return
                 plat_f = (qs.get("platform", [""])[0] or "").strip()
-                items = _list_miximage_samples(ctx, platform_filter=plat_f)
+                query = (qs.get("q", [""])[0] or "").strip()
+                limit_raw = (qs.get("limit", ["400"])[0] or "400").strip()
+                try:
+                    limit = int(limit_raw)
+                except ValueError:
+                    limit = 400
+                items = _list_miximage_samples(ctx, platform_filter=plat_f, query=query, limit=limit)
                 return self._send_json({"ok": True, "total": len(items), "items": items})
 
             if path == "/api/v2/miximages/sample-assets":
@@ -1666,10 +1777,51 @@ def make_handler(ctx: ServerContext):
                 reg = (qs.get("region", ["wor"])[0] or "wor").strip()
                 if pid not in PLATFORM_CATALOG or not gid:
                     return self._send_error_json("Invalid platform_id or ss_game_id", 400)
-                assets = _get_miximage_sample_assets(ctx, pid, gid, reg)
+                layer_regions = None
+                raw_lr = (qs.get("layer_regions", [""])[0] or "").strip()
+                if raw_lr:
+                    try:
+                        parsed_lr = json.loads(raw_lr)
+                        if isinstance(parsed_lr, dict):
+                            layer_regions = {
+                                layer: normalize_region(str(val))
+                                for layer, val in parsed_lr.items()
+                                if layer in ("screenshot", "box", "support", "wheel") and str(val or "").strip()
+                            }
+                    except Exception:
+                        layer_regions = None
+                assets = _get_miximage_sample_assets(ctx, pid, gid, reg, layer_regions)
                 if not assets:
                     return self._send_error_json("Media sample not found", 404)
                 return self._send_json(assets)
+
+            if path == "/api/v2/miximages/recipe":
+                if not self._check_auth(False):
+                    return
+                pid = (qs.get("platform_id", [""])[0] or "").strip()
+                gid = (qs.get("ss_game_id", [""])[0] or "").strip()
+                reg = (qs.get("region", ["wor"])[0] or "wor").strip()
+                if pid not in PLATFORM_CATALOG or not gid:
+                    return self._send_error_json("Invalid platform_id or ss_game_id", 400)
+                layer_regions = None
+                raw_lr = (qs.get("layer_regions", [""])[0] or "").strip()
+                if raw_lr:
+                    try:
+                        parsed_lr = json.loads(raw_lr)
+                        if isinstance(parsed_lr, dict):
+                            layer_regions = {
+                                layer: normalize_region(str(val))
+                                for layer, val in parsed_lr.items()
+                                if layer in ("screenshot", "box", "support", "wheel") and str(val or "").strip()
+                            }
+                    except Exception:
+                        layer_regions = None
+                recipe = resolve_miximage_recipe(
+                    ctx.paths, pid, gid, reg, layer_regions=layer_regions
+                )
+                if not recipe:
+                    return self._send_error_json("Media sample not found", 404)
+                return self._send_json({"ok": True, "recipe": recipe_public_view(recipe)})
 
             if path == "/api/v2/gamefaqs":
                 if not self._check_auth(False):
@@ -2522,6 +2674,68 @@ def make_handler(ctx: ServerContext):
                 res = scan_platform(ctx.paths, ctx.db, pid, enable_scrape=False, ss_service=ctx.ss)
                 return self._send_json({"ok": True, "bound_work_key": f"ss::{pid}::{ss_id}", "scan": res})
 
+            if path == "/api/v2/miximages/preferences":
+                if not self._check_auth(True):
+                    return
+                body = self._read_json_body()
+                if body is None:
+                    return
+                pid = str(body.get("platform_id") or "").strip().lower()
+                gid = str(body.get("ss_game_id") or "").strip()
+                if pid not in PLATFORM_CATALOG or not gid:
+                    return self._send_error_json("Invalid platform_id or ss_game_id", 400)
+                gdir = safe_child(ctx.paths.media_dir, f"{pid}/{gid}")
+                if gdir is None or not gdir.is_dir():
+                    return self._send_error_json("Media directory not found", 404)
+                default_region = normalize_region(body.get("default_region") or "wor")
+                raw_layers = body.get("layer_regions") if isinstance(body.get("layer_regions"), dict) else {}
+                layer_regions: Dict[str, str] = {}
+                for layer in ("screenshot", "box", "support", "wheel"):
+                    raw_reg = raw_layers.get(layer)
+                    if raw_reg is not None and str(raw_reg).strip():
+                        layer_regions[layer] = normalize_region(str(raw_reg))
+                meta_path = gdir / "metadata.json"
+                meta = read_json(meta_path, {}) or {}
+                meta["default_region"] = default_region
+                meta["miximage_regions"] = layer_regions
+                atomic_write_json(meta_path, meta)
+                invalidate_miximages(ctx.paths, pid, gid)
+                built = False
+                mix_url = ""
+                if body.get("build", True):
+                    p = ensure_miximage(
+                        ctx.paths,
+                        pid,
+                        gid,
+                        default_region,
+                        force=bool(body.get("force", True)),
+                        layer_regions=layer_regions,
+                    )
+                    built = bool(p)
+                    if p:
+                        mix_url = f"/media/{urllib.parse.quote(pid)}/{urllib.parse.quote(gid)}/{urllib.parse.quote(p.name)}"
+                work = None
+                for w in ctx.db.list_works(pid):
+                    if str(w.get("ss_game_id") or "") == gid:
+                        work = w
+                        break
+                if work:
+                    summary = dict(work.get("media_summary") or {})
+                    if mix_url:
+                        summary["miximage"] = mix_url
+                    ctx.db.update_work_display(
+                        work["work_key"], default_region=default_region, media_summary=summary
+                    )
+                return self._send_json({
+                    "ok": True,
+                    "platform_id": pid,
+                    "ss_game_id": gid,
+                    "default_region": default_region,
+                    "layer_regions": layer_regions,
+                    "built": built,
+                    "miximage": mix_url,
+                })
+
             if path == "/api/v2/miximages/prebuild":
                 if not self._check_auth(True):
                     return
@@ -2587,24 +2801,44 @@ def make_handler(ctx: ServerContext):
                 if not self._check_auth(True):
                     return
                 body = self._read_json_body() or {}
-                reset = bool(body.get("reset"))
-                profiles_cfg_in = body.get("profiles_cfg") if isinstance(body.get("profiles_cfg"), dict) else None
-                plat_layout_id = str(body.get("platform_layout_id") or "").strip().lower()
-                if plat_layout_id:
-                    if plat_layout_id not in PLATFORM_CATALOG:
-                        return self._send_error_json("Unknown platform_layout_id", 400)
-                    base_profiles = dict(profiles_cfg_in) if profiles_cfg_in is not None else get_miximage_profiles_cfg(ctx.paths)
-                    plat_layouts = dict(base_profiles.get("platform_layouts") or {})
-                    if body.get("clear_platform_layout") or body.get("platform_layout") is None:
-                        plat_layouts.pop(plat_layout_id, None)
-                    elif isinstance(body.get("platform_layout"), dict):
-                        plat_layouts[plat_layout_id] = body.get("platform_layout")
-                    base_profiles["platform_layouts"] = plat_layouts
-                    profiles_cfg_in = base_profiles
-                layout_in = body.get("layout") if isinstance(body.get("layout"), dict) else get_miximage_layout(ctx.paths)
-                saved = save_miximage_layout(ctx.paths, layout_in, reset=reset, profiles_cfg=profiles_cfg_in)
-                saved_profiles = get_miximage_profiles_cfg(ctx.paths)
-                resp: Dict[str, Any] = {"ok": True, "layout": saved, "profiles_cfg": saved_profiles}
+                config_patch = body.get("config_patch") if isinstance(body.get("config_patch"), dict) else None
+                if config_patch is not None:
+                    try:
+                        config_payload = apply_miximage_config_patch(ctx.paths, config_patch)
+                    except ValueError as exc:
+                        return self._send_error_json(str(exc), 400)
+                    saved = get_miximage_layout(ctx.paths)
+                    saved_profiles = get_miximage_profiles_cfg(ctx.paths)
+                    resp: Dict[str, Any] = {
+                        "ok": True,
+                        "layout": saved,
+                        "profiles_cfg": saved_profiles,
+                        "config_v2": config_payload,
+                    }
+                else:
+                    reset = bool(body.get("reset"))
+                    profiles_cfg_in = body.get("profiles_cfg") if isinstance(body.get("profiles_cfg"), dict) else None
+                    plat_layout_id = str(body.get("platform_layout_id") or "").strip().lower()
+                    if plat_layout_id:
+                        if plat_layout_id not in PLATFORM_CATALOG:
+                            return self._send_error_json("Unknown platform_layout_id", 400)
+                        base_profiles = dict(profiles_cfg_in) if profiles_cfg_in is not None else get_miximage_profiles_cfg(ctx.paths)
+                        plat_layouts = dict(base_profiles.get("platform_layouts") or {})
+                        if body.get("clear_platform_layout") or body.get("platform_layout") is None:
+                            plat_layouts.pop(plat_layout_id, None)
+                        elif isinstance(body.get("platform_layout"), dict):
+                            plat_layouts[plat_layout_id] = body.get("platform_layout")
+                        base_profiles["platform_layouts"] = plat_layouts
+                        profiles_cfg_in = base_profiles
+                    layout_in = body.get("layout") if isinstance(body.get("layout"), dict) else get_miximage_layout(ctx.paths)
+                    saved = save_miximage_layout(ctx.paths, layout_in, reset=reset, profiles_cfg=profiles_cfg_in)
+                    saved_profiles = get_miximage_profiles_cfg(ctx.paths)
+                    resp = {
+                        "ok": True,
+                        "layout": saved,
+                        "profiles_cfg": saved_profiles,
+                        "config_v2": get_miximage_config_payload(ctx.paths),
+                    }
                 if body.get("rebuild"):
                     pid = str(body.get("platform") or "").strip() or None
                     if pid and pid not in PLATFORM_CATALOG:
@@ -2615,6 +2849,7 @@ def make_handler(ctx: ServerContext):
                         ctx.paths,
                         platform_id=pid,
                         include_missing=include_missing,
+                        db=ctx.db,
                     )
                 return self._send_json(resp)
 
@@ -2672,16 +2907,43 @@ def make_handler(ctx: ServerContext):
                 pid = str(body.get("platform_id") or "").strip()
                 gid = str(body.get("ss_game_id") or "").strip()
                 reg = str(body.get("region") or "wor").strip()
-                layout = normalize_miximage_layout(body.get("layout") if isinstance(body.get("layout"), dict) else get_miximage_layout(ctx.paths))
+                layout_explicit = body.get("layout") if isinstance(body.get("layout"), dict) else None
+                draft = body.get("config_draft") if isinstance(body.get("config_draft"), dict) else None
+                config_internal = None
+                if draft is not None:
+                    try:
+                        config_internal = build_miximage_config_from_draft(
+                            draft, get_miximage_config_internal(ctx.paths)
+                        )
+                    except ValueError as exc:
+                        return self._send_error_json(str(exc), 400)
+                profile_override = body.get("profile_override")
+                if profile_override is not None:
+                    profile_override = str(profile_override or "").strip()
+                    if profile_override != "__base__" and profile_override not in MIXIMAGE_PROFILE_ORDER:
+                        return self._send_error_json("Unknown profile_override", 400)
+                layer_regions = None
+                raw_lr = body.get("layer_regions")
+                if isinstance(raw_lr, dict):
+                    layer_regions = {
+                        layer: normalize_region(str(val))
+                        for layer, val in raw_lr.items()
+                        if layer in ("screenshot", "box", "support", "wheel") and str(val or "").strip()
+                    }
                 custom_imgs = _decode_custom_images_b64(body.get("custom_images_b64"))
                 try:
-                    webp_bytes = render_miximage_preview_bytes(
+                    result = render_miximage_preview_result(
                         ctx.paths,
                         platform_id=pid,
                         ss_game_id=gid,
                         region=reg,
-                        layout=layout,
+                        layout=layout_explicit,
                         custom_images=custom_imgs or None,
+                        layer_regions=layer_regions,
+                        config=config_internal,
+                        profile_override=profile_override,
+                        active_platform_layout=bool(body.get("active_platform_layout", True)),
+                        apply_traits=bool(body.get("apply_traits", True)),
                     )
                 finally:
                     for im in custom_imgs.values():
@@ -2689,15 +2951,47 @@ def make_handler(ctx: ServerContext):
                             im.close()
                         except Exception:
                             pass
-                if not webp_bytes:
+                if not result:
                     return self._send_error_json("No valid source images to render preview", 400)
-                data_url = "data:image/webp;base64," + base64.b64encode(webp_bytes).decode("ascii")
+                data_url = "data:image/webp;base64," + base64.b64encode(result["bytes"]).decode("ascii")
                 return self._send_json({
                     "ok": True,
                     "data_url": data_url,
-                    "width": layout["canvas_width"],
-                    "height": layout["canvas_height"],
+                    "width": result["width"],
+                    "height": result["height"],
+                    "layout": result["layout"],
+                    "layer_boxes": result["layer_boxes"],
+                    "recipe": result["recipe"],
                 })
+
+            if path == "/api/v2/miximages/rules/preview":
+                if not self._check_auth(True):
+                    return
+                body = self._read_json_body() or {}
+                draft = body.get("config_draft") if isinstance(body.get("config_draft"), dict) else None
+                if draft is None and isinstance(body.get("config"), dict):
+                    draft = body.get("config")
+                config_internal = None
+                if draft is not None:
+                    try:
+                        config_internal = build_miximage_config_from_draft(
+                            draft, get_miximage_config_internal(ctx.paths)
+                        )
+                    except ValueError as exc:
+                        return self._send_error_json(str(exc), 400)
+                platform_filter = str(body.get("platform") or "").strip().lower()
+                if platform_filter and platform_filter not in PLATFORM_CATALOG:
+                    return self._send_error_json("Unknown platform", 400)
+                try:
+                    result = preview_miximage_rule_changes(
+                        ctx.paths,
+                        ctx.db,
+                        config_internal,
+                        platform_filter,
+                    )
+                except ValueError as exc:
+                    return self._send_error_json(str(exc), 400)
+                return self._send_json({"ok": True, **result})
 
             if path == "/api/v2/miximages/rebuild":
                 if not self._check_auth(True):
@@ -2707,7 +3001,20 @@ def make_handler(ctx: ServerContext):
                 if pid and pid not in PLATFORM_CATALOG:
                     return self._send_error_json("Unknown platform", 400)
                 include_missing = bool(body.get("include_missing", True))
-                stats = rebuild_existing_miximages(ctx.paths, platform_id=pid, include_missing=include_missing)
+                if body.get("async") or body.get("async_mode"):
+                    job = ctx.start_miximage_rebuild_job(
+                        platform_id=pid,
+                        include_missing=include_missing,
+                        force=bool(body.get("force", False)),
+                    )
+                    return self._send_json({"ok": True, "job": job, "job_id": job["job_id"]})
+                stats = rebuild_existing_miximages(
+                    ctx.paths,
+                    platform_id=pid,
+                    include_missing=include_missing,
+                    force=bool(body.get("force", True)),
+                    db=ctx.db,
+                )
                 return self._send_json({"ok": True, "platform_id": pid, **stats})
 
             if path == "/api/v2/cache/refresh":
@@ -2719,7 +3026,7 @@ def make_handler(ctx: ServerContext):
                 cache_res = clear_miximage_caches(ctx.paths, clear_files=clear_files)
                 rebuild_res: Dict[str, int] = {}
                 if do_rebuild:
-                    rebuild_res = rebuild_existing_miximages(ctx.paths)
+                    rebuild_res = rebuild_existing_miximages(ctx.paths, db=ctx.db)
                 return self._send_json({
                     "ok": True,
                     **cache_res,
@@ -2902,12 +3209,8 @@ def make_handler(ctx: ServerContext):
                         remaining_inv.append(it_copy)
                     else:
                         remaining_inv.append(it)
-                mix_fp = gdir / f"miximage_{region}.webp"
-                if mix_fp.exists():
-                    try:
-                        mix_fp.unlink()
-                    except OSError:
-                        pass
+                # 层区域覆盖可能跨区引用素材：删除任一区域后失效该作品全部合成缓存
+                invalidate_miximages(ctx.paths, work["platform_id"], ss_id)
                 meta["media_inventory"] = remaining_inv
                 meta["regions_available"] = sorted(
                     {normalize_region(it.get("region")) for it in remaining_inv if it.get("downloaded")}
