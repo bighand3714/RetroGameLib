@@ -1401,7 +1401,8 @@ def crop_screenshot_black_bars(
     thr = max(0, min(64, int(threshold)))
     binary = val.point(lambda p: 1 if p > thr else 0).tobytes()
 
-    row_limit = int(w * 0.015)
+    # 任何超过亮黑阈值 (thr) 的像素都不允许被当作黑边切掉，避免把边缘细字（如 HI-SCORE 最右侧的 E）误裁
+    row_limit = 0
     y0 = 0
     while y0 < h:
         row = binary[y0 * w:(y0 + 1) * w]
@@ -1418,8 +1419,7 @@ def crop_screenshot_black_bars(
     if (y1 - y0 + 1) < h * 0.20:
         return img, {"cropped": False, "preserved_letterbox": False, "box": (0, 0, w, h)}
 
-    active_h = y1 - y0 + 1
-    col_limit = int(active_h * 0.015)
+    col_limit = 0
     x0 = 0
     while x0 < w:
         s = sum(binary[y * w + x0] for y in range(y0, y1 + 1))
@@ -1437,7 +1437,16 @@ def crop_screenshot_black_bars(
         return img, {"cropped": False, "preserved_letterbox": False, "box": (0, 0, w, h)}
 
     preserved_letterbox = False
+    guarded_edges: list[str] = []
+    rejected_reason = ""
     if m == "smart":
+        MAX_EDGE_FRAC = 0.14
+        ASYM_LARGE_FRAC = 0.08
+        ASYM_TINY_OPP = 0.015
+        ASYM_DIFF_FRAC = 0.08
+        AR_MIN_RATIO = 0.78
+        AR_MAX_RATIO = 1.25
+
         orig_ar = w / max(1, h)
         top_frac = y0 / h
         bot_frac = (h - 1 - y1) / h
@@ -1455,21 +1464,54 @@ def crop_screenshot_black_bars(
         ):
             y0, y1 = 0, h - 1
             preserved_letterbox = True
-            col_limit_full = int(h * 0.015)
+            col_limit_full = 0
             x0 = 0
             while x0 < w and sum(binary[y * w + x0] for y in range(h)) <= col_limit_full:
                 x0 += 1
             x1 = w - 1
             while x1 >= x0 and sum(binary[y * w + x1] for y in range(h)) <= col_limit_full:
                 x1 -= 1
+            left_frac = x0 / w
+            right_frac = (w - 1 - x1) / w
+        else:
+            # 1) 单边超限过滤 + 2) 单侧极端不对称黑边守卫（保护暗黑构图不被误切）
+            if top_frac > MAX_EDGE_FRAC or (top_frac > ASYM_LARGE_FRAC and bot_frac < ASYM_TINY_OPP and (top_frac - bot_frac) > ASYM_DIFF_FRAC):
+                y0 = 0
+                guarded_edges.append("top")
+            if bot_frac > MAX_EDGE_FRAC or (bot_frac > ASYM_LARGE_FRAC and top_frac < ASYM_TINY_OPP and (bot_frac - top_frac) > ASYM_DIFF_FRAC):
+                y1 = h - 1
+                guarded_edges.append("bottom")
+
+        if left_frac > MAX_EDGE_FRAC or (left_frac > ASYM_LARGE_FRAC and right_frac < ASYM_TINY_OPP and (left_frac - right_frac) > ASYM_DIFF_FRAC):
+            x0 = 0
+            guarded_edges.append("left")
+        if right_frac > MAX_EDGE_FRAC or (right_frac > ASYM_LARGE_FRAC and left_frac < ASYM_TINY_OPP and (right_frac - left_frac) > ASYM_DIFF_FRAC):
+            x1 = w - 1
+            guarded_edges.append("right")
+
+        # 3) 纵横比畸变守卫：常规去黑边不应导致有效比例偏离原图超过 ~22%-25%
+        if not preserved_letterbox and (x0 > 0 or y0 > 0 or x1 < w - 1 or y1 < h - 1):
+            final_ar = (x1 - x0 + 1) / max(1, y1 - y0 + 1)
+            ar_ratio = final_ar / max(0.01, orig_ar)
+            if ar_ratio < AR_MIN_RATIO or ar_ratio > AR_MAX_RATIO:
+                x0, y0, x1, y1 = 0, 0, w - 1, h - 1
+                rejected_reason = "aspect_shift_guard"
 
     if x0 <= 0 and y0 <= 0 and x1 >= w - 1 and y1 >= h - 1:
-        return img, {"cropped": False, "preserved_letterbox": preserved_letterbox, "box": (0, 0, w, h)}
+        return img, {
+            "cropped": False,
+            "preserved_letterbox": preserved_letterbox,
+            "guarded_edges": guarded_edges,
+            "rejected_reason": rejected_reason,
+            "box": (0, 0, w, h),
+        }
 
     cropped_im = img.crop((x0, y0, x1 + 1, y1 + 1))
     return cropped_im, {
         "cropped": True,
         "preserved_letterbox": preserved_letterbox,
+        "guarded_edges": guarded_edges,
+        "rejected_reason": rejected_reason,
         "box": (x0, y0, x1 + 1, y1 + 1),
     }
 
@@ -2200,7 +2242,7 @@ def render_miximage_from_images(
     return canvas
 
 
-MIXIMAGE_CACHE_VERSION = 5
+MIXIMAGE_CACHE_VERSION = 7
 
 
 def _effective_layer_regions(meta: Dict[str, Any], layer_regions: Optional[Dict[str, str]]) -> Dict[str, str]:

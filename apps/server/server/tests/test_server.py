@@ -1555,6 +1555,47 @@ class RetroServerTests(unittest.TestCase):
         forced_im, _ = crop_screenshot_black_bars(widescreen_in_43, mode="all", threshold=16)
         self.assertEqual(forced_im.size, (640, 360))
 
+        # 2b) 单侧大面积深黑背景（如《女神异闻录2 罪》下半屏纯黑构图），smart 必须保留底部而仅裁窄过扫描边
+        dark_bottom_im = Image.new("RGB", (320, 240), (0, 0, 0))
+        ImageDraw.Draw(dark_bottom_im).rectangle([6, 4, 313, 139], fill=(80, 120, 200))
+        kept_dark, info_dark = crop_screenshot_black_bars(dark_bottom_im, mode="smart", threshold=16)
+        self.assertIn("bottom", info_dark["guarded_edges"])
+        self.assertTrue(info_dark["cropped"])
+        self.assertEqual(kept_dark.size, (308, 236))
+        all_dark, _ = crop_screenshot_black_bars(dark_bottom_im, mode="all", threshold=16)
+        self.assertEqual(all_dark.size, (308, 136))
+
+        # 2c) 单侧极端不对称黑边 (>8% 且对边 <1.5%) 与纵横比畸变守卫
+        asym_im = Image.new("RGB", (320, 240), (0, 0, 0))
+        ImageDraw.Draw(asym_im).rectangle([0, 0, 319, 214], fill=(90, 150, 70))  # 底部 25/240 = 10.4% 纯黑
+        kept_asym, info_asym = crop_screenshot_black_bars(asym_im, mode="smart", threshold=16)
+        self.assertIn("bottom", info_asym["guarded_edges"])
+        self.assertFalse(info_asym["cropped"])
+        self.assertEqual(kept_asym.size, (320, 240))
+
+        narrow_squash_im = Image.new("RGB", (400, 300), (0, 0, 0))  # 4:3 画幅左右各 12% 纯黑 -> 比例偏移 < 0.78
+        ImageDraw.Draw(narrow_squash_im).rectangle([48, 0, 351, 299], fill=(120, 90, 210))
+        kept_ar, info_ar = crop_screenshot_black_bars(narrow_squash_im, mode="smart", threshold=16)
+        self.assertEqual(info_ar["rejected_reason"], "aspect_shift_guard")
+        self.assertFalse(info_ar["cropped"])
+        self.assertEqual(kept_ar.size, (400, 300))
+
+        # 2d) 边缘细小字体保护（如吃豆人右上角 HI-SCORE 最右侧 2~3px 笔画的 E），smart/all 都不得裁掉
+        pacman_im = Image.new("RGB", (256, 224), (0, 0, 0))
+        d_pac = ImageDraw.Draw(pacman_im)
+        d_pac.rectangle([10, 4, 230, 219], fill=(30, 60, 180))
+        d_pac.rectangle([233, 18, 234, 24], fill=(200, 30, 30))  # E 竖笔
+        d_pac.rectangle([235, 18, 239, 18], fill=(200, 30, 30))  # E 上横 1px
+        d_pac.rectangle([235, 21, 238, 21], fill=(200, 30, 30))  # E 中横 1px
+        d_pac.rectangle([235, 24, 239, 24], fill=(200, 30, 30))  # E 下横 1px
+        pac_smart, pac_info = crop_screenshot_black_bars(pacman_im, mode="smart", threshold=16)
+        self.assertTrue(pac_info["cropped"])
+        self.assertEqual(pac_info["box"], (10, 4, 240, 220))
+        self.assertEqual(pac_smart.size, (230, 216))
+        pac_all, pac_all_info = crop_screenshot_black_bars(pacman_im, mode="all", threshold=16)
+        self.assertEqual(pac_all_info["box"], (10, 4, 240, 220))
+        self.assertEqual(pac_all.size, (230, 216))
+
         # 3) 截图比例覆写 (FC 8:7 vs 4:3) 与默认边框/阴影/遮罩渲染
         fc_raw = Image.new("RGBA", (256, 240), (90, 120, 220, 255))
         lay_43 = json.loads(json.dumps(DEFAULT_MIXIMAGE_LAYOUT))
