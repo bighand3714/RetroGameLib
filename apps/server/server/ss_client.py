@@ -18,6 +18,7 @@ from server.config import (
     ServerPaths,
     load_ss_credentials,
     normalize_region,
+    region_base,
 )
 from server.fsutil import atomic_write_json, read_json, redact_secrets
 from server.miximage import invalidate_miximages
@@ -406,6 +407,7 @@ _SS_MEDIA_RAW_PRIORITY: Dict[str, int] = {
     "wheel-hd": 0,
     "wheel": 1,
 }
+MULTI_COVER_MEDIA_TYPES = {"box2dfront", "box3d", "box2dback", "box2dside"}
 
 
 def extract_ss_media_url_region(source_url: str, raw_type: str = "") -> str:
@@ -540,24 +542,35 @@ def parse_ss_jeu_to_metadata(jeu: Dict[str, Any], platform_id: str) -> Dict[str,
 
     media_inventory: List[Dict[str, Any]] = []
     used_names: set[str] = set()
+    cover_counts: Dict[Tuple[str, str], int] = {}
     for _orig_idx, raw_type, prefix, reg, src_url, disc_idx, fmt in ordered_entries:
-        base_name = f"{prefix}_{reg}.{fmt}"
+        out_reg = reg
+        cover_index = 0
+        if prefix in MULTI_COVER_MEDIA_TYPES:
+            cover_index = cover_counts.get((prefix, reg), 0) + 1
+            cover_counts[(prefix, reg)] = cover_index
+            if cover_index > 1:
+                out_reg = f"{reg}{cover_index}"
+        base_name = f"{prefix}_{out_reg}.{fmt}"
         fname = base_name
         seq = 2
         while fname in used_names:
-            fname = f"{prefix}_{reg}_{seq}.{fmt}"
+            fname = f"{prefix}_{out_reg}_{seq}.{fmt}"
             seq += 1
         used_names.add(fname)
         item_dict: Dict[str, Any] = {
             "type": prefix,
             "raw_type": raw_type,
-            "region": reg,
+            "region": out_reg,
             "format": fmt,
             "url": f"/media/{platform_id}/{ss_id}/{fname}",
             "filename": fname,
             "source_url": src_url,
             "downloaded": False,
         }
+        if out_reg != reg:
+            item_dict["raw_region"] = reg
+            item_dict["cover_index"] = cover_index
         if disc_idx is not None:
             item_dict["disc_index"] = disc_idx
         media_inventory.append(item_dict)
@@ -984,7 +997,8 @@ class ScreenScraperService:
 
         candidates: List[Dict[str, Any]] = []
         for item in fresh.get("media_inventory") or []:
-            if normalize_region(item.get("region")) not in regions_set:
+            item_region = normalize_region(item.get("region"))
+            if item_region not in regions_set and region_base(item_region) not in regions_set:
                 continue
             if types_set is not None and str(item.get("type") or "").lower() not in types_set:
                 continue
@@ -994,23 +1008,25 @@ class ScreenScraperService:
 
         priority = [normalize_region(r) for r in (region_priority or []) if str(r).strip()]
         if priority and candidates:
-            # 快速/补全模式：按优先级锁定各类型最佳区域；其中 support 保留该最佳区域的全部多碟光盘
+            # 快速/补全模式：按优先级锁定各类型最佳区域；support 保留全部碟片，封面保留同区全部版本
             best_reg_by_type: Dict[str, tuple[int, str]] = {}
             for item in candidates:
                 region = normalize_region(item.get("region"))
-                rank = priority.index(region) if region in priority else len(priority)
+                base_region = region_base(region)
+                rank = priority.index(base_region) if base_region in priority else len(priority)
                 mtype = str(item.get("type") or "")
                 prev = best_reg_by_type.get(mtype)
                 if prev is None or rank < prev[0]:
-                    best_reg_by_type[mtype] = (rank, region)
+                    best_reg_by_type[mtype] = (rank, base_region)
             picked: List[Dict[str, Any]] = []
             seen_single: set[str] = set()
             for item in candidates:
                 mtype = str(item.get("type") or "")
                 region = normalize_region(item.get("region"))
-                if best_reg_by_type.get(mtype, (0, ""))[1] != region:
+                base_region = region_base(region)
+                if best_reg_by_type.get(mtype, (0, ""))[1] != base_region:
                     continue
-                if mtype != "support":
+                if mtype not in ({"support"} | MULTI_COVER_MEDIA_TYPES):
                     if mtype in seen_single:
                         continue
                     seen_single.add(mtype)

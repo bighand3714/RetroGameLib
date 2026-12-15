@@ -2792,6 +2792,31 @@ class RetroServerTests(unittest.TestCase):
         self.assertEqual([it.get("disc_index") for it in support], [1, 2])
         self.assertEqual([it["filename"] for it in support], ["support_jp.png", "support_jp_2.png"])
 
+    def test_asia_jp_fallback_and_multi_cover_regions(self) -> None:
+        from server.config import media_region_candidates, normalize_region, region_base
+        from server.ss_client import parse_ss_jeu_to_metadata
+
+        jeu = {
+            "id": "19249",
+            "noms": [{"region": "us", "text": "Final Fantasy VII"}],
+            "roms": [{"romfilename": "Final Fantasy VII (USA) (Disc 1).chd"}],
+            "medias": [
+                {"type": "box-2D", "region": "asi", "format": "png", "url": "https://example.com/mediaJeu.php?media=box-2D(asi)[1]"},
+                {"type": "box-2D", "region": "asi", "format": "png", "url": "https://example.com/mediaJeu.php?media=box-2D(asi)[2]"},
+                {"type": "box-2D", "region": "us", "format": "png", "url": "https://example.com/mediaJeu.php?media=box-2D(us)"},
+            ],
+        }
+        parsed = parse_ss_jeu_to_metadata(jeu, "psx")
+        fronts = [it for it in parsed["media_inventory"] if it["type"] == "box2dfront"]
+        self.assertEqual(
+            [(it["region"], it["filename"], it.get("cover_index")) for it in fronts],
+            [("asi", "box2dfront_asi.png", None), ("asi2", "box2dfront_asi2.png", 2), ("us", "box2dfront_us.png", None)],
+        )
+        self.assertIn("asi2", parsed["regions_available"])
+        self.assertEqual(normalize_region("asia"), "asi")
+        self.assertEqual(region_base("asi2"), "asi")
+        self.assertEqual(media_region_candidates("jp")[:3], ["jp", "asi", "asi2"])
+
     def test_miximage_three_tier_hierarchy_and_full_platform_samples(self) -> None:
         from server.miximage import (
             DEFAULT_MIXIMAGE_LAYOUT,
@@ -3062,7 +3087,8 @@ class RetroServerTests(unittest.TestCase):
 
                 # 4) 验证列表页 works 接口返回 media_regions 且按区域切换 miximage_us.webp 可按需懒渲染
                 works_res = json.loads(urllib.request.urlopen(f"{base_url}/api/v2/platforms/famicom/works").read())
-                self.assertEqual(works_res["works"][0]["media_regions"], ["wor", "jp", "us"])
+                # 列表区域标签只显示已下载媒体地区，wor/ss 不再作为地区展示
+                self.assertEqual(works_res["works"][0]["media_regions"], ["jp", "us"])
                 webp_bytes = urllib.request.urlopen(f"{base_url}/media/famicom/33001/miximage_us.webp").read()
                 im = Image.open(BytesIO(webp_bytes))
                 self.assertEqual(im.size, (960, 720))

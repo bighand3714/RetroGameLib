@@ -153,7 +153,7 @@ RELATED_BORROW_SS_MAP: Dict[str, Tuple[Tuple[str, str], ...]] = {
     "neogeo": (("70", "Neo Geo CD"), ("75", "Arcade/MAME")),
     "neocd": (("142", "Neo Geo"), ("75", "Arcade/MAME")),
 }
-QUICK_SCRAPE_REGIONS = ("jp", "en", "us", "eu", "wor")
+QUICK_SCRAPE_REGIONS = ("jp", "asi", "en", "us", "eu", "wor")
 
 _DOC_EXTS = {".txt", ".md", ".nfo"}
 _DOC_HINTS = ("汉化", "汉化说明", "说明", "翻译", "中文", "补丁", "readme", "read me", "changelog")
@@ -1548,10 +1548,14 @@ def make_handler(ctx: ServerContext):
                     sid = str(w.get("ss_game_id") or "").strip()
                     if sid:
                         meta = read_json(ctx.paths.media_dir / pid / sid / "metadata.json", {}) or {}
-                        mregs = [normalize_region(r) for r in (meta.get("regions_available") or []) if str(r).strip()]
                         seen_mr: List[str] = []
-                        for mr in mregs:
-                            if mr and mr not in seen_mr:
+                        for item in meta.get("media_inventory") or []:
+                            if not item.get("downloaded"):
+                                continue
+                            mr = normalize_region(item.get("region"))
+                            if not mr or mr in ("wor", "ss"):
+                                continue
+                            if mr not in seen_mr:
                                 seen_mr.append(mr)
                         w["media_regions"] = seen_mr
                     else:

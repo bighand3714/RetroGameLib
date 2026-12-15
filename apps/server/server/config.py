@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
@@ -83,25 +84,27 @@ def resolve_paths() -> Tuple[Path, Path]:
 # 区域策略（与 packages/scraper/scraper/regions.py 保持一致）
 # ---------------------------------------------------------------------------
 
-DEFAULT_FETCH_REGIONS: Tuple[str, ...] = ("wor", "jp", "us")
+DEFAULT_FETCH_REGIONS: Tuple[str, ...] = ("wor", "jp", "asi", "us")
 
 REGION_PRIORITY: Tuple[str, ...] = (
-    "jp", "us", "eu", "wor", "ss", "cn", "chs", "cht", "kr", "tw", "hk",
-    "br", "au", "ca", "de", "fr", "sp", "es", "it", "nl", "pt", "ru", "se", "pl", "asi", "eur",
+    "jp", "asi", "asi2", "us", "eu", "wor", "ss", "cn", "chs", "cht", "kr", "tw", "hk",
+    "br", "au", "ca", "de", "fr", "sp", "es", "it", "nl", "pt", "ru", "se", "pl", "eur",
 )
 
 # ROM 文件名里的语言/区域标签 -> 媒体检索区域映射（用于为 [CHS] 匹配参考封面区域）
 ROM_REGION_TO_MEDIA_FALLBACK: Dict[str, Tuple[str, ...]] = {
-    "chs": ("jp", "us", "eu", "wor", "cn"),
-    "cht": ("jp", "tw", "hk", "us", "wor"),
-    "cn": ("cn", "jp", "us", "wor"),
-    "jp": ("jp", "wor", "us", "eu"),
+    "chs": ("jp", "asi", "asi2", "us", "eu", "wor", "cn"),
+    "cht": ("jp", "asi", "tw", "hk", "us", "wor"),
+    "cn": ("cn", "jp", "asi", "us", "wor"),
+    "jp": ("jp", "asi", "asi2", "wor", "us", "eu"),
     "us": ("us", "wor", "eu", "jp"),
     "eu": ("eu", "wor", "us", "jp"),
     "en": ("us", "eu", "wor", "jp"),
-    "wor": ("wor", "jp", "us", "eu"),
-    "world": ("wor", "jp", "us", "eu"),
-    "ique": ("cn", "jp", "us", "wor"),
+    "wor": ("wor", "jp", "asi", "asi2", "us", "eu"),
+    "world": ("wor", "jp", "asi", "asi2", "us", "eu"),
+    "ique": ("cn", "jp", "asi", "us", "wor"),
+    "asi": ("asi", "asi2", "jp", "us", "eu", "wor"),
+    "asi2": ("asi2", "asi", "jp", "us", "eu", "wor"),
 }
 
 REGION_LABELS: Dict[str, str] = {
@@ -120,13 +123,22 @@ REGION_LABELS: Dict[str, str] = {
     "es": "ES 西版",
     "it": "IT 意版",
     "ss": "SS 通用",
+    "asi": "ASIA 亚洲版",
+    "asi2": "ASIA2 第二封面",
 }
 
 
 def normalize_region(region: Optional[str]) -> str:
     if not region:
         return "wor"
-    return str(region).strip().lower()
+    val = str(region).strip().lower()
+    return re.sub(r"^asia(?=\d|$)", "asi", val)
+
+
+def region_base(region: Optional[str]) -> str:
+    """去掉封面副本后缀（asi2 -> asi），用于优先级与目标区域判断。"""
+    reg = normalize_region(region)
+    return re.sub(r"\d+$", "", reg) or reg
 
 
 def media_region_candidates(rom_region: Optional[str]) -> List[str]:

@@ -707,21 +707,33 @@ def merge_work_metadata(
     # 3. 默认展示区域与实际可用媒体汇总
     preferred_rom_reg = releases[0]["region"] if releases else "wor"
     cand_regions = media_region_candidates(preferred_rom_reg)
+    inv = meta.get("media_inventory") or []
     avail_regions = list(meta.get("regions_available") or [])
-    override_region = normalize_region(meta.get("default_region") or "")
+    cover_regions = {
+        normalize_region(it.get("region"))
+        for it in inv
+        if it.get("type") in ("box2dfront", "box3d") and it.get("region")
+    }
+    raw_override_region = str(meta.get("default_region") or "").strip()
+    override_region = normalize_region(raw_override_region) if raw_override_region else ""
     if override_region and override_region in avail_regions:
         default_region = override_region
     else:
-        default_region = next((r for r in cand_regions if r in avail_regions), cand_regions[0] if cand_regions else "wor")
+        cover_order = [r for r in cand_regions if r in cover_regions]
+        real_cover_order = [r for r in cover_order if r not in ("wor", "ss")]
+        if real_cover_order or cover_order:
+            default_region = (real_cover_order or cover_order)[0]
+        else:
+            default_region = next((r for r in cand_regions if r in avail_regions), cand_regions[0] if cand_regions else "wor")
 
     media_summary: Dict[str, str] = {}
     if ss_game_id:
         gdir = paths.media_dir / platform_id / ss_game_id
+        summary_regions = media_region_candidates(default_region)
         media_summary["miximage"] = f"/media/{platform_id}/{ss_game_id}/miximage_{default_region}.webp"
         if gdir.exists():
-            inv = meta.get("media_inventory") or []
             for mtype in ("wheel", "fanart", "screenshot", "box3d", "box2dfront", "box2dback", "box2dside", "support", "video", "manual"):
-                picked = _pick_downloaded_asset(gdir, inv, mtype, cand_regions)
+                picked = _pick_downloaded_asset(gdir, inv, mtype, summary_regions)
                 if picked:
                     media_summary[mtype] = f"/media/{platform_id}/{ss_game_id}/{picked}"
 

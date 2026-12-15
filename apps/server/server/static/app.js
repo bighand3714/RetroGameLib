@@ -925,7 +925,7 @@
     const regionSection = regions.length ? `
       <div class="sff-section">
         <div class="sff-title">区域</div>
-        <div class="sff-chips">${regions.map((r) => chip("region", r, r.toUpperCase(), f.regions.includes(r))).join("")}</div>
+        <div class="sff-chips">${regions.map((r) => chip("region", r, regionDisplayLabel(r), f.regions.includes(r))).join("")}</div>
       </div>` : "";
     const genreSection = genres.length ? `
       <div class="sff-section">
@@ -1285,10 +1285,8 @@
       box.innerHTML = "";
       return;
     }
-    const raw = [];
-    if (Array.isArray(w.media_regions)) raw.push(...w.media_regions);
-    if (w.default_region) raw.push(w.default_region);
-    const regs = Array.from(new Set(raw.map((r) => String(r || "").trim().toLowerCase()).filter(Boolean)))
+    const raw = Array.isArray(w.media_regions) ? w.media_regions : [];
+    const regs = Array.from(new Set(raw.map((r) => String(r || "").trim().toLowerCase()).filter((r) => r && r !== "wor" && r !== "ss")))
       .sort((a, b) => orderRank(a, GALLERY_REGION_ORDER) - orderRank(b, GALLERY_REGION_ORDER) || a.localeCompare(b));
     if (regs.length < 2) {
       box.classList.add("hidden");
@@ -1299,7 +1297,7 @@
       state.previewRegion = regs.includes(String(w.default_region || "").toLowerCase()) ? String(w.default_region).toLowerCase() : regs[0];
     }
     box.innerHTML = regs.map((r) => `
-      <button type="button" class="stage-region-btn ${r === state.previewRegion ? "active" : ""}" data-preview-reg="${escHtml(r)}">${escHtml(r.toUpperCase())}</button>
+      <button type="button" class="stage-region-btn ${r === state.previewRegion ? "active" : ""}" data-preview-reg="${escHtml(r)}">${escHtml(regionDisplayLabel(r))}</button>
     `).join("");
     box.classList.remove("hidden");
     box.querySelectorAll("[data-preview-reg]").forEach((btn) => {
@@ -1436,16 +1434,16 @@
     const regsFetched = Object.keys(regionCounts).sort(
       (a, b) => orderRank(a, GALLERY_REGION_ORDER) - orderRank(b, GALLERY_REGION_ORDER) || a.localeCompare(b)
     );
-    const candRegions = ["wor", "jp", "us", "eu", "cn", "tw", "hk", "kr", "es", "fr", "de"];
+    const candRegions = ["wor", "jp", "asi", "us", "eu", "cn", "tw", "hk", "kr", "es", "fr", "de"];
     const chipsHtml = regsFetched.length
       ? regsFetched.map((r) => `
           <span class="gs-region-pill">
-            <span>${escHtml(r.toUpperCase())} (${regionCounts[r]})</span>
-            <button class="btn-chip-del" data-region="${escHtml(r)}" type="button" title="删除 ${escHtml(r.toUpperCase())} 区域媒体">✕</button>
+            <span>${escHtml(regionDisplayLabel(r))} (${regionCounts[r]})</span>
+            <button class="btn-chip-del" data-region="${escHtml(r)}" type="button" title="删除 ${escHtml(regionDisplayLabel(r))} 区域媒体">✕</button>
           </span>
         `).join("")
       : `<span class="muted">暂无已下载区域媒体</span>`;
-    const opts = candRegions.map((r) => `<option value="${r}">${r.toUpperCase()}</option>`).join("");
+    const opts = candRegions.map((r) => `<option value="${r}">${regionDisplayLabel(r)}</option>`).join("");
     if (w.ss_game_id) {
       regBar.innerHTML = `
         <div class="gs-region-chips">
@@ -1765,7 +1763,20 @@
     "manual",
     "video",
   ];
-  const GALLERY_REGION_ORDER = ["wor", "ss", "jp", "us", "en", "eu", "cn", "tw", "hk"];
+    const GALLERY_REGION_ORDER = ["wor", "ss", "jp", "asi", "asi2", "us", "en", "eu", "cn", "tw", "hk"];
+
+  function regionDisplayLabel(reg) {
+    const r = String(reg || "").trim().toLowerCase();
+    if (!r) return "";
+    if (r === "asi" || r === "asia") return "ASIA";
+    const m = r.match(/^asia(\d+)$/);
+    if (m) return `ASIA${m[1]}`;
+    const a = r.match(/^asi(\d+)$/);
+    if (a) return `ASIA${a[1]}`;
+    const n = r.match(/^([a-z]+?)(\d+)$/);
+    if (n) return `${n[1].toUpperCase()}${n[2]}`;
+    return r.toUpperCase();
+  }
 
   function orderRank(val, orderList) {
     const idx = orderList.indexOf(String(val || "").toLowerCase());
@@ -2133,7 +2144,7 @@
       if (reg && !regions.includes(reg)) regions.push(reg);
     }
     regions.sort((a, b) => a.localeCompare(b));
-    const options = regions.map((r) => `<option value="${escHtml(r)}">${escHtml(r.toUpperCase())}</option>`).join("");
+    const options = regions.map((r) => `<option value="${escHtml(r)}">${escHtml(regionDisplayLabel(r))}</option>`).join("");
     const defaultSel = $("gs-mix-default-region");
     if (defaultSel) {
       defaultSel.innerHTML = options;
@@ -2437,7 +2448,7 @@
     $("asset-region-tabs").innerHTML = allRegs.map((r) => {
       const cnt = regCounts.get(r)?.size || 0;
       const cls = `asset-reg-btn${cnt > 0 ? " has-data" : ""}${r === targetReg ? " active" : ""}`;
-      return `<button class="${cls}" type="button" data-reg="${escHtml(r)}">${escHtml(r.toUpperCase())}${cnt ? ` (${cnt})` : ""}</button>`;
+      return `<button class="${cls}" type="button" data-reg="${escHtml(r)}">${escHtml(regionDisplayLabel(r))}${cnt ? ` (${cnt})` : ""}</button>`;
     }).join("");
     $("asset-region-tabs").querySelectorAll(".asset-reg-btn").forEach((btn) => {
       btn.onclick = () => {
@@ -2851,11 +2862,11 @@
       // fallback default regions
     }
     const defSet = new Set(defRegs);
-    const allRegs = ["wor", "jp", "us", "eu", "cn", "tw", "hk", "kr", "es", "fr", "de"];
+    const allRegs = ["wor", "jp", "asi", "us", "eu", "cn", "tw", "hk", "kr", "es", "fr", "de"];
     $("sw-regions-checks").innerHTML = allRegs.map((r) => `
       <label class="toggle-inline">
         <input type="checkbox" class="sw-region-chk" value="${r}" ${defSet.has(r) ? "checked" : ""} />
-        <span>${r.toUpperCase()}</span>
+        <span>${regionDisplayLabel(r)}</span>
       </label>
     `).join("");
 
@@ -3395,7 +3406,7 @@
     const running = state.activeJob?.status?.state === "running";
     $("ps-status").textContent = running
       ? "已有任务运行中；新任务会在当前任务结束后排队执行。"
-      : "快速档只取展示图片并按 jp → en 优先；补全档跳过已有文件，只补缺失项；全量档包含视频与说明书，建议空闲时跑。";
+      : "快速档只取展示图片并按 jp → asia → en 优先；补全档跳过已有文件，只补缺失项；全量档包含视频与说明书，建议空闲时跑。";
     $("platform-scrape-modal").classList.remove("hidden");
   }
 
@@ -3836,7 +3847,7 @@
 
       const selected = new Set(regRes.fetch_regions || ["wor", "jp", "us"]);
       const labels = regRes.region_labels || {};
-      const allRegs = ["wor", "jp", "us", "eu", "cn", "tw", "hk", "kr", "es", "fr", "de"];
+      const allRegs = ["wor", "jp", "asi", "us", "eu", "cn", "tw", "hk", "kr", "es", "fr", "de"];
       $("ss-regions-checks").innerHTML = allRegs.map((r) => `
         <label class="toggle-inline">
           <input type="checkbox" class="ss-region-chk" value="${r}" ${selected.has(r) ? "checked" : ""} />
@@ -4865,7 +4876,7 @@
         const w = Math.round((cnt / maxRegCnt) * 100);
         return `
           <div class="bar-row">
-            <span>${escHtml(r.toUpperCase())}</span>
+    <span>${escHtml(regionDisplayLabel(r))}</span>
             <div class="bar-track"><div class="bar-fill" style="width:${w}%;"></div></div>
             <span class="muted" style="text-align:right;">${cnt} 项</span>
           </div>
