@@ -694,7 +694,7 @@
             <div>
               <div style="font-weight: 600;">全局刮削（全部平台）</div>
               <div class="muted" style="font-size: 11px; margin-top: 3px;">
-                按设定：使用默认区域 + 全媒体；快速：只抓展示图片并按 jp → asia → en 优先；补全：只处理已绑定作品，补缺失图片。
+                按设定：使用默认区域 + 全媒体（未绑定）；快速：展示图 + jp → asia → en（未绑定）；补全模式只处理已绑定作品，跳过已有文件，分别按快速或全量范围补下载缺失内容。
               </div>
             </div>
             <span id="ss-global-msg" class="muted" style="font-size: 11px;"></span>
@@ -702,7 +702,8 @@
           <div class="global-scrape-actions">
             <button id="btn-global-configured" class="btn btn-ghost" type="button">⚙️ 按设定刮削</button>
             <button id="btn-global-quick" class="btn btn-accent" type="button">⚡ 快速刮削</button>
-            <button id="btn-global-fill" class="btn btn-blue" type="button">🧩 补全数据</button>
+            <button id="btn-global-fill-quick" class="btn btn-blue" type="button">🧩 补全快速缺失</button>
+            <button id="btn-global-fill-full" class="btn btn-blue" type="button">📦 补全全量缺失</button>
           </div>
         </div>
 
@@ -720,7 +721,8 @@
             <select id="scrape-multi-mode" class="select" style="width:auto;">
               <option value="full">全量刮削</option>
               <option value="quick">快速刮削</option>
-              <option value="fill">补全图片（已绑定）</option>
+              <option value="fill_quick">补全快速刮削缺失（已绑定）</option>
+              <option value="fill_full">补全全量刮削缺失（已绑定）</option>
             </select>
             <button id="btn-scrape-multi-all" class="btn btn-ghost btn-sm" type="button">全选</button>
             <button id="btn-scrape-multi-none" class="btn btn-ghost btn-sm" type="button">清空</button>
@@ -964,17 +966,22 @@
           <button id="btn-ps-quick" class="scrape-mode-card" type="button">
             <span class="scrape-mode-icon">⚡</span>
             <span class="scrape-mode-title">快速刮削</span>
-                <span class="scrape-mode-desc">元数据 + 展示图片（jp → asia → en，跳过视频、说明书、盒纹理）</span>
+            <span class="scrape-mode-desc">未绑定作品：元数据 + 展示图片（jp → asia → en，跳过视频、说明书、盒纹理）</span>
           </button>
           <button id="btn-ps-full" class="scrape-mode-card" type="button">
             <span class="scrape-mode-icon">📦</span>
             <span class="scrape-mode-title">全量刮削</span>
-            <span class="scrape-mode-desc">全部区域、全部媒体（含视频、说明书、盒纹理），耗时更长</span>
+            <span class="scrape-mode-desc">未绑定作品：全部设定区域、全部媒体（含视频、说明书、盒纹理），耗时更长</span>
           </button>
-          <button id="btn-ps-fill" class="scrape-mode-card" type="button">
+          <button id="btn-ps-fill-quick" class="scrape-mode-card" type="button">
             <span class="scrape-mode-icon">🧩</span>
-            <span class="scrape-mode-title">补全图片</span>
-            <span class="scrape-mode-desc">只处理已绑定作品，跳过已有文件，补下缺失的展示图片</span>
+            <span class="scrape-mode-title">补全快速刮削缺失内容</span>
+            <span class="scrape-mode-desc">已绑定作品：跳过已有文件，按快速刮削范围（jp → asia → en）补下缺失展示图片</span>
+          </button>
+          <button id="btn-ps-fill-full" class="scrape-mode-card" type="button">
+            <span class="scrape-mode-icon">📥</span>
+            <span class="scrape-mode-title">补全全量刮削缺失内容</span>
+            <span class="scrape-mode-desc">已绑定作品：跳过已有文件，按全量设定补下缺失视频、说明书、盒背与各区媒体</span>
           </button>
         </div>
         <div id="ps-status" class="muted" style="font-size:12px;"></div>

@@ -162,6 +162,36 @@ _DOC_MAX_CHARS = 120000
 _DOC_MAX_COUNT = 20
 
 
+_SCRAPE_MODE_LABELS = {
+    "configured": "按设定刮削",
+    "quick": "快速刮削",
+    "full": "全量刮削",
+    "fill_quick": "补全快速刮削缺失",
+    "fill_full": "补全全量刮削缺失",
+}
+
+
+def _resolve_scrape_mode_opts(raw_mode: str, *, allowed: Tuple[str, ...], default: str) -> Dict[str, Any]:
+    """统一归一化刮削/补全模式，并返回是否仅处理已绑定作品与媒体/区域范围。"""
+    mode = str(raw_mode or "").strip().lower()
+    if mode == "fill":
+        mode = "fill_quick"
+    if mode not in allowed:
+        mode = default
+    include_bound = mode in ("fill_quick", "fill_full")
+    quick_like = mode in ("quick", "fill_quick")
+    return {
+        "mode": mode,
+        "include_bound": include_bound,
+        "quick_like": quick_like,
+        "media_types": list(QUICK_SCRAPE_MEDIA_TYPES) if quick_like else None,
+        "target_regions": list(QUICK_SCRAPE_REGIONS) if quick_like else None,
+        "region_priority": list(QUICK_SCRAPE_REGIONS) if quick_like else None,
+        "mode_label": _SCRAPE_MODE_LABELS.get(mode, "刮削"),
+        "scope_label": "已绑定作品" if include_bound else "未绑定作品",
+    }
+
+
 def _decode_document_bytes(raw: bytes) -> str:
     text = ""
     for enc in ("utf-8-sig", "utf-8", "gb18030", "big5"):
@@ -662,20 +692,19 @@ class ServerContext:
         return job
 
     def start_platform_scrape_job(self, platform_id: str, mode: str = "full") -> Dict[str, Any]:
-        raw_mode = str(mode or "").strip().lower()
-        mode = raw_mode if raw_mode in ("quick", "full", "fill") else "full"
-        include_bound = mode == "fill"
+        opts = _resolve_scrape_mode_opts(mode, allowed=("quick", "full", "fill_quick", "fill_full"), default="full")
+        mode = opts["mode"]
+        include_bound = opts["include_bound"]
         works = self.db.list_works(platform_id)
         if include_bound:
             target_cnt = sum(1 for w in works if w.get("bind_status") == "bound" and w.get("ss_game_id"))
         else:
             target_cnt = sum(1 for w in works if w.get("bind_status") != "bound" or not w.get("ss_game_id"))
-        quick_like = mode in ("quick", "fill")
-        media_types = list(QUICK_SCRAPE_MEDIA_TYPES) if quick_like else None
-        target_regions = list(QUICK_SCRAPE_REGIONS) if quick_like else None
-        region_priority = list(QUICK_SCRAPE_REGIONS) if quick_like else None
-        mode_label = {"quick": "快速刮削", "full": "全量刮削", "fill": "补全图片"}[mode]
-        scope_label = "已绑定作品" if include_bound else "未绑定作品"
+        media_types = opts["media_types"]
+        target_regions = opts["target_regions"]
+        region_priority = opts["region_priority"]
+        mode_label = opts["mode_label"]
+        scope_label = opts["scope_label"]
         job_id = uuid.uuid4().hex[:12]
         t0 = time.time()
         job = {
@@ -767,15 +796,14 @@ class ServerContext:
         return job
 
     def start_global_scrape_job(self, mode: str = "configured") -> Dict[str, Any]:
-        raw_mode = str(mode or "").strip().lower()
-        mode = raw_mode if raw_mode in ("configured", "quick", "fill") else "configured"
-        include_bound = mode == "fill"
-        quick_like = mode in ("quick", "fill")
-        media_types = list(QUICK_SCRAPE_MEDIA_TYPES) if quick_like else None
-        target_regions = list(QUICK_SCRAPE_REGIONS) if quick_like else None
-        region_priority = list(QUICK_SCRAPE_REGIONS) if quick_like else None
-        mode_label = {"configured": "按设定刮削", "quick": "快速刮削", "fill": "补全数据"}[mode]
-        scope_label = "已绑定作品" if include_bound else "未绑定作品"
+        opts = _resolve_scrape_mode_opts(mode, allowed=("configured", "quick", "fill_quick", "fill_full"), default="configured")
+        mode = opts["mode"]
+        include_bound = opts["include_bound"]
+        media_types = opts["media_types"]
+        target_regions = opts["target_regions"]
+        region_priority = opts["region_priority"]
+        mode_label = opts["mode_label"]
+        scope_label = opts["scope_label"]
 
         total = 0
         for pid, info in self.db.platform_counts().items():
@@ -876,15 +904,14 @@ class ServerContext:
         return job
 
     def start_platforms_scrape_job(self, platform_ids: List[str], mode: str = "full") -> Dict[str, Any]:
-        raw_mode = str(mode or "").strip().lower()
-        mode = raw_mode if raw_mode in ("quick", "full", "fill") else "full"
+        opts = _resolve_scrape_mode_opts(mode, allowed=("quick", "full", "fill_quick", "fill_full"), default="full")
+        mode = opts["mode"]
         ids = [p for p in dict.fromkeys(platform_ids) if p in PLATFORM_CATALOG]
-        include_bound = mode == "fill"
-        quick_like = mode in ("quick", "fill")
-        media_types = list(QUICK_SCRAPE_MEDIA_TYPES) if quick_like else None
-        target_regions = list(QUICK_SCRAPE_REGIONS) if quick_like else None
-        region_priority = list(QUICK_SCRAPE_REGIONS) if quick_like else None
-        mode_label = {"quick": "快速刮削", "full": "全量刮削", "fill": "补全图片"}[mode]
+        include_bound = opts["include_bound"]
+        media_types = opts["media_types"]
+        target_regions = opts["target_regions"]
+        region_priority = opts["region_priority"]
+        mode_label = opts["mode_label"]
 
         total = 0
         for pid in ids:

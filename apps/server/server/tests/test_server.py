@@ -3154,6 +3154,99 @@ class RetroServerTests(unittest.TestCase):
                 httpd.shutdown()
                 httpd.server_close()
 
+    def test_fill_quick_and_fill_full_scrape_modes(self) -> None:
+        from server.app import QUICK_SCRAPE_MEDIA_TYPES, QUICK_SCRAPE_REGIONS, _resolve_scrape_mode_opts
+        from server.config import ServerPaths, save_server_config
+        from server.db import LibraryDB
+        from server.scanner import save_bindings, scan_platform, scrape_all_platforms, scrape_platform_unbound
+
+        # 1) 模式解析校验（含旧 fill 别名兼容）
+        opt_legacy = _resolve_scrape_mode_opts("fill", allowed=("quick", "full", "fill_quick", "fill_full"), default="full")
+        opt_fq = _resolve_scrape_mode_opts("fill_quick", allowed=("quick", "full", "fill_quick", "fill_full"), default="full")
+        opt_ff = _resolve_scrape_mode_opts("fill_full", allowed=("quick", "full", "fill_quick", "fill_full"), default="full")
+        self.assertEqual(opt_legacy["mode"], "fill_quick")
+        self.assertTrue(opt_fq["include_bound"])
+        self.assertEqual(opt_fq["media_types"], list(QUICK_SCRAPE_MEDIA_TYPES))
+        self.assertEqual(opt_fq["target_regions"], list(QUICK_SCRAPE_REGIONS))
+        self.assertTrue(opt_ff["include_bound"])
+        self.assertIsNone(opt_ff["media_types"])
+        self.assertIsNone(opt_ff["target_regions"])
+        self.assertIsNone(opt_ff["region_priority"])
+
+        # 2) 已绑定作品补全：fill_quick 仅请求快速媒体与区域，fill_full 使用全量配置且覆盖视频/全区
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            roms_root = tmp_path / "ROMs"
+            data_root = tmp_path / "RetroGameLib"
+            (roms_root / "famicom").mkdir(parents=True)
+            (roms_root / "famicom" / "Test Game (Japan).nes").write_bytes(b"NES\x1a" + b"\x00" * 32)
+            paths = ServerPaths(roms_root=roms_root, data_root=data_root)
+            paths.ensure_data_dirs()
+            save_server_config(paths, {"fetch_regions": ["wor", "jp", "us", "eu"]})
+            db = LibraryDB(paths.db_file)
+
+            gd = paths.media_dir / "famicom" / "9001"
+            _make_png(gd / "screenshot_jp.png", (256, 240), (30, 80, 180, 255))
+            atomic_write_json(gd / "metadata.json", {
+                "id": "9001",
+                "platform_id": "famicom",
+                "titles": {"zh": "测试游戏", "en": "Test Game"},
+                "regions_available": ["jp"],
+                "media_inventory": [{"type": "screenshot", "region": "jp", "filename": "screenshot_jp.png", "downloaded": True}],
+            })
+            save_bindings(paths, {
+                "by_rel_path": {"famicom/Test Game (Japan).nes": {"platform_id": "famicom", "ss_game_id": "9001", "bind_status": "bound"}},
+                "by_sha1": {},
+                "by_crc32": {},
+            })
+            scan_platform(paths, db, "famicom", enable_scrape=False)
+
+            calls: List[Dict[str, Any]] = []
+
+            class _SpySS:
+                def is_configured(self) -> bool:
+                    return True
+
+                def download_missing_regions(self, pid, ss_id, target_regs, **kwargs) -> int:
+                    calls.append({
+                        "pid": pid,
+                        "ss_id": ss_id,
+                        "target_regs": list(target_regs),
+                        "media_types": kwargs.get("media_types"),
+                        "region_priority": kwargs.get("region_priority"),
+                        "overwrite": kwargs.get("overwrite", False),
+                    })
+                    return 0
+
+            spy = _SpySS()
+            scrape_platform_unbound(
+                paths,
+                db,
+                "famicom",
+                ss_service=spy,
+                media_types=opt_fq["media_types"],
+                target_regions=opt_fq["target_regions"],
+                region_priority=opt_fq["region_priority"],
+                include_bound=True,
+                refresh_index=False,
+            )
+            scrape_all_platforms(
+                paths,
+                db,
+                mode="fill_full",
+                ss_service=spy,
+                media_types=opt_ff["media_types"],
+                target_regions=opt_ff["target_regions"],
+                region_priority=opt_ff["region_priority"],
+            )
+            self.assertEqual(len(calls), 2)
+            self.assertEqual(calls[0]["media_types"], list(QUICK_SCRAPE_MEDIA_TYPES))
+            self.assertEqual(calls[0]["region_priority"], list(QUICK_SCRAPE_REGIONS))
+            self.assertIsNone(calls[1]["media_types"])
+            self.assertIsNone(calls[1]["region_priority"])
+            self.assertIn("eu", calls[1]["target_regs"])
+            self.assertIn("wor", calls[1]["target_regs"])
+
 
 if __name__ == "__main__":
     unittest.main()

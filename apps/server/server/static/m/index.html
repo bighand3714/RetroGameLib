@@ -422,7 +422,8 @@
         <div class="m-scrape-modes">
           <button class="m-btn m-btn-accent m-btn-block" type="button" data-plat-mode="full">⚙ 全量刮削（未绑定作品）</button>
           <button class="m-btn m-btn-ghost m-btn-block" type="button" data-plat-mode="quick">⚡ 快速刮削</button>
-          <button class="m-btn m-btn-ghost m-btn-block" type="button" data-plat-mode="fill">🧩 补全图片（已绑定作品）</button>
+          <button class="m-btn m-btn-ghost m-btn-block" type="button" data-plat-mode="fill_quick">🧩 补全快速刮削缺失（已绑定）</button>
+          <button class="m-btn m-btn-ghost m-btn-block" type="button" data-plat-mode="fill_full">📦 补全全量刮削缺失（已绑定）</button>
         </div>
       </div>
     </div>
@@ -442,7 +443,8 @@
           <select id="m-batch-mode" class="m-select-sm" style="flex:1;">
             <option value="full">全量刮削</option>
             <option value="quick">快速刮削</option>
-            <option value="fill">补全图片（已绑定）</option>
+            <option value="fill_quick">补全快速刮削缺失（已绑定）</option>
+            <option value="fill_full">补全全量刮削缺失（已绑定）</option>
           </select>
           <button id="m-btn-batch-start" class="m-btn m-btn-accent" type="button">开始</button>
         </div>

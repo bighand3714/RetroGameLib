@@ -1286,19 +1286,36 @@
       return;
     }
     const raw = Array.isArray(w.media_regions) ? w.media_regions : [];
-    const regs = Array.from(new Set(raw.map((r) => String(r || "").trim().toLowerCase()).filter((r) => r && r !== "wor" && r !== "ss")))
+    const normalized = Array.from(new Set(raw.map((r) => String(r || "").trim().toLowerCase()).filter((r) => r && r !== "wor" && r !== "ss")))
       .sort((a, b) => orderRank(a, GALLERY_REGION_ORDER) - orderRank(b, GALLERY_REGION_ORDER) || a.localeCompare(b));
-    if (regs.length < 2) {
+    const mergedMap = new Map();
+    normalized.forEach((r) => {
+      const displayKey = isJpOrAsiaRegion(r) ? "jp" : r;
+      if (!mergedMap.has(displayKey)) {
+        mergedMap.set(displayKey, r);
+      } else if (r === "jp") {
+        mergedMap.set(displayKey, "jp");
+      }
+    });
+    const entries = Array.from(mergedMap.entries())
+      .map(([displayKey, targetReg]) => ({ displayKey, targetReg }))
+      .sort((a, b) => orderRank(a.displayKey, GALLERY_REGION_ORDER) - orderRank(b.displayKey, GALLERY_REGION_ORDER) || a.displayKey.localeCompare(b.displayKey));
+    if (entries.length < 2) {
       box.classList.add("hidden");
       box.innerHTML = "";
       return;
     }
-    if (!state.previewRegion || !regs.includes(state.previewRegion)) {
-      state.previewRegion = regs.includes(String(w.default_region || "").toLowerCase()) ? String(w.default_region).toLowerCase() : regs[0];
+    const curNorm = String(state.previewRegion || "").trim().toLowerCase();
+    const curMatches = entries.some((e) => (e.displayKey === "jp" ? isJpOrAsiaRegion(curNorm) : e.targetReg === curNorm));
+    if (!curNorm || !curMatches) {
+      const defNorm = String(w.default_region || "").trim().toLowerCase();
+      const defEntry = entries.find((e) => (e.displayKey === "jp" ? isJpOrAsiaRegion(defNorm) : e.targetReg === defNorm)) || entries[0];
+      state.previewRegion = isJpOrAsiaRegion(defNorm) && normalized.includes(defNorm) ? defNorm : defEntry.targetReg;
     }
-    box.innerHTML = regs.map((r) => `
-      <button type="button" class="stage-region-btn ${r === state.previewRegion ? "active" : ""}" data-preview-reg="${escHtml(r)}">${escHtml(regionDisplayLabel(r))}</button>
-    `).join("");
+    box.innerHTML = entries.map((e) => {
+      const active = e.displayKey === "jp" ? isJpOrAsiaRegion(state.previewRegion) : e.targetReg === state.previewRegion;
+      return `<button type="button" class="stage-region-btn ${active ? "active" : ""}" data-preview-reg="${escHtml(e.targetReg)}" data-region-key="${escHtml(e.displayKey)}">${escHtml(regionDisplayLabel(e.displayKey))}</button>`;
+    }).join("");
     box.classList.remove("hidden");
     box.querySelectorAll("[data-preview-reg]").forEach((btn) => {
       btn.onclick = () => {
@@ -1306,7 +1323,7 @@
         if (!reg) return;
         state.previewRegion = reg;
         stopPreviewVideo();
-        box.querySelectorAll("[data-preview-reg]").forEach((b) => b.classList.toggle("active", b.dataset.previewReg === reg));
+        box.querySelectorAll("[data-preview-reg]").forEach((b) => b.classList.toggle("active", b === btn));
       };
     });
   }
@@ -1778,12 +1795,39 @@
     return r.toUpperCase();
   }
 
+  function isAsiaRegion(reg) {
+    return /^asi(?:a)?(?:\d+)?$/i.test(String(reg || "").trim());
+  }
+
+  function isJpOrAsiaRegion(reg) {
+    const r = String(reg || "").trim().toLowerCase();
+    return r === "jp" || isAsiaRegion(r);
+  }
+
+  function formatGallerySubRegion(reg) {
+    const r = String(reg || "").trim().toLowerCase();
+    if (!r) return "wor";
+    if (r === "asi" || r === "asia") return "asia";
+    const m = r.match(/^asi(?:a)?(\d+)$/);
+    if (m) return `asia${m[1]}`;
+    return r;
+  }
+
+  function formatMergedJpAsiaLabel(items) {
+    const hasJp = items.some((it) => String(it.region || "").trim().toLowerCase() === "jp");
+    const asiaRegs = Array.from(new Set(items.map((it) => String(it.region || "").trim().toLowerCase()).filter((r) => isAsiaRegion(r))));
+    if (hasJp && asiaRegs.length) return "jp / asia";
+    if (hasJp) return "jp";
+    if (asiaRegs.length === 1) return formatGallerySubRegion(asiaRegs[0]);
+    return "asia";
+  }
+
   function orderRank(val, orderList) {
     const idx = orderList.indexOf(String(val || "").toLowerCase());
     return idx >= 0 ? idx : orderList.length + 10;
   }
 
-  function buildGalleryCardEl(w, it, groupBy) {
+  function buildGalleryCardEl(w, it, groupBy, opts = {}) {
     const card = document.createElement("div");
     card.className = "gallery-card";
     const rawUrl = it.url || `/media/${w.platform_id}/${w.ss_game_id}/${it.filename}`;
@@ -1791,17 +1835,20 @@
     const u = withTokenParam(state.cacheBust ? `${rawUrl}${sep}v=${state.cacheBust}` : rawUrl);
     const dim = it.width && it.height ? `${it.width}×${it.height}` : "";
     const reg = it.region || "wor";
+    const subReg = formatGallerySubRegion(reg);
     const customBadge = it.borrowed_from
       ? ` <span class="tag ok" title="借用来源：${escHtml(it.borrowed_from)}">借用</span>`
       : (it.custom ? ` <span class="tag ok">自定义</span>` : "");
 
     let mainLabel = "";
     if (groupBy === "region") {
-      mainLabel = escHtml(it.type || "media");
+      mainLabel = opts.showRegionOnConflict
+        ? `${escHtml(it.type || "media")} (${escHtml(subReg)})`
+        : escHtml(it.type || "media");
     } else if (groupBy === "type") {
-      mainLabel = escHtml(reg);
+      mainLabel = escHtml(subReg);
     } else {
-      mainLabel = `${escHtml(it.type || "media")} (${escHtml(reg)})`;
+      mainLabel = `${escHtml(it.type || "media")} (${escHtml(subReg)})`;
     }
     const dimLine = dim ? `<div class="gallery-caption-sub">${escHtml(dim)}</div>` : "";
     const borrowLine = it.borrowed_from
@@ -1848,20 +1895,40 @@
     const types = Array.from(new Set(downloadedAll.map((it) => it.type).filter(Boolean))).sort(
       (a, b) => orderRank(a, GALLERY_TYPE_ORDER) - orderRank(b, GALLERY_TYPE_ORDER) || a.localeCompare(b),
     );
-    const regs = Array.from(new Set(downloadedAll.map((it) => it.region).filter(Boolean))).sort(
-      (a, b) => orderRank(a, GALLERY_REGION_ORDER) - orderRank(b, GALLERY_REGION_ORDER) || a.localeCompare(b),
-    );
+    const rawRegs = Array.from(new Set(downloadedAll.map((it) => String(it.region || "").trim().toLowerCase()).filter(Boolean)))
+      .sort((a, b) => orderRank(a, GALLERY_REGION_ORDER) - orderRank(b, GALLERY_REGION_ORDER) || a.localeCompare(b));
+    const regFilterOptions = [];
+    let addedJpAsiaOpt = false;
+    rawRegs.forEach((r) => {
+      if (isJpOrAsiaRegion(r)) {
+        if (!addedJpAsiaOpt) {
+          addedJpAsiaOpt = true;
+          const jpAsiaItems = downloadedAll.filter((it) => isJpOrAsiaRegion(it.region));
+          regFilterOptions.push({ value: "__jp_asia__", label: formatMergedJpAsiaLabel(jpAsiaItems) });
+        }
+      } else {
+        regFilterOptions.push({ value: r, label: r });
+      }
+    });
+    regFilterOptions.sort((a, b) => {
+      const ka = a.value === "__jp_asia__" ? "jp" : a.value;
+      const kb = b.value === "__jp_asia__" ? "jp" : b.value;
+      return orderRank(ka, GALLERY_REGION_ORDER) - orderRank(kb, GALLERY_REGION_ORDER) || a.label.localeCompare(b.label);
+    });
     typeSel.innerHTML = `<option value="">全部类型 (${downloadedAll.length})</option>` + types.map((t) => `<option value="${t}">${t}</option>`).join("");
-    regSel.innerHTML = `<option value="">全部区域</option>` + regs.map((r) => `<option value="${r}">${r}</option>`).join("");
+    regSel.innerHTML = `<option value="">全部区域</option>` + regFilterOptions.map((o) => `<option value="${escHtml(o.value)}">${escHtml(o.label)}</option>`).join("");
     if (types.includes(prevType)) typeSel.value = prevType;
-    if (regs.includes(prevReg)) regSel.value = prevReg;
+    if (regFilterOptions.some((o) => o.value === prevReg)) regSel.value = prevReg;
 
     const fType = typeSel.value;
     const fReg = regSel.value;
     const filtered = downloadedAll.filter((it) => {
       const typeOk = !fType || it.type === fType;
       const reg = String(it.region || "").toLowerCase();
-      const regOk = !fReg || reg === String(fReg).toLowerCase() || reg === "wor";
+      const fRegLow = String(fReg || "").toLowerCase();
+      const regOk = !fRegLow
+        || reg === "wor"
+        || (fRegLow === "__jp_asia__" ? isJpOrAsiaRegion(reg) : reg === fRegLow);
       return typeOk && regOk;
     });
     if (!filtered.length) {
@@ -1882,16 +1949,18 @@
     gal.classList.add("grouped");
     const groups = new Map();
     filtered.slice(0, 120).forEach((it) => {
-      const k = mode === "region" ? (it.region || "wor") : (it.type || "other");
+      const rawReg = String(it.region || "wor").trim().toLowerCase();
+      const k = mode === "region" ? (isJpOrAsiaRegion(rawReg) ? "__jp_asia__" : rawReg) : (it.type || "other");
       if (!groups.has(k)) groups.set(k, []);
       groups.get(k).push(it);
     });
 
     const primaryOrder = mode === "region" ? GALLERY_REGION_ORDER : GALLERY_TYPE_ORDER;
     const innerOrder = mode === "region" ? GALLERY_TYPE_ORDER : GALLERY_REGION_ORDER;
+    const rankGroupKey = (k) => (mode === "region" && k === "__jp_asia__" ? "jp" : k);
     const sortedKeys = Array.from(groups.keys()).sort((a, b) => {
-      const ra = orderRank(a, primaryOrder);
-      const rb = orderRank(b, primaryOrder);
+      const ra = orderRank(rankGroupKey(a), primaryOrder);
+      const rb = orderRank(rankGroupKey(b), primaryOrder);
       return ra - rb || String(a).localeCompare(String(b));
     });
 
@@ -1900,21 +1969,40 @@
       items.sort((a, b) => {
         const va = mode === "region" ? a.type : a.region;
         const vb = mode === "region" ? b.type : b.region;
-        return orderRank(va, innerOrder) - orderRank(vb, innerOrder) || String(va || "").localeCompare(String(vb || ""));
+        const cmp = orderRank(va, innerOrder) - orderRank(vb, innerOrder) || String(va || "").localeCompare(String(vb || ""));
+        if (cmp !== 0) return cmp;
+        const sa = mode === "region" ? a.region : a.type;
+        const sb = mode === "region" ? b.region : b.type;
+        const secOrder = mode === "region" ? GALLERY_REGION_ORDER : GALLERY_TYPE_ORDER;
+        return orderRank(sa, secOrder) - orderRank(sb, secOrder) || String(sa || "").localeCompare(String(sb || ""));
       });
+
+      const typeCounts = {};
+      if (mode === "region") {
+        items.forEach((it) => {
+          const t = String(it.type || "media");
+          typeCounts[t] = (typeCounts[t] || 0) + 1;
+        });
+      }
+      const groupTitle = mode === "region" && groupKey === "__jp_asia__"
+        ? formatMergedJpAsiaLabel(items)
+        : groupKey;
 
       const sec = document.createElement("div");
       sec.className = "media-group-section";
       sec.innerHTML = `
         <div class="media-group-bar">
           <span class="media-group-key">${mode === "region" ? "区域:" : "类型:"}</span>
-          <span class="media-group-val">${escHtml(groupKey)}</span>
+          <span class="media-group-val">${escHtml(groupTitle)}</span>
           <span class="media-group-count">${items.length} 项</span>
         </div>
         <div class="media-group-grid"></div>
       `;
       const grid = sec.querySelector(".media-group-grid");
-      items.forEach((it) => grid.appendChild(buildGalleryCardEl(w, it, mode)));
+      items.forEach((it) => {
+        const conflict = mode === "region" && (typeCounts[String(it.type || "media")] || 0) > 1;
+        grid.appendChild(buildGalleryCardEl(w, it, mode, { showRegionOnConflict: conflict }));
+      });
       gal.appendChild(sec);
     });
   }
@@ -2348,8 +2436,9 @@
       alert("请先绑定或刮削 ScreenScraper ID 后再管理/借用媒体资产");
       return;
     }
-    const galReg = ($("gallery-filter-region")?.value || "").trim().toLowerCase();
+    const rawGalReg = ($("gallery-filter-region")?.value || "").trim().toLowerCase();
     const defReg = String(w.default_region || "wor").toLowerCase();
+    const galReg = rawGalReg === "__jp_asia__" ? (isJpOrAsiaRegion(defReg) ? defReg : "jp") : rawGalReg;
     assetModalState.targetRegion = galReg || defReg || "wor";
     assetModalState.onlyMissing = false;
     $("asset-only-missing").checked = false;
@@ -3137,7 +3226,7 @@
             ? "正在重建"
             : kind === "scan"
               ? "正在扫描"
-              : st?.mode === "fill"
+              : ["fill", "fill_quick", "fill_full"].includes(st?.mode)
                 ? "正在补全"
                 : "正在刮削";
     if (title) {
@@ -3185,13 +3274,26 @@
   }
 
   function jobModeLabel(mode) {
-    return { configured: "按设定刮削", quick: "快速刮削", full: "全量刮削", fill: "补全图片" }[mode] || "刮削";
+    return {
+      configured: "按设定刮削",
+      quick: "快速刮削",
+      full: "全量刮削",
+      fill: "补全快速刮削缺失",
+      fill_quick: "补全快速刮削缺失",
+      fill_full: "补全全量刮削缺失",
+    }[mode] || "刮削";
   }
 
   function jobOriginText(meta) {
     if (!meta) return "";
     if (meta.kind === "scrape_global") {
-      const globalLabels = { configured: "按设定刮削", quick: "快速刮削", fill: "补全数据" };
+      const globalLabels = {
+        configured: "按设定刮削",
+        quick: "快速刮削",
+        fill: "补全快速刮削缺失",
+        fill_quick: "补全快速刮削缺失",
+        fill_full: "补全全量刮削缺失",
+      };
       return `全部平台 · ${globalLabels[meta.mode] || "刮削"}`;
     }
     if (meta.kind === "scrape_platform") {
@@ -3455,15 +3557,20 @@
     const unbound = works.filter((w) => (w.bind_status || "unbound") !== "bound" || !w.ss_game_id).length;
     const bound = works.filter((w) => w.bind_status === "bound" && w.ss_game_id).length;
     $("ps-platform-name").textContent = `${state.currentPlatform.name} · ${unbound} 未绑定 / ${bound} 已绑定 / 共 ${works.length} 款`;
-    const fillBtn = $("btn-ps-fill");
-    if (fillBtn) {
-      fillBtn.disabled = bound === 0;
-      fillBtn.title = bound === 0 ? "当前平台还没有已绑定作品" : "仅补下缺失的展示图片";
+    const fillQuickBtn = $("btn-ps-fill-quick");
+    if (fillQuickBtn) {
+      fillQuickBtn.disabled = bound === 0;
+      fillQuickBtn.title = bound === 0 ? "当前平台还没有已绑定作品" : "补全快速刮削缺失的展示图片";
+    }
+    const fillFullBtn = $("btn-ps-fill-full");
+    if (fillFullBtn) {
+      fillFullBtn.disabled = bound === 0;
+      fillFullBtn.title = bound === 0 ? "当前平台还没有已绑定作品" : "补全全量刮削缺失的视频、说明书与全部区域媒体";
     }
     const running = state.activeJob?.status?.state === "running";
     $("ps-status").textContent = running
       ? "已有任务运行中；新任务会在当前任务结束后排队执行。"
-      : "快速档只取展示图片并按 jp → asia → en 优先；补全档跳过已有文件，只补缺失项；全量档包含视频与说明书，建议空闲时跑。";
+      : "快速档只取展示图片并按 jp → asia → en 优先；全量档含视频、说明书与全部设定区域；两项补全模式均跳过已有文件，仅补充缺失项。";
     $("platform-scrape-modal").classList.remove("hidden");
   }
 
@@ -3499,16 +3606,25 @@
   }
 
   function setGlobalScrapeButtons(disabled) {
-    ["btn-global-configured", "btn-global-quick", "btn-global-fill"].forEach((id) => {
+    ["btn-global-configured", "btn-global-quick", "btn-global-fill-quick", "btn-global-fill-full"].forEach((id) => {
       const btn = $(id);
       if (btn) btn.disabled = disabled;
     });
   }
 
   async function startGlobalScrape(mode) {
-    const labels = { configured: "按设定刮削", quick: "快速刮削", fill: "补全数据" };
+    const labels = {
+      configured: "按设定刮削",
+      quick: "快速刮削",
+      fill_quick: "补全快速刮削缺失",
+      fill_full: "补全全量刮削缺失",
+    };
     const label = labels[mode] || "全局刮削";
-    const scope = mode === "fill" ? "全部平台的已绑定作品（只补缺失图片）" : "全部平台的未绑定作品";
+    const scope = mode === "fill_quick"
+      ? "全部平台的已绑定作品（补全快速刮削缺失的展示图片）"
+      : mode === "fill_full"
+        ? "全部平台的已绑定作品（补全全量刮削缺失的视频、说明书与各区媒体）"
+        : "全部平台的未绑定作品";
     if (!confirm(`确定对${scope}执行「${label}」吗？\n任务会按平台依次执行，可在顶部进度条查看状态。`)) return;
     const msg = $("ss-global-msg");
     setGlobalScrapeButtons(true);
@@ -7651,7 +7767,8 @@
   $("platform-scrape-modal-backdrop").onclick = () => $("platform-scrape-modal").classList.add("hidden");
   $("btn-ps-quick").onclick = () => startPlatformScrape("quick");
   $("btn-ps-full").onclick = () => startPlatformScrape("full");
-  $("btn-ps-fill").onclick = () => startPlatformScrape("fill");
+  $("btn-ps-fill-quick").onclick = () => startPlatformScrape("fill_quick");
+  $("btn-ps-fill-full").onclick = () => startPlatformScrape("fill_full");
   $("btn-job-close").onclick = () => $("job-status-modal").classList.add("hidden");
   $("job-status-modal-backdrop").onclick = () => $("job-status-modal").classList.add("hidden");
   $("btn-job-go-page").onclick = goToJobPage;
@@ -7773,7 +7890,8 @@
   $("btn-save-ss-regions").onclick = saveSsRegionsForm;
   $("btn-global-configured").onclick = () => startGlobalScrape("configured");
   $("btn-global-quick").onclick = () => startGlobalScrape("quick");
-  $("btn-global-fill").onclick = () => startGlobalScrape("fill");
+  $("btn-global-fill-quick").onclick = () => startGlobalScrape("fill_quick");
+  $("btn-global-fill-full").onclick = () => startGlobalScrape("fill_full");
 
   $("btn-view-raw").onclick = () => {
     $("game-settings-modal")?.classList.add("hidden");

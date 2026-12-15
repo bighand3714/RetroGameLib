@@ -1495,7 +1495,7 @@ def scrape_all_platforms(
     ss = ss_service or ScreenScraperService(paths)
     if not ss.is_configured():
         return {"ok": False, "error": "ScreenScraper credentials not configured in _server/.env"}
-    include_bound = mode == "fill"
+    include_bound = mode in ("fill", "fill_quick", "fill_full")
     counts = db.platform_counts()
     only = set(platform_ids) if platform_ids is not None else None
     platform_plan: List[Tuple[str, int]] = []
