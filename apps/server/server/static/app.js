@@ -3696,7 +3696,7 @@
     }
     const running = state.activeJob?.status?.state === "running";
     $("ps-status").textContent = running
-      ? "已有任务运行中；新任务会在当前任务结束后排队执行。"
+      ? "已有任务运行中；请等待当前任务完成或先停止后再开始新任务。"
       : "快速档只取展示图片并按 jp → asia → en 优先；全量档含视频、说明书与全部设定区域；两项补全模式均跳过已有文件，仅补充缺失项。";
     $("platform-scrape-modal").classList.remove("hidden");
   }

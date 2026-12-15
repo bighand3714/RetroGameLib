@@ -1158,6 +1158,15 @@ class ServerContext:
             job["updated_at"] = time.time()
             return True
 
+    def job_conflict_message(self) -> str:
+        """同一时间只允许一个后台批处理任务，避免并发排队导致提示条闪烁/停止卡住。"""
+        with self.jobs_lock:
+            for job in self.jobs.values():
+                if job.get("state") in ("running", "queued"):
+                    title = job.get("title") or job.get("label") or job.get("kind") or "未命名任务"
+                    return f"已有任务运行中：{title}。请等待当前任务完成或先停止后再开始新任务。"
+        return ""
+
     def is_cancelled(self, job_id: str) -> bool:
         with self.jobs_lock:
             job = self.jobs.get(job_id)
@@ -2660,6 +2669,9 @@ def make_handler(ctx: ServerContext):
                 if bad:
                     return self._send_error_json(f"Unknown platform: {', '.join(bad[:5])}", 400)
                 mode = str(body.get("mode") or "full").strip().lower()
+                conflict = ctx.job_conflict_message()
+                if conflict:
+                    return self._send_error_json(conflict, 409)
                 job = ctx.start_platforms_scrape_job(ids, mode)
                 return self._send_json({"ok": True, "job": job}, status=202)
 
@@ -2670,6 +2682,9 @@ def make_handler(ctx: ServerContext):
                 if body is None:
                     return
                 mode = str(body.get("mode") or "configured").strip().lower()
+                conflict = ctx.job_conflict_message()
+                if conflict:
+                    return self._send_error_json(conflict, 409)
                 job = ctx.start_global_scrape_job(mode)
                 return self._send_json({"ok": True, "job": job}, status=202)
 
@@ -2702,6 +2717,9 @@ def make_handler(ctx: ServerContext):
                 if pid and pid not in PLATFORM_CATALOG:
                     return self._send_error_json("Unknown platform", 400)
                 enable_scrape = bool(body.get("enable_scrape", False))
+                conflict = ctx.job_conflict_message()
+                if conflict:
+                    return self._send_error_json(conflict, 409)
                 job = ctx.start_scan_job(platform_id=pid, enable_scrape=enable_scrape)
                 return self._send_json({"ok": True, "job": job}, status=202)
 
@@ -2717,6 +2735,9 @@ def make_handler(ctx: ServerContext):
                 if not ctx.ss.is_configured():
                     return self._send_error_json("ScreenScraper credentials not configured in _server/.env", 400)
                 mode = str(body.get("mode") or "full").strip().lower()
+                conflict = ctx.job_conflict_message()
+                if conflict:
+                    return self._send_error_json(conflict, 409)
                 job = ctx.start_platform_scrape_job(pid, mode=mode)
                 return self._send_json({"ok": True, "job": job}, status=202)
 
@@ -2727,6 +2748,9 @@ def make_handler(ctx: ServerContext):
                     return
                 if not ctx.ss.is_configured():
                     return self._send_error_json("ScreenScraper credentials not configured in _server/.env", 400)
+                conflict = ctx.job_conflict_message()
+                if conflict:
+                    return self._send_error_json(conflict, 409)
                 job = ctx.start_first_per_platform_scrape_job()
                 return self._send_json({"ok": True, "job": job}, status=202)
 
@@ -2741,6 +2765,9 @@ def make_handler(ctx: ServerContext):
                     return self._send_error_json("ScreenScraper credentials not configured in _server/.env", 400)
                 if not ctx.db.get_work(work_key):
                     return self._send_error_json("Work not found", 404)
+                conflict = ctx.job_conflict_message()
+                if conflict:
+                    return self._send_error_json(conflict, 409)
 
                 manual_ss_id = str(body.get("ss_game_id") or "").strip()
                 regions_param = body.get("regions") if isinstance(body.get("regions"), list) else None
@@ -3234,6 +3261,9 @@ def make_handler(ctx: ServerContext):
                 if pid and pid not in PLATFORM_CATALOG:
                     return self._send_error_json("Unknown platform", 400)
                 include_missing = bool(body.get("include_missing", True))
+                conflict = ctx.job_conflict_message()
+                if conflict:
+                    return self._send_error_json(conflict, 409)
                 if body.get("async") or body.get("async_mode"):
                     job = ctx.start_miximage_rebuild_job(
                         platform_id=pid,
