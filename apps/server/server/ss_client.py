@@ -400,6 +400,8 @@ def _pick_region_text(items: Any, preferred: Sequence[str], key_field: str = "re
 
 
 _SS_MEDIA_URL_REGION_RE = re.compile(r"(?:^|[&?])media=[^&()]+?\(([^)&]+)\)")
+_SS_MEDIA_URL_DISC_RE = re.compile(r"(?:^|[&?])media=[^&]+?(?:\[|%5B)(\d+)(?:\]|%5D)(?:&|$)", re.I)
+_SS_ROM_DISC_RE = re.compile(r"(?:\bdisc|\bdisk|\bcd)\s*[-_ ]?\s*(\d+)\b", re.I)
 _SS_MEDIA_RAW_PRIORITY: Dict[str, int] = {
     "wheel-hd": 0,
     "wheel": 1,
@@ -415,6 +417,34 @@ def extract_ss_media_url_region(source_url: str, raw_type: str = "") -> str:
         return ""
     val = normalize_region(m.group(1))
     return val if re.match(r"^[a-z]{2,3}$", val) else ""
+
+
+def extract_ss_disc_count(jeu: Dict[str, Any]) -> Optional[int]:
+    """从 ScreenScraper ROM 列表提取最大碟号，作为多碟 support 的硬上限。"""
+    max_disc = 0
+    roms = jeu.get("roms") if isinstance(jeu.get("roms"), list) else []
+    for rom in roms:
+        if not isinstance(rom, dict):
+            continue
+        name = str(rom.get("romfilename") or rom.get("romname") or rom.get("filename") or "")
+        for m in _SS_ROM_DISC_RE.finditer(name):
+            try:
+                max_disc = max(max_disc, int(m.group(1)))
+            except ValueError:
+                continue
+    return max_disc or None
+
+
+def extract_ss_media_disc_index(source_url: str) -> Optional[int]:
+    """从 ScreenScraper 媒体 URL 提取多碟编号（如 `media=support-2D(jp)[2]` -> `2`）。"""
+    m = _SS_MEDIA_URL_DISC_RE.search(str(source_url or ""))
+    if not m:
+        return None
+    try:
+        idx = int(m.group(1))
+        return idx if idx >= 1 else None
+    except ValueError:
+        return None
 
 
 def parse_ss_jeu_to_metadata(jeu: Dict[str, Any], platform_id: str) -> Dict[str, Any]:
@@ -468,17 +498,9 @@ def parse_ss_jeu_to_metadata(jeu: Dict[str, Any], platform_id: str) -> Dict[str,
         rating = str(jeu["note"].get("text") or "").strip()
 
     raw_medias = [m for m in (jeu.get("medias") or []) if isinstance(m, dict)]
-    # 同类型优先让高精度格式（如 wheel-hd）排在普通格式（wheel）之前
-    ordered_medias = [
-        m for _, m in sorted(
-            enumerate(raw_medias),
-            key=lambda pair: (_SS_MEDIA_RAW_PRIORITY.get(str(pair[1].get("type") or "").strip(), 50), pair[0]),
-        )
-    ]
-
-    media_inventory: List[Dict[str, Any]] = []
-    used_names: set[str] = set()
-    for m in ordered_medias:
+    disc_count = extract_ss_disc_count(jeu)
+    filtered_entries: List[Tuple[int, str, str, str, str, Optional[int], str]] = []
+    for orig_idx, m in enumerate(raw_medias):
         raw_type = str(m.get("type") or "").strip()
         prefix = SS_MEDIA_KIND_PREFIX.get(raw_type)
         if not prefix:
@@ -489,7 +511,36 @@ def parse_ss_jeu_to_metadata(jeu: Dict[str, Any], platform_id: str) -> Dict[str,
         # 过滤 ScreenScraper 跨区兜底假别名（例如 region="jp" 但 URL 实为 media=wheel(wor)）
         if url_reg and url_reg != reg:
             continue
+        disc_idx = extract_ss_media_disc_index(src_url)
+        # 过滤超出实际碟数的 support 条目（SS 偶发把其它游戏/重复碟片挂到 [3]/[4]）
+        if prefix == "support" and disc_idx is not None and disc_count and disc_idx > disc_count:
+            continue
         fmt = str(m.get("format") or "png").strip().lower()
+        filtered_entries.append((orig_idx, raw_type, prefix, reg, src_url, disc_idx, fmt))
+
+    # 多碟冲突消解：同区域同 raw_type 若已带 [1]/[2] 分碟编号，忽略无编号重复汇总图（如 Shadow Hearts II US）
+    numbered_support_keys = {
+        (rt, r)
+        for _, rt, pref, r, _, d_idx, _ in filtered_entries
+        if pref == "support" and d_idx is not None
+    }
+    ordered_entries = sorted(
+        [
+            e
+            for e in filtered_entries
+            if not (e[2] == "support" and e[5] is None and (e[1], e[3]) in numbered_support_keys)
+        ],
+        key=lambda e: (
+            _SS_MEDIA_RAW_PRIORITY.get(e[1], 50),
+            0 if e[5] is not None else 1,
+            e[5] if e[5] is not None else 9999,
+            e[0],
+        ),
+    )
+
+    media_inventory: List[Dict[str, Any]] = []
+    used_names: set[str] = set()
+    for _orig_idx, raw_type, prefix, reg, src_url, disc_idx, fmt in ordered_entries:
         base_name = f"{prefix}_{reg}.{fmt}"
         fname = base_name
         seq = 2
@@ -497,7 +548,7 @@ def parse_ss_jeu_to_metadata(jeu: Dict[str, Any], platform_id: str) -> Dict[str,
             fname = f"{prefix}_{reg}_{seq}.{fmt}"
             seq += 1
         used_names.add(fname)
-        media_inventory.append({
+        item_dict: Dict[str, Any] = {
             "type": prefix,
             "raw_type": raw_type,
             "region": reg,
@@ -506,7 +557,10 @@ def parse_ss_jeu_to_metadata(jeu: Dict[str, Any], platform_id: str) -> Dict[str,
             "filename": fname,
             "source_url": src_url,
             "downloaded": False,
-        })
+        }
+        if disc_idx is not None:
+            item_dict["disc_index"] = disc_idx
+        media_inventory.append(item_dict)
 
     regions_available = sorted({
         *(titles.keys()),
@@ -538,6 +592,7 @@ def parse_ss_jeu_to_metadata(jeu: Dict[str, Any], platform_id: str) -> Dict[str,
         "rating": rating,
         "regions_available": regions_available,
         "media_inventory": media_inventory,
+        **({"disc_count": disc_count} if disc_count else {}),
     }
 
 
@@ -939,16 +994,28 @@ class ScreenScraperService:
 
         priority = [normalize_region(r) for r in (region_priority or []) if str(r).strip()]
         if priority and candidates:
-            # 快速/补全模式：每种媒体只取优先级最高的一张，jp 优先、en 兜底
-            best_by_type: Dict[str, tuple[int, int, Dict[str, Any]]] = {}
-            for idx, item in enumerate(candidates):
+            # 快速/补全模式：按优先级锁定各类型最佳区域；其中 support 保留该最佳区域的全部多碟光盘
+            best_reg_by_type: Dict[str, tuple[int, str]] = {}
+            for item in candidates:
                 region = normalize_region(item.get("region"))
                 rank = priority.index(region) if region in priority else len(priority)
                 mtype = str(item.get("type") or "")
-                prev = best_by_type.get(mtype)
+                prev = best_reg_by_type.get(mtype)
                 if prev is None or rank < prev[0]:
-                    best_by_type[mtype] = (rank, idx, item)
-            candidates = [entry[2] for entry in sorted(best_by_type.values(), key=lambda entry: entry[1])]
+                    best_reg_by_type[mtype] = (rank, region)
+            picked: List[Dict[str, Any]] = []
+            seen_single: set[str] = set()
+            for item in candidates:
+                mtype = str(item.get("type") or "")
+                region = normalize_region(item.get("region"))
+                if best_reg_by_type.get(mtype, (0, ""))[1] != region:
+                    continue
+                if mtype != "support":
+                    if mtype in seen_single:
+                        continue
+                    seen_single.add(mtype)
+                picked.append(item)
+            candidates = picked
 
         planned: List[Dict[str, Any]] = []
         for item in candidates:

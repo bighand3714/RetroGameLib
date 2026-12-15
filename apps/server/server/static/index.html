@@ -97,7 +97,22 @@
             <div id="preview-fanart" class="preview-fanart"></div>
             <div class="preview-stage">
               <div class="stage-controls">
-                <button id="btn-toggle-video" class="btn btn-stage hidden" type="button">▶ 播放演示视频</button>
+                <div id="stage-region-switcher" class="stage-region-switcher hidden" title="浏览不同区域生成的 Miximage（仅预览，不更改默认展示区）"></div>
+                <div id="stage-mode-capsule" class="stage-mode-capsule hidden" role="group" aria-label="舞台模式切换">
+                  <button id="btn-stage-mix" class="stage-capsule-btn active" type="button" title="查看 Miximages 合成图">
+                    <span>🖼 Miximages</span>
+                  </button>
+                  <button id="btn-stage-video" class="stage-capsule-btn" type="button" title="播放或切换演示视频">
+                    <span class="stage-video-ring-wrap" aria-hidden="true">
+                      <svg class="stage-video-ring" viewBox="0 0 24 24">
+                        <circle class="stage-video-ring-bg" cx="12" cy="12" r="9.5"></circle>
+                        <circle id="stage-video-ring-prog" class="stage-video-ring-prog" cx="12" cy="12" r="9.5"></circle>
+                      </svg>
+                      <span id="stage-video-icon" class="stage-video-icon">▶</span>
+                    </span>
+                    <span id="stage-video-label">演示视频</span>
+                  </button>
+                </div>
               </div>
               <div id="preview-visual" class="preview-visual">
                 <img id="preview-miximage" class="preview-miximage hidden" alt="Miximage" />
@@ -347,6 +362,36 @@
               查看服务端运行日志（任务开始/完成/停止、扫描与刮削异常），支持按级别过滤、刷新与清空。
             </div>
           </button>
+
+          <button id="btn-open-prefs-systems" class="settings-item-card" type="button">
+            <div class="settings-item-head">
+              <span class="settings-item-title">🖥 平台页设置</span>
+              <span class="settings-item-arrow">进入 →</span>
+            </div>
+            <div class="muted" style="font-size:12px;line-height:1.5;">
+              设置平台默认排序方式、空平台显示、以及卡片年份/厂商/文件体积展示开关。
+            </div>
+          </button>
+
+          <button id="btn-open-prefs-gamelist" class="settings-item-card" type="button">
+            <div class="settings-item-head">
+              <span class="settings-item-title">📋 列表页设置</span>
+              <span class="settings-item-arrow">进入 →</span>
+            </div>
+            <div class="muted" style="font-size:12px;line-height:1.5;">
+              配置默认作品排序、右侧舞台多区域 Miximages 切换，以及演示视频自动播放与倒计时。
+            </div>
+          </button>
+
+          <button id="btn-open-prefs-detail" class="settings-item-card" type="button">
+            <div class="settings-item-head">
+              <span class="settings-item-title">🖼 展示页设置</span>
+              <span class="settings-item-arrow">进入 →</span>
+            </div>
+            <div class="muted" style="font-size:12px;line-height:1.5;">
+              配置分区域媒体画廊默认分组方式（按区域/按类型/平铺）、优先地区及 GameFAQs 模块显示。
+            </div>
+          </button>
         </div>
 
         <div class="settings-scan-card" style="border-color:rgba(56,189,248,0.35);background:rgba(56,189,248,0.06);">
@@ -358,6 +403,133 @@
             <button id="btn-refresh-cache" class="btn btn-blue btn-sm" type="button">🔄 刷新页面与图片缓存</button>
             <button id="btn-rebuild-mix-cache" class="btn btn-ghost btn-sm" type="button">🧹 重建全部 Miximage 缓存</button>
           </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 页面显示与行为偏好设置弹窗 (平台页 / 列表页 / 展示页) -->
+  <div id="prefs-modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-backdrop" id="prefs-modal-backdrop"></div>
+    <div class="modal-card modal-wide">
+      <div class="modal-head">
+        <div class="inline-row" style="gap:10px;flex-wrap:wrap;">
+          <button id="btn-back-prefs" class="btn btn-ghost btn-sm" type="button">← 设置</button>
+          <h3 id="prefs-modal-title">页面与播放设置</h3>
+        </div>
+        <div class="inline-row" style="gap:8px;flex-wrap:wrap;">
+          <div class="seg-tabs" id="prefs-page-tabs">
+            <button class="seg-btn active" data-prefs-tab="systems" type="button">🖥 平台页</button>
+            <button class="seg-btn" data-prefs-tab="gamelist" type="button">📋 列表页</button>
+            <button class="seg-btn" data-prefs-tab="detail" type="button">🖼 展示页</button>
+          </div>
+          <button id="btn-close-prefs" class="btn btn-ghost btn-sm" type="button">关闭</button>
+        </div>
+      </div>
+      <div class="modal-body">
+        <div id="prefs-panel-systems" class="prefs-panel">
+          <div class="prefs-section">
+            <h4>排序与展示内容</h4>
+            <div class="prefs-form-grid">
+              <label class="mix-ctrl-item">
+                <span>默认平台排序方式</span>
+                <select id="pref-plat-sort" class="select select-sm">
+                  <option value="default">默认顺序（品牌预设）</option>
+                  <option value="year_asc">发售年份（早 → 晚）</option>
+                  <option value="year_desc">发售年份（晚 → 早）</option>
+                  <option value="manufacturer">平台厂商分类</option>
+                  <option value="alpha">平台名称首字母 (A-Z)</option>
+                </select>
+              </label>
+              <label class="toggle-inline">
+                <input id="pref-plat-show-empty" type="checkbox" />
+                <span>默认显示空平台（无 ROM 平台）</span>
+              </label>
+              <label class="toggle-inline">
+                <input id="pref-plat-show-year" type="checkbox" checked />
+                <span>平台卡片显示发售年份</span>
+              </label>
+              <label class="toggle-inline">
+                <input id="pref-plat-show-mfg" type="checkbox" checked />
+                <span>平台卡片显示平台厂商</span>
+              </label>
+              <label class="toggle-inline">
+                <input id="pref-plat-show-size" type="checkbox" checked />
+                <span>平台卡片显示磁盘占用</span>
+              </label>
+            </div>
+          </div>
+        </div>
+
+        <div id="prefs-panel-gamelist" class="prefs-panel hidden">
+          <div class="prefs-section">
+            <h4>演示视频自动播放</h4>
+            <div class="prefs-form-grid">
+              <label class="toggle-inline">
+                <input id="pref-list-autoplay" type="checkbox" />
+                <span>选中游戏后自动播放演示视频（关闭则需手动切换）</span>
+              </label>
+              <label class="mix-ctrl-item">
+                <span>自动播放延迟（秒）</span>
+                <input id="pref-list-autoplay-delay" class="input input-sm" type="number" min="1" max="30" step="1" value="3" />
+              </label>
+              <label class="toggle-inline">
+                <input id="pref-list-autoplay-muted" type="checkbox" checked />
+                <span>自动播放时默认静音（确保浏览器允许自动播放）</span>
+              </label>
+            </div>
+          </div>
+          <div class="prefs-section">
+            <h4>舞台切换与列表项显示</h4>
+            <div class="prefs-form-grid">
+              <label class="mix-ctrl-item">
+                <span>默认列表排序预设</span>
+                <select id="pref-list-sort" class="select select-sm">
+                  <option value="date_alpha">发售日 - 名称</option>
+                  <option value="alpha_date">名称 - 发售日</option>
+                  <option value="publisher_date">发行商 - 发售日</option>
+                  <option value="publisher_developer_date">发行商 - 开发商 - 发售日</option>
+                </select>
+              </label>
+              <label class="toggle-inline">
+                <input id="pref-list-show-region-switch" type="checkbox" checked />
+                <span>舞台右上角显示多区域 Miximages 快速切换</span>
+              </label>
+              <label class="toggle-inline">
+                <input id="pref-list-show-ver-tag" type="checkbox" checked />
+                <span>列表行显示多版本徽章</span>
+              </label>
+              <label class="toggle-inline">
+                <input id="pref-list-show-disc-tag" type="checkbox" checked />
+                <span>列表行显示多碟片徽章</span>
+              </label>
+            </div>
+          </div>
+        </div>
+
+        <div id="prefs-panel-detail" class="prefs-panel hidden">
+          <div class="prefs-section">
+            <h4>展示页默认值与模块</h4>
+            <div class="prefs-form-grid">
+              <label class="mix-ctrl-item">
+                <span>媒体画廊默认分组视图</span>
+                <select id="pref-detail-gallery-mode" class="select select-sm">
+                  <option value="region">按区域排列（wor / jp / us ...）</option>
+                  <option value="type">按媒体类型排列（box / screenshot ...）</option>
+                  <option value="flat">全部平铺</option>
+                </select>
+              </label>
+              <label class="toggle-inline">
+                <input id="pref-detail-show-gf" type="checkbox" checked />
+                <span>展示页显示 GameFAQs 社区评分与数据总览</span>
+              </label>
+            </div>
+          </div>
+        </div>
+
+        <div class="inline-row" style="justify-content:space-between;margin-top:8px;">
+          <span id="prefs-save-msg" class="muted" style="font-size:12px;">修改自动生效并保存至浏览器本地配置。</span>
+          <button id="btn-prefs-reset-defaults" class="btn btn-ghost btn-sm" type="button">↺ 恢复默认设置</button>
         </div>
       </div>
     </div>
@@ -1074,151 +1246,297 @@
   <!-- Miximage 四图布局调校与实机应用效果预览工作室 -->
   <div id="mix-studio-modal" class="modal hidden" role="dialog" aria-modal="true">
     <div class="modal-backdrop" id="mix-studio-modal-backdrop"></div>
-    <div class="modal-card modal-xl">
-      <div class="modal-head">
-        <div class="inline-row" style="flex-wrap:wrap; gap:10px;">
-          <button id="btn-back-mix-studio" class="btn btn-ghost btn-sm" type="button">← 返回设置</button>
-          <h3>🎨 Miximage 四图位置调校工作室</h3>
-          <span class="pill">画布 960 × 720</span>
+    <div class="modal-card modal-xl mix-modal-shell">
+      <div class="modal-head mix-modal-head-slim">
+        <div class="inline-row" style="gap:8px;min-width:0;flex-wrap:wrap;">
+          <button id="btn-back-mix-studio" class="btn btn-ghost btn-sm" type="button">← 设置</button>
+          <h3>🎨 Miximage 工作室</h3>
           <span id="mix-dirty-state" class="pill">未修改</span>
         </div>
-        <div class="inline-row" style="flex-wrap:wrap; gap:8px;">
-          <button id="btn-mix-copy-json" class="btn btn-ghost btn-sm" type="button">📋 复制参数 JSON</button>
-          <button id="btn-mix-undo" class="btn btn-ghost btn-sm" type="button" title="撤销上一步编辑 (Ctrl+Z)">↶ 撤销</button>
-          <button id="btn-mix-redo" class="btn btn-ghost btn-sm" type="button" title="重做 (Ctrl+Y)">↷ 重做</button>
-          <button id="btn-mix-reset" class="btn btn-ghost btn-sm" type="button">↩ 恢复默认</button>
-          <button id="btn-mix-save" class="btn btn-accent btn-sm" type="button">💾 保存布局</button>
-          <button id="btn-mix-save-platform" class="btn btn-blue btn-sm" type="button" title="将当前画布参数单独保存为所选平台的专属布局（不覆盖全局默认）">🎯 保存平台布局</button>
-          <button id="btn-mix-save-rebuild" class="btn btn-primary btn-sm" type="button">⚡ 保存并重制 Miximage</button>
-          <button id="btn-close-mix-studio" class="btn btn-ghost btn-sm" type="button">关闭</button>
+        <div class="inline-row" style="gap:6px;flex-wrap:wrap;">
+          <button id="btn-mix-undo" class="btn btn-ghost btn-sm" type="button" title="撤销 (Ctrl+Z)">↶</button>
+          <button id="btn-mix-redo" class="btn btn-ghost btn-sm" type="button" title="重做 (Ctrl+Y)">↷</button>
+
+          <div class="mix-popover-anchor">
+            <button id="btn-mix-load-toggle" class="btn btn-ghost btn-sm" type="button" title="跨平台/跨地区加载已有配置或命名方案到当前画布">📂 加载/预设 ▾</button>
+            <div id="mix-load-popover" class="mix-popover mix-popover-right hidden">
+              <div class="mix-popover-title">跨平台 / 跨地区加载布局</div>
+              <div class="mix-extras-grid" style="grid-template-columns:1fr;">
+                <label class="mix-ctrl-item">
+                  <span>从已有平台 / 平台+地区配置载入</span>
+                  <div class="inline-row" style="gap:4px;">
+                    <select id="mix-load-target-select" class="select select-sm" style="flex:1;min-width:0;"></select>
+                    <button id="btn-mix-load-target" class="btn btn-blue btn-sm" type="button">载入</button>
+                  </div>
+                </label>
+                <label class="mix-ctrl-item">
+                  <span>从场景规则 / 全局默认载入</span>
+                  <div class="inline-row" style="gap:4px;">
+                    <select id="mix-load-profile-select" class="select select-sm" style="flex:1;min-width:0;"></select>
+                    <button id="btn-mix-load-profile" class="btn btn-blue btn-sm" type="button">载入</button>
+                  </div>
+                </label>
+                <label class="mix-ctrl-item">
+                  <span>从已保存命名方案载入</span>
+                  <div class="inline-row" style="gap:4px;">
+                    <select id="mix-load-preset-select" class="select select-sm" style="flex:1;min-width:0;">
+                      <option value="">-- 暂无自定义方案 --</option>
+                    </select>
+                    <button id="btn-mix-load-preset" class="btn btn-blue btn-sm" type="button">载入</button>
+                    <button id="btn-mix-del-preset" class="btn btn-ghost btn-sm" type="button" title="删除选中方案">🗑</button>
+                  </div>
+                </label>
+              </div>
+              <div id="mix-load-msg" class="muted" style="font-size:11px;margin-top:6px;">加载后会直接覆盖当前预览画布，调试满意后再点右侧「保存」落盘。</div>
+            </div>
+          </div>
+
+          <button id="btn-mix-tools-toggle" class="btn btn-ghost btn-sm" type="button" title="批量重制、规则与特性 JSON、占位样板与快速预设">⚙ 工具 ▾</button>
+
+          <div class="mix-popover-anchor">
+            <button id="btn-mix-reset-toggle" class="btn btn-ghost btn-sm" type="button" title="恢复当前画布或清除已保存的覆盖">↺ 重置 ▾</button>
+            <div id="mix-reset-popover" class="mix-popover mix-popover-right hidden" style="width:270px;">
+              <div class="mix-popover-title">重置画布 / 清除覆盖</div>
+              <div class="mix-reset-actions">
+                <button id="btn-mix-reset-active" class="btn btn-ghost btn-sm" type="button">↺ 还原当前样本生效布局</button>
+                <button id="btn-mix-reset-layer-all" class="btn btn-ghost btn-sm" type="button">↺ 仅还原当前选中图层</button>
+                <button id="btn-mix-clear-game-ov" class="btn btn-ghost btn-sm" type="button">🧹 清除本作专属覆盖（并保存）</button>
+                <button id="btn-mix-clear-platreg-ov" class="btn btn-ghost btn-sm" type="button">🧹 清除「平台:盒子区」覆盖（并保存）</button>
+                <button id="btn-mix-clear-plat-ov" class="btn btn-ghost btn-sm" type="button">🧹 清除平台覆盖（并保存）</button>
+                <button id="btn-mix-reset-factory" class="btn btn-ghost btn-sm" type="button">🏭 重置画布为出厂 4:3 默认</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="mix-popover-anchor">
+            <button id="btn-mix-save-toggle" class="btn btn-primary btn-sm" type="button">💾 保存 ▾</button>
+            <div id="mix-save-popover" class="mix-popover mix-popover-right hidden" style="width:360px;">
+              <div class="mix-popover-title">选择保存目标层级（保存时确定作用域）</div>
+              <div class="mix-save-target-list" id="mix-save-target-list">
+                <label class="mix-save-radio">
+                  <input type="radio" name="mix-save-target" value="game" />
+                  <div>
+                    <b>🕹 仅本作专属</b>
+                    <small id="mix-save-desc-game">当前样本独占布局，不影响同平台其他游戏</small>
+                  </div>
+                </label>
+                <label class="mix-save-radio">
+                  <input type="radio" name="mix-save-target" value="platform_region" checked />
+                  <div>
+                    <b>🌏 当前平台 + 盒子地区</b>
+                    <small id="mix-save-desc-platreg">仅作用于同平台且盒装为同一地区的作品</small>
+                  </div>
+                </label>
+                <label class="mix-save-radio">
+                  <input type="radio" name="mix-save-target" value="platform" />
+                  <div>
+                    <b>🎮 当前平台默认</b>
+                    <small id="mix-save-desc-plat">作用于当前平台下未单独区分地区的作品</small>
+                  </div>
+                </label>
+                <label class="mix-save-radio">
+                  <input type="radio" name="mix-save-target" value="profile" />
+                  <div>
+                    <b>🧩 场景规则模板</b>
+                    <small id="mix-save-desc-profile">保存到命中的 6 类规则模板（跨平台生效）</small>
+                  </div>
+                </label>
+                <label class="mix-save-radio">
+                  <input type="radio" name="mix-save-target" value="global" />
+                  <div>
+                    <b>🌐 全局基础默认 (default)</b>
+                    <small>作为所有平台与规则的底层基线</small>
+                  </div>
+                </label>
+                <label class="mix-save-radio">
+                  <input type="radio" name="mix-save-target" value="custom_target" />
+                  <div style="width:100%;">
+                    <b>🧭 跨平台 / 跨地区保存</b>
+                    <div class="inline-row" style="gap:4px;margin-top:4px;">
+                      <select id="mix-save-custom-plat" class="select select-sm" style="flex:1;"></select>
+                      <select id="mix-save-custom-reg" class="select select-sm" style="width:94px;">
+                        <option value="">整平台</option>
+                        <option value="wor">wor</option>
+                        <option value="jp">jp</option>
+                        <option value="us">us</option>
+                        <option value="eu">eu</option>
+                        <option value="cn">cn</option>
+                        <option value="tw">tw</option>
+                        <option value="hk">hk</option>
+                        <option value="kr">kr</option>
+                      </select>
+                    </div>
+                  </div>
+                </label>
+                <label class="mix-save-radio">
+                  <input type="radio" name="mix-save-target" value="preset" />
+                  <div style="width:100%;">
+                    <b>📌 另存为命名方案</b>
+                    <input id="mix-save-preset-name" class="input input-sm" type="text" placeholder="输入方案名称，例如 GBA日版横盒" style="width:100%;margin-top:4px;" />
+                  </div>
+                </label>
+              </div>
+              <div class="inline-row" style="justify-content:space-between;margin-top:10px;padding-top:8px;border-top:1px solid var(--border);gap:8px;">
+                <label class="toggle-inline" style="font-size:12px;">
+                  <input id="chk-mix-save-rebuild" type="checkbox" checked />
+                  <span>保存并重制对应 Miximage</span>
+                </label>
+                <button id="btn-mix-confirm-save" class="btn btn-primary btn-sm" type="button">✓ 确认保存</button>
+              </div>
+            </div>
+          </div>
+
+          <button id="btn-close-mix-studio" class="btn btn-ghost btn-sm" type="button">✕</button>
         </div>
       </div>
 
       <div class="modal-body mix-studio-body">
-        <div class="mix-toolbar">
-          <div class="inline-row" style="flex-wrap:wrap; gap:8px;">
-            <span class="muted" style="font-size:12px;">测试样本：</span>
-            <input id="mix-sample-search" class="input input-sm" type="search" placeholder="搜索样本..." style="width:140px;" autocomplete="off" />
-            <select id="mix-sample-game" class="select select-sm" style="max-width:260px;"></select>
-            <select id="mix-sample-region" class="select select-sm" style="width:90px;">
-              <option value="wor">wor</option>
-              <option value="jp">jp</option>
-              <option value="us">us</option>
-              <option value="eu">eu</option>
+        <!-- 单行极简控制条：样本选择 + 规则/平台比例/遮罩 + 当前生效来源诊断 -->
+        <div class="mix-toolbar mix-toolbar-slim">
+          <div class="mix-toolbar-left">
+            <select id="mix-sample-platform" class="select select-sm" style="max-width:138px;" title="选择游戏平台（包含全部平台）">
+              <option value="">全部平台</option>
             </select>
-            <button id="btn-mix-load-sample" class="btn btn-ghost btn-sm" type="button">加载样本</button>
-            <span class="muted" style="font-size:12px;margin-left:6px;">占位比例样板：</span>
-            <button class="btn btn-ghost btn-sm mix-mock-btn" type="button" data-mock="fc">FC 横盒+卡带</button>
-            <button class="btn btn-ghost btn-sm mix-mock-btn" type="button" data-mock="ps2">PS2 竖盒+光盘</button>
-            <button class="btn btn-ghost btn-sm mix-mock-btn" type="button" data-mock="gba">GBA 方盒+卡带</button>
-          </div>
-          <div class="inline-row mix-region-row" style="flex-wrap:wrap; gap:8px;">
-            <span class="muted" style="font-size:12px;">每游戏图层区域：</span>
-            <label style="font-size:12px;">截图 <select id="mix-layer-region-screenshot" class="select select-sm"><option value="">跟随默认</option></select></label>
-            <label style="font-size:12px;">盒装 <select id="mix-layer-region-box" class="select select-sm"><option value="">跟随默认</option></select></label>
-            <label style="font-size:12px;">卡带/光盘 <select id="mix-layer-region-support" class="select select-sm"><option value="">跟随默认</option></select></label>
-            <label style="font-size:12px;">Logo <select id="mix-layer-region-wheel" class="select select-sm"><option value="">跟随默认</option></select></label>
-            <button id="btn-mix-save-regions" class="btn btn-blue btn-sm" type="button">💾 保存区域并合成</button>
-            <span id="mix-region-status" class="muted" style="font-size:11px;"></span>
-          </div>
-          <div class="inline-row" style="flex-wrap:wrap; gap:8px;">
-            <span class="muted" style="font-size:12px;">布局预设：</span>
-            <select id="mix-preset-select" class="select select-sm">
-              <option value="">-- 选择预设方案 --</option>
-              <option value="default">系统默认（左盒右卡居中截图）</option>
-              <option value="compact_square">1:1 展示框平衡（左右收拢）</option>
-              <option value="centered_logo">居中 Logo + 宽大实机截图</option>
-              <option value="showcase_bigbox">大盒装突出（左侧放大盒装）</option>
-            </select>
-            <div class="inline-row" style="gap:6px;margin-left:auto;flex-wrap:wrap;">
-              <span class="muted" style="font-size:12px;">重制范围：</span>
-              <select id="mix-rebuild-platform" class="select select-sm" style="max-width:210px;" title="选择按单个平台或全部平台重制 Miximage">
-                <option value="">全部平台</option>
-              </select>
-              <button id="btn-mix-rebuild-only" class="btn btn-blue btn-sm" type="button" title="直接按服务端已保存的规则与平台专属布局重制所选范围 Miximage">🔄 重制所选平台</button>
+            <input id="mix-sample-search" class="input input-sm" type="search" placeholder="筛作品..." style="width:94px;" autocomplete="off" />
+            <select id="mix-sample-game" class="select select-sm" style="max-width:185px;"></select>
+            <select id="mix-sample-region" class="select select-sm" style="width:66px;" title="样本展示主区域"></select>
+            <div class="mix-popover-anchor">
+              <button id="btn-mix-regions-toggle" class="btn btn-ghost btn-sm" type="button" title="按图层指定地区来源（例如截图日版 + 盒装美版）">图层区 ▾</button>
+              <div id="mix-regions-popover" class="mix-popover hidden">
+                <div class="mix-popover-title">每游戏图层区域覆盖</div>
+                <div class="mix-extras-grid">
+                  <label class="mix-ctrl-item"><span>截图</span><select id="mix-layer-region-screenshot" class="select select-sm"><option value="">跟随默认</option></select></label>
+                  <label class="mix-ctrl-item"><span>盒装</span><select id="mix-layer-region-box" class="select select-sm"><option value="">跟随默认</option></select></label>
+                  <label class="mix-ctrl-item"><span>载体</span><select id="mix-layer-region-support" class="select select-sm"><option value="">跟随默认</option></select></label>
+                  <label class="mix-ctrl-item"><span>Logo</span><select id="mix-layer-region-wheel" class="select select-sm"><option value="">跟随默认</option></select></label>
+                </div>
+                <div class="inline-row" style="justify-content:space-between;margin-top:8px;gap:8px;">
+                  <span id="mix-region-status" class="muted" style="font-size:11px;"></span>
+                  <button id="btn-mix-save-regions" class="btn btn-blue btn-sm" type="button">💾 保存区域并合成</button>
+                </div>
+              </div>
             </div>
           </div>
-          <div class="mix-toolbar-rules">
-            <label class="toggle-inline" style="font-size:12px;" title="开启后按盒型、截图方向与掌机类型自动匹配 6 类合并布局规则">
+
+          <div class="mix-toolbar-mid">
+            <label class="toggle-inline" style="font-size:12px;" title="按盒型、截图方向与掌机特征自动匹配 6 类合并规则">
               <input id="chk-mix-profiles-enabled" type="checkbox" />
-              <span>启用 6 类智能场景合并规则</span>
+              <span>6类规则</span>
             </label>
-            <div class="inline-row" style="gap:6px;">
-              <span class="muted" style="font-size:12px;">当前编辑规则：</span>
-              <select id="mix-profile-select" class="select select-sm" style="max-width:240px;">
-                <option value="default">全局统一默认规则 (default)</option>
-              </select>
-              <button id="btn-mix-clear-platform" class="btn btn-ghost btn-sm hidden" type="button" title="移除该平台专属布局，改回使用智能规则/全局默认">🗑 移除平台专属</button>
+            <select id="mix-platform-aspect-select" class="select select-sm" style="max-width:118px;" title="该平台强制截图比例 (platform_aspects)">
+              <option value="">比例: 跟随规则</option>
+              <option value="4:3">4:3 (CRT)</option>
+              <option value="8:7">8:7 (FC/SFC)</option>
+              <option value="3:2">3:2 (GBA)</option>
+              <option value="10:9">10:9 (GB/GBC)</option>
+              <option value="16:9">16:9</option>
+              <option value="3:4">3:4 (竖屏)</option>
+              <option value="1:1">1:1</option>
+            </select>
+            <select id="mix-platform-bezel-select" class="select select-sm" style="max-width:136px;" title="该平台默认边框遮罩特性 (traits.bezel)"></select>
+            <button id="btn-mix-save-plat-traits" class="btn btn-ghost btn-sm" type="button" title="仅保存当前平台的比例/遮罩特性">应用特性</button>
+          </div>
+
+          <div class="mix-toolbar-right">
+            <span id="mix-matched-badge" class="tag mix-diag-badge" style="font-size:11px;" title="">场景识别中</span>
+          </div>
+        </div>
+
+        <!-- 工具 / 重制 / 规则 / 占位样板 浮层 -->
+        <div id="mix-tools-popover" class="mix-tools-drawer hidden">
+          <div class="mix-tools-grid">
+            <div class="mix-tools-block">
+              <div class="mix-popover-title">🔄 批量重制与缓存清理</div>
+              <div class="inline-row" style="gap:6px;flex-wrap:wrap;">
+                <select id="mix-rebuild-platform" class="select select-sm" style="max-width:190px;">
+                  <option value="">全部平台</option>
+                </select>
+                <button id="btn-mix-rebuild-only" class="btn btn-blue btn-sm" type="button" title="仅重建指纹已失效或缺失的作品（速度快）">🔄 增量重制</button>
+                <button id="btn-mix-rebuild-force" class="btn btn-primary btn-sm" type="button" title="强制重新渲染所选平台全部 Miximage">⚡ 强制重制</button>
+                <button id="btn-mix-clear-rebuild" class="btn btn-ghost btn-sm" type="button" title="清理磁盘全部 Miximage 缓存边车后重制">🧹 清缓存重制</button>
+              </div>
             </div>
-            <span id="mix-matched-badge" class="tag" style="font-size:11px;">场景识别中</span>
-            <button id="btn-mix-jump-matched" class="btn btn-ghost btn-sm" type="button" title="切换到当前样本命中的合并规则进行编辑">定位到命中规则</button>
-            <button id="btn-mix-open-rules" class="btn btn-ghost btn-sm" type="button" title="编辑布局规则并预演对全库的影响">🧩 规则与预演</button>
-            <div class="inline-row" style="gap:6px;margin-left:auto;">
-              <span class="muted" style="font-size:12px;" id="mix-plat-aspect-label">本平台截图比例：</span>
-              <select id="mix-platform-aspect-select" class="select select-sm">
-                <option value="">跟随规则设置</option>
-                <option value="4:3">强制 4:3 (CRT)</option>
-                <option value="8:7">强制 8:7 (FC/SFC 原始像素)</option>
-                <option value="3:2">强制 3:2 (GBA)</option>
-                <option value="10:9">强制 10:9 (GB/GBC)</option>
-                <option value="16:9">强制 16:9</option>
-                <option value="3:4">强制 3:4 (街机竖屏)</option>
-                <option value="1:1">强制 1:1</option>
-              </select>
+            <div class="mix-tools-block">
+              <div class="mix-popover-title">📐 布局预设与高级规则</div>
+              <div class="inline-row" style="gap:6px;flex-wrap:wrap;">
+                <select id="mix-preset-select" class="select select-sm">
+                  <option value="">-- 套用布局预设 --</option>
+                  <option value="default">系统默认（左盒右卡居中截图）</option>
+                  <option value="compact_square">1:1 展示框平衡（左右收拢）</option>
+                  <option value="centered_logo">居中 Logo + 宽大实机截图</option>
+                  <option value="showcase_bigbox">大盒装突出（左侧放大盒装）</option>
+                </select>
+                <label class="toggle-inline" style="font-size:12px;" title="预览时是否套用平台默认遮罩与比例特性">
+                  <input id="chk-mix-apply-traits" type="checkbox" checked />
+                  <span>叠加平台特性</span>
+                </label>
+                <button id="btn-mix-open-rules" class="btn btn-ghost btn-sm" type="button">🧩 规则与影响预演</button>
+                <button id="btn-mix-copy-json" class="btn btn-ghost btn-sm" type="button">📋 复制参数 JSON</button>
+              </div>
+            </div>
+            <div class="mix-tools-block">
+              <div class="mix-popover-title">🧪 占位比例样板</div>
+              <div class="inline-row" style="gap:6px;flex-wrap:wrap;">
+                <button class="btn btn-ghost btn-sm mix-mock-btn" type="button" data-mock="fc">FC 横盒+卡带</button>
+                <button class="btn btn-ghost btn-sm mix-mock-btn" type="button" data-mock="ps2">PS2 竖盒+光盘</button>
+                <button class="btn btn-ghost btn-sm mix-mock-btn" type="button" data-mock="gba">GBA 方盒+卡带</button>
+              </div>
             </div>
           </div>
         </div>
 
         <div class="mix-studio-grid">
-          <!-- 左列：交互画布 / 实机应用效果 / PIL 对比 -->
+          <!-- 左列：一屏自适应画布 / 实机效果对比 -->
           <div class="mix-stage-col">
             <div class="mix-stage-head">
               <div class="seg-tabs">
-                <button id="tab-mix-editor" class="seg-btn active" type="button">🎛 拖拽画布调校</button>
-                <button id="tab-mix-real" class="seg-btn" type="button">📺 实际应用效果预览</button>
-                <button id="tab-mix-pil" class="seg-btn" type="button">🖼 PIL 实机渲染</button>
+                <button id="tab-mix-editor" class="seg-btn active" type="button">🎛 交互画布</button>
+                <button id="tab-mix-real" class="seg-btn" type="button">📺 列表 / 展示页效果</button>
               </div>
-              <div class="inline-row" style="flex-wrap:wrap; gap:10px; font-size:12px;">
+              <div class="inline-row" style="gap:8px;font-size:12px;flex-wrap:wrap;">
                 <select id="mix-canvas-bg" class="select select-sm">
-                  <option value="checker">透明棋盘底</option>
-                  <option value="gray">浅灰显影底（看阴影）</option>
-                  <option value="dark">深色舞台底</option>
-                  <option value="fanart">Fanart 模糊底</option>
+                  <option value="checker">透明棋盘</option>
+                  <option value="gray">浅灰阴影底</option>
+                  <option value="dark">深色舞台</option>
+                  <option value="fanart">Fanart 底</option>
                 </select>
-                <label class="toggle-inline"><input id="chk-mix-guides" type="checkbox" checked /><span>辅助线与 1:1 框</span></label>
-                <label class="toggle-inline"><input id="chk-mix-boxes" type="checkbox" checked /><span>图层边框</span></label>
-                <button id="btn-mix-render-pil" class="btn btn-blue btn-sm" type="button">▶ 服务端渲染</button>
+                <select id="mix-guide-mode" class="select select-sm" title="辅助线与图层区域边界模式">
+                  <option value="active">辅助线: 当前区域框</option>
+                  <option value="all">辅助线: 全部4区框</option>
+                  <option value="safe">辅助线: 全区框+安全线</option>
+                  <option value="off">辅助线: 关闭</option>
+                </select>
+                <label class="toggle-inline"><input id="chk-mix-boxes" type="checkbox" checked /><span>实图框</span></label>
+                <button id="btn-mix-render-pil" class="btn btn-blue btn-sm" type="button" title="立即向服务端请求重绘">⟳ 重绘</button>
                 <span id="mix-preview-meta" class="muted" style="font-size:11px;"></span>
               </div>
             </div>
 
-            <!-- Tab 1: Canvas 交互拖拽画布 -->
+            <!-- Tab 1: Canvas 交互拖拽画布（CSS 容器查询保证一屏不滚动完整适配 4:3） -->
             <div id="mix-panel-editor" class="mix-panel-view">
-              <div class="mix-canvas-wrap bg-checker" id="mix-canvas-wrap">
-                <canvas id="mix-canvas" width="960" height="720"></canvas>
+              <div class="mix-stage-box">
+                <div class="mix-canvas-wrap bg-checker" id="mix-canvas-wrap">
+                  <canvas id="mix-canvas" width="960" height="720"></canvas>
+                </div>
               </div>
-              <div id="mix-canvas-hint" class="muted" style="font-size:12px; margin-top:6px;">
-                提示：可在画布上直接拖拽任意图层移动位置，拖动右下角橙色圆点可实时缩放最大尺寸（max_w / max_h）。
+              <div id="mix-canvas-hint" class="mix-diag-footer muted">
+                拖拽图层移动位置，拖动右下角橙点缩放尺寸；画面与盒子几何由服务端 PIL 统一渲染。
               </div>
             </div>
 
             <!-- Tab 2: 实际应用效果预览 (列表页 + 展示页) -->
-            <div id="mix-panel-real" class="mix-panel-view hidden">
-              <div class="mix-real-bar">
-                <span class="muted" style="font-size:12px;">以下完全按 RetroGameLib 真实容器比例与背景样式渲染当前调整效果：</span>
-                <span class="muted" style="font-size:12px;">画面与几何由服务端统一渲染，与实际缓存图一致。</span>
-              </div>
+            <div id="mix-panel-real" class="mix-panel-view hidden mix-real-scroll">
               <div class="mix-real-cards">
                 <div class="mix-real-card">
                   <div class="mix-real-card-title">场景 A · 单平台列表页右侧舞台（宽屏 `.preview-stage`）</div>
                   <div class="mix-mock-list-stage">
                     <div id="mix-real-fanart-a" class="preview-fanart"></div>
-                    <div class="preview-stage" style="min-height:240px;">
+                    <div class="preview-stage" style="min-height:210px;">
                       <div class="preview-visual">
                         <img id="mix-real-img-a" class="preview-miximage" alt="Miximage Preview List" />
                       </div>
                     </div>
-                    <div class="preview-meta" style="padding:10px 14px;">
+                    <div class="preview-meta" style="padding:8px 12px;">
                       <div class="meta-title-row" style="margin-bottom:4px;">
                         <h2 id="mix-real-title-a" style="font-size:15px;">示例游戏标题</h2>
                         <span class="btn btn-accent btn-sm">进入展示页 →</span>
@@ -1251,105 +1569,170 @@
                 </div>
               </div>
             </div>
-
-            <!-- Tab 3: PIL 实机渲染 -->
-            <div id="mix-panel-pil" class="mix-panel-view hidden">
-              <div class="mix-canvas-wrap bg-checker" id="mix-pil-wrap">
-                <img id="mix-pil-img" class="mix-pil-img hidden" alt="PIL Miximage" />
-                <div id="mix-pil-empty" class="muted">点击右上「▶ 生成 PIL 实图」调用 Python Pillow 执行真实合成与高斯模糊阴影渲染</div>
-              </div>
-              <div id="mix-pil-meta" class="muted" style="font-size:12px;margin-top:6px;"></div>
-            </div>
           </div>
 
-          <!-- 右列：图层切换与精调参数 -->
+          <!-- 右列：单行紧凑图层 Tab + 3 组折叠检查器 -->
           <div class="mix-inspector-col">
-            <div class="mix-inspector-section">
-              <div class="sw-col-head">
-                <span>图层选择与叠加顺序 (Z-Index)</span>
-                <span class="muted" style="font-weight:400;">点击选中调试</span>
-              </div>
-              <div id="mix-layer-cards" class="mix-layer-cards"></div>
-            </div>
+            <div id="mix-layer-cards" class="mix-layer-tabs"></div>
 
-            <div class="mix-inspector-section">
-              <div class="sw-col-head">
-                <span id="mix-active-layer-title">当前图层参数</span>
-                <label class="btn btn-ghost btn-sm" style="cursor:pointer;">
-                  替换测试图
-                  <input id="mix-layer-upload" type="file" accept="image/*" class="hidden" />
-                </label>
-              </div>
-
-              <div class="mix-anchor-row">
-                <div>
-                  <div class="muted" style="font-size:11px;margin-bottom:4px;">对齐锚点（切换自动保持原位置）</div>
-                  <div id="mix-anchor-grid" class="mix-anchor-grid"></div>
+            <div class="mix-inspector-scroll">
+              <div class="mix-layer-head-bar">
+                <div style="min-width:0;">
+                  <div id="mix-active-layer-title" style="font-weight:700;font-size:12px;color:var(--accent-2);">当前图层参数</div>
+                  <div id="mix-active-source-diag" class="muted" style="font-size:11px;">--</div>
                 </div>
-                <div class="mix-quick-align">
-                  <div class="muted" style="font-size:11px;margin-bottom:4px;">快速对齐</div>
-                  <div class="mix-quick-btns">
-                    <button id="btn-mix-center-x" class="btn btn-ghost btn-sm" type="button">水平居中</button>
-                    <button id="btn-mix-center-y" class="btn btn-ghost btn-sm" type="button">垂直居中</button>
-                    <button id="btn-mix-sync-shadow" class="btn btn-ghost btn-sm" type="button" title="把本层的阴影深浅/模糊/偏移同步到所有 4 层">阴影同步全层</button>
-                    <button id="btn-mix-reset-layer" class="btn btn-ghost btn-sm" type="button">重置本层</button>
+                <div class="inline-row" style="gap:4px;flex-shrink:0;">
+                  <label class="btn btn-ghost btn-sm" style="cursor:pointer;" title="上传本地图片预览（载体层支持多选）">
+                    测试图
+                    <input id="mix-layer-upload" type="file" accept="image/*" multiple class="hidden" />
+                  </label>
+                  <button id="btn-mix-reset-layer" class="btn btn-ghost btn-sm" type="button" title="重置本层参数">↺ 本层</button>
+                </div>
+              </div>
+
+              <!-- 组 1：位置与尺寸（默认展开） -->
+              <details class="mix-acc" open>
+                <summary class="mix-acc-summary">📐 位置与尺寸</summary>
+                <div class="mix-acc-body">
+                  <div class="mix-anchor-row">
+                    <div>
+                      <div class="muted" style="font-size:11px;margin-bottom:4px;">画布区域锚点</div>
+                      <div id="mix-anchor-grid" class="mix-anchor-grid"></div>
+                    </div>
+                    <div class="mix-align-matrix">
+                      <div class="muted" style="font-size:11px;margin-bottom:4px;">区域框内对齐 (X / Y)</div>
+                      <div class="mix-align-row">
+                        <span class="mix-align-axis">X</span>
+                        <div class="seg-tabs mix-align-tabs" id="mix-align-x-group">
+                          <button type="button" class="seg-btn" data-align-x="left" title="区域框内靠左">靠左</button>
+                          <button type="button" class="seg-btn" data-align-x="center" title="区域框内水平居中">居中</button>
+                          <button type="button" class="seg-btn" data-align-x="right" title="区域框内靠右">靠右</button>
+                        </div>
+                      </div>
+                      <div class="mix-align-row">
+                        <span class="mix-align-axis">Y</span>
+                        <div class="seg-tabs mix-align-tabs" id="mix-align-y-group">
+                          <button type="button" class="seg-btn" data-align-y="top" title="区域框内靠顶">靠顶</button>
+                          <button type="button" class="seg-btn" data-align-y="middle" title="区域框内垂直居中">居中</button>
+                          <button type="button" class="seg-btn" data-align-y="bottom" title="区域框内靠底">靠底</button>
+                        </div>
+                      </div>
+                    </div>
+                    <div class="mix-quick-btns">
+                      <button id="btn-mix-center-x" class="btn btn-ghost btn-sm" type="button" title="将区域框置于画布水平居中">画布水平</button>
+                      <button id="btn-mix-center-y" class="btn btn-ghost btn-sm" type="button" title="将区域框置于画布垂直居中">画布垂直</button>
+                      <span class="inline-row" style="gap:4px;">
+                        <button type="button" class="btn btn-ghost btn-sm" id="btn-mix-z-down" title="下移一层">Z-</button>
+                        <span id="mix-active-z-val" class="tag" style="font-size:11px;">Z:1</span>
+                        <button type="button" class="btn btn-ghost btn-sm" id="btn-mix-z-up" title="上移一层">Z+</button>
+                      </span>
+                    </div>
                   </div>
+                  <div class="muted" style="font-size:11px;margin:0 0 6px;">提示：图片在所设「区域 X/Y/最大宽/高」内按比例最大化显示，可用方向键微调（Shift+方向键 = 10px）。</div>
+                  <div id="mix-controls-geom" class="mix-controls-grid"></div>
                 </div>
-              </div>
+              </details>
 
-              <div id="mix-screenshot-extras" class="mix-screenshot-extras">
-                <div class="mix-extras-grid">
-                  <label class="mix-ctrl-item">
-                    <span>去黑边（护 4:3 内 16:9）</span>
-                    <select id="mix-crop-mode" class="select select-sm">
-                      <option value="smart">智能去黑边（保 16:9 宽银幕）</option>
-                      <option value="off">关闭去黑边</option>
-                      <option value="all">强制裁掉全部黑边</option>
-                    </select>
-                  </label>
-                  <label class="mix-ctrl-item">
-                    <span>截图画面比例</span>
-                    <select id="mix-aspect-mode" class="select select-sm">
-                      <option value="auto">原图比例 (auto)</option>
-                      <option value="4:3">4:3 (CRT 标准)</option>
-                      <option value="8:7">8:7 (FC/SFC 原始)</option>
-                      <option value="3:2">3:2 (GBA)</option>
-                      <option value="10:9">10:9 (GB/GBC)</option>
-                      <option value="16:9">16:9 (宽屏)</option>
-                      <option value="3:4">3:4 (街机竖屏)</option>
-                      <option value="1:1">1:1 (正方)</option>
-                    </select>
-                  </label>
-                  <label class="mix-ctrl-item">
-                    <span>比例适配方式</span>
-                    <select id="mix-aspect-fit" class="select select-sm">
-                      <option value="stretch">拉伸铺满</option>
-                      <option value="crop">裁切铺满</option>
-                      <option value="letterbox">留边适配</option>
-                    </select>
-                  </label>
-                  <label class="mix-ctrl-item">
-                    <span>边框遮罩样式</span>
-                    <select id="mix-mask-preset" class="select select-sm"></select>
-                  </label>
-                  <div class="mix-ctrl-item">
-                    <span>自定义遮罩 &amp; 边框色</span>
-                    <div class="inline-row" style="gap:6px;">
-                      <input id="mix-border-color" type="color" value="#ffffff" title="默认遮罩边框颜色" style="width:30px;height:26px;padding:0;border:1px solid var(--border);background:none;border-radius:4px;cursor:pointer;" />
-                      <button id="btn-mix-bezel-ss" class="btn btn-blue btn-sm" type="button" title="从 ScreenScraper 在线拉取当前平台的系统 bezel-4-3 真实遮罩">🌐 SS拉取</button>
-                      <label class="btn btn-ghost btn-sm" style="cursor:pointer;flex:1;justify-content:center;">
+              <!-- 组 2：当前层专属属性（按 screenshot / support 显示） -->
+              <details id="mix-acc-extras" class="mix-acc" open>
+                <summary id="mix-acc-extras-title" class="mix-acc-summary">✨ 图层专属调校</summary>
+                <div class="mix-acc-body">
+                  <div id="mix-screenshot-extras" class="mix-extras-block hidden">
+                    <div class="mix-extras-grid">
+                      <label class="mix-ctrl-item">
+                        <span>去黑边（护 4:3 内 16:9）</span>
+                        <select id="mix-crop-mode" class="select select-sm">
+                          <option value="smart">智能去黑边（保 16:9）</option>
+                          <option value="off">关闭去黑边</option>
+                          <option value="all">强制全裁</option>
+                        </select>
+                      </label>
+                      <label class="mix-ctrl-item">
+                        <span>截图画面比例</span>
+                        <select id="mix-aspect-mode" class="select select-sm">
+                          <option value="auto">原图比例 (auto)</option>
+                          <option value="4:3">4:3 (CRT 标准)</option>
+                          <option value="8:7">8:7 (FC/SFC 原始)</option>
+                          <option value="3:2">3:2 (GBA)</option>
+                          <option value="10:9">10:9 (GB/GBC)</option>
+                          <option value="16:9">16:9 (宽屏)</option>
+                          <option value="3:4">3:4 (街机竖屏)</option>
+                          <option value="1:1">1:1 (正方)</option>
+                        </select>
+                      </label>
+                      <label class="mix-ctrl-item">
+                        <span>比例适配方式</span>
+                        <select id="mix-aspect-fit" class="select select-sm">
+                          <option value="stretch">拉伸铺满</option>
+                          <option value="crop">裁切铺满</option>
+                          <option value="letterbox">留边适配</option>
+                        </select>
+                      </label>
+                      <label class="mix-ctrl-item">
+                        <span>边框遮罩样式</span>
+                        <select id="mix-mask-preset" class="select select-sm"></select>
+                      </label>
+                    </div>
+                    <div class="inline-row" style="gap:6px;margin-top:8px;flex-wrap:wrap;">
+                      <input id="mix-border-color" type="color" value="#ffffff" title="默认遮罩边框颜色" style="width:28px;height:26px;padding:0;border:1px solid var(--border);background:none;border-radius:4px;cursor:pointer;" />
+                      <select id="mix-bezel-type" class="select select-sm" style="width:94px;" title="选择从 ScreenScraper 拉取的遮罩比例类型">
+                        <option value="bezel-4-3">bezel 4:3</option>
+                        <option value="bezel-16-9">bezel 16:9</option>
+                      </select>
+                      <button id="btn-mix-bezel-ss" class="btn btn-blue btn-sm" type="button" title="从 ScreenScraper 在线拉取当前平台的系统遮罩">🌐 SS拉取</button>
+                      <label class="btn btn-ghost btn-sm" style="cursor:pointer;">
                         上传PNG
                         <input id="mix-bezel-upload" type="file" accept="image/png" class="hidden" />
                       </label>
                     </div>
                   </div>
-                </div>
-              </div>
 
-              <div id="mix-controls-grid" class="mix-controls-grid"></div>
+                  <div id="mix-support-extras" class="mix-extras-block hidden">
+                    <div id="mix-support-thumbs" class="mix-support-thumbs hidden"></div>
+                    <div class="mix-extras-grid">
+                      <label class="mix-ctrl-item">
+                        <span>多碟堆叠模式</span>
+                        <select id="mix-support-stack-mode" class="select select-sm">
+                          <option value="horizontal">多碟横向叠放（单碟画1张）</option>
+                          <option value="single">始终只显示第 1 张</option>
+                        </select>
+                      </label>
+                      <label class="mix-ctrl-item">
+                        <span>展开方向</span>
+                        <select id="mix-support-stack-dir" class="select select-sm">
+                          <option value="rtl">从右向左（第1碟居右）</option>
+                          <option value="ltr">从左向右（第1碟居左）</option>
+                        </select>
+                      </label>
+                      <label class="mix-ctrl-item">
+                        <span>遮挡前后关系</span>
+                        <select id="mix-support-stack-z" class="select select-sm">
+                          <option value="disc1_top">第 1 碟在最前</option>
+                          <option value="disc1_bottom">末碟在最前</option>
+                        </select>
+                      </label>
+                    </div>
+                  </div>
+
+                  <div id="mix-controls-extra" class="mix-controls-grid" style="margin-top:8px;"></div>
+                </div>
+              </details>
+
+              <!-- 组 3：圆角、边框与阴影（默认折叠以保证一屏完整显示） -->
+              <details class="mix-acc">
+                <summary class="mix-acc-summary">
+                  <span>🎨 圆角、边框与阴影</span>
+                </summary>
+                <div class="mix-acc-body">
+                  <div class="inline-row" style="justify-content:flex-end;margin-bottom:6px;">
+                    <button id="btn-mix-sync-shadow" class="btn btn-ghost btn-sm" type="button" title="把本层的阴影深浅/模糊/偏移同步到所有 4 层">阴影同步全层</button>
+                  </div>
+                  <div id="mix-controls-style" class="mix-controls-grid"></div>
+                </div>
+              </details>
             </div>
 
-            <div id="mix-studio-status" class="audit-box" style="margin-top:auto;">就绪</div>
+            <div id="mix-studio-status" class="audit-box mix-studio-status">就绪</div>
           </div>
         </div>
       </div>
@@ -1364,6 +1747,9 @@
           <h3>🧩 Miximage 规则与影响预演</h3>
         </div>
         <div class="inline-row" style="flex-wrap:wrap; gap:8px;">
+          <select id="mix-rules-platform" class="select select-sm" title="选择预演范围为全库或当前样本平台">
+            <option value="">预演范围：全部平台</option>
+          </select>
           <button id="btn-mix-rules-reset" class="btn btn-ghost btn-sm" type="button">恢复默认规则/特性</button>
           <button id="btn-mix-rules-preview" class="btn btn-blue btn-sm" type="button">🔎 模拟影响</button>
           <button id="btn-mix-rules-apply" class="btn btn-accent btn-sm" type="button">✓ 应用到工作室</button>

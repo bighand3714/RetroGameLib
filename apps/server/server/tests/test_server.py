@@ -2639,6 +2639,436 @@ class RetroServerTests(unittest.TestCase):
                 httpd.shutdown()
                 httpd.server_close()
 
+    def test_multidisc_support_parsing_and_miximage_horizontal_stack(self) -> None:
+        import base64
+        import io
+        from PIL import Image, ImageDraw
+        from server.miximage import (
+            DEFAULT_MIXIMAGE_LAYOUT,
+            miximage_cache_signature,
+            normalize_miximage_layout,
+            render_miximage_from_dir,
+            resolve_miximage_support_files,
+        )
+        from server.ss_client import parse_ss_jeu_to_metadata
+
+        # 1) 验证多碟 disc_index 解析，及“有分碟编号时过滤无编号汇总重复项”
+        jeu = {
+            "id": "22054",
+            "noms": [{"region": "us", "text": "Shadow Hearts : Covenant"}],
+            "medias": [
+                {"type": "support-2D", "region": "us", "format": "png", "url": "https://example.com/mediaJeu.php?media=support-2D(us)"},
+                {"type": "support-2D", "region": "us", "format": "png", "url": "https://example.com/mediaJeu.php?media=support-2D(us)[2]"},
+                {"type": "support-2D", "region": "us", "format": "png", "url": "https://example.com/mediaJeu.php?media=support-2D(us)[1]"},
+                {"type": "support-2D", "region": "jp", "format": "png", "url": "https://example.com/mediaJeu.php?media=support-2D(jp)[1]"},
+                {"type": "support-2D", "region": "jp", "format": "png", "url": "https://example.com/mediaJeu.php?media=support-2D(jp)[2]"},
+            ],
+        }
+        parsed = parse_ss_jeu_to_metadata(jeu, "ps2")
+        us_sup = [it for it in parsed["media_inventory"] if it["type"] == "support" and it["region"] == "us"]
+        jp_sup = [it for it in parsed["media_inventory"] if it["type"] == "support" and it["region"] == "jp"]
+        self.assertEqual([(it["filename"], it.get("disc_index")) for it in us_sup], [("support_us.png", 1), ("support_us_2.png", 2)])
+        self.assertEqual([(it["filename"], it.get("disc_index")) for it in jp_sup], [("support_jp.png", 1), ("support_jp_2.png", 2)])
+
+        def _disc_png(color: tuple[int, int, int, int]) -> bytes:
+            im = Image.new("RGBA", (200, 200), (0, 0, 0, 0))
+            dr = ImageDraw.Draw(im)
+            dr.ellipse((8, 8, 192, 192), fill=color)
+            b = io.BytesIO()
+            im.save(b, format="PNG")
+            return b.getvalue()
+
+        d1_bytes = _disc_png((220, 40, 40, 255))
+        d2_bytes = _disc_png((40, 180, 60, 255))
+        d3_bytes = _disc_png((40, 90, 220, 255))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            roms_root = tmp_path / "ROMs"
+            data_root = tmp_path / "RetroGameLib"
+            (roms_root / "ps2").mkdir(parents=True)
+            httpd, ctx = create_server("127.0.0.1", 0, roms_root=roms_root, data_root=data_root)
+            threading.Thread(target=httpd.serve_forever, daemon=True).start()
+            base_url = f"http://127.0.0.1:{httpd.server_address[1]}"
+            try:
+                gdir = ctx.paths.media_dir / "ps2" / "22131"
+                gdir.mkdir(parents=True, exist_ok=True)
+                (gdir / "support_jp.png").write_bytes(d1_bytes)
+                meta_obj = {
+                    "id": "22131",
+                    "platform_id": "ps2",
+                    "titles": {"jp": "Xenosaga III"},
+                    "regions_available": ["jp"],
+                    "media_inventory": [
+                        {"type": "support", "raw_type": "support-2D", "region": "jp", "disc_index": 1, "format": "png", "filename": "support_jp.png", "downloaded": True},
+                        {"type": "support", "raw_type": "support-2D", "region": "jp", "disc_index": 2, "format": "png", "filename": "support_jp_2.png", "downloaded": True},
+                        {"type": "support", "raw_type": "support-2D", "region": "jp", "disc_index": 3, "format": "png", "filename": "support_jp_3.png", "downloaded": True},
+                    ],
+                }
+                (gdir / "metadata.json").write_text(json.dumps(meta_obj), encoding="utf-8")
+
+                single_layout = normalize_miximage_layout(DEFAULT_MIXIMAGE_LAYOUT)
+                for k in ("screenshot", "box", "wheel"):
+                    single_layout["layers"][k]["visible"] = False
+                single_layout["layers"]["support"].update({"anchor": "top-left", "x": 0, "y": 0, "max_w": 200, "max_h": 200, "shadow_alpha": 0})
+                sig_single = miximage_cache_signature(ctx.paths, "ps2", "22131", "jp", explicit_layout=single_layout)
+                im_single = render_miximage_from_dir(gdir, "jp", layout=single_layout, platform_id="ps2", paths=ctx.paths)
+                self.assertIsNotNone(im_single)
+                bbox_single = im_single.getbbox()
+                self.assertIsNotNone(bbox_single)
+                self.assertLessEqual(bbox_single[2] - bbox_single[0], 205)
+
+                # 补入第 2/3 碟后：v2 缓存签名必须失效并自动横向堆叠
+                (gdir / "support_jp_2.png").write_bytes(d2_bytes)
+                (gdir / "support_jp_3.png").write_bytes(d3_bytes)
+                sig_stack = miximage_cache_signature(ctx.paths, "ps2", "22131", "jp", explicit_layout=single_layout)
+                self.assertNotEqual(sig_single, sig_stack)
+                sup_files = resolve_miximage_support_files(gdir, "jp")
+                self.assertEqual([p.name for p in sup_files], ["support_jp.png", "support_jp_2.png", "support_jp_3.png"])
+
+                im_stack = render_miximage_from_dir(gdir, "jp", layout=single_layout, platform_id="ps2", paths=ctx.paths)
+                self.assertIsNotNone(im_stack)
+                bbox_stack = im_stack.getbbox()
+                self.assertIsNotNone(bbox_stack)
+                stack_w = bbox_stack[2] - bbox_stack[0]
+                self.assertGreater(stack_w, 280)
+                self.assertLessEqual(stack_w, 425)
+
+                # stack_mode = "single" 时应强制只显示第 1 张
+                forced_single = normalize_miximage_layout(single_layout)
+                forced_single["layers"]["support"]["stack_mode"] = "single"
+                im_forced = render_miximage_from_dir(gdir, "jp", layout=forced_single, platform_id="ps2", paths=ctx.paths)
+                bbox_forced = im_forced.getbbox()
+                self.assertLessEqual(bbox_forced[2] - bbox_forced[0], 205)
+
+                # 3) 验证 sample-assets 返回 support_list / disc_count 与 preview 支持多碟 custom_images_b64 列表
+                sa_res = json.loads(
+                    urllib.request.urlopen(f"{base_url}/api/v2/miximages/sample-assets?platform_id=ps2&ss_game_id=22131&region=jp").read()
+                )
+                self.assertTrue(sa_res["ok"])
+                self.assertEqual(len(sa_res["support_list"]), 3)
+                self.assertEqual(sa_res["source_info"]["support"]["disc_count"], 3)
+
+                b64_list = ["data:image/png;base64," + base64.b64encode(raw).decode("ascii") for raw in (d1_bytes, d2_bytes)]
+                prev_req = urllib.request.Request(
+                    f"{base_url}/api/v2/miximages/preview",
+                    data=json.dumps({
+                        "platform_id": "",
+                        "ss_game_id": "",
+                        "region": "jp",
+                        "layout": single_layout,
+                        "custom_images_b64": {"support": b64_list},
+                    }).encode("utf-8"),
+                    method="POST",
+                    headers={"Content-Type": "application/json"},
+                )
+                prev_res = json.loads(urllib.request.urlopen(prev_req).read())
+                self.assertTrue(prev_res["ok"])
+                self.assertTrue(prev_res["data_url"].startswith("data:image/webp;base64,"))
+                self.assertGreater(prev_res["layer_boxes"]["support"]["w"], 240)
+            finally:
+                httpd.shutdown()
+                httpd.server_close()
+
+    def test_multidisc_encoded_index_and_rom_disc_count_filter(self) -> None:
+        from server.ss_client import parse_ss_jeu_to_metadata
+
+        jeu = {
+            "id": "19260",
+            "noms": [{"region": "ss", "text": "Metal Gear Solid"}],
+            "roms": [
+                {"romfilename": "Metal Gear Solid (USA) (Disc 1).chd"},
+                {"romfilename": "Metal Gear Solid (USA) (Disc 2).chd"},
+            ],
+            "medias": [
+                {"type": "support-2D", "region": "jp", "format": "png", "url": "https://example.com/mediaJeu.php?media=support-2D%28jp%29%5B1%5D"},
+                {"type": "support-2D", "region": "jp", "format": "png", "url": "https://example.com/mediaJeu.php?media=support-2D%28jp%29%5B2%5D"},
+                {"type": "support-2D", "region": "jp", "format": "png", "url": "https://example.com/mediaJeu.php?media=support-2D%28jp%29%5B3%5D"},
+            ],
+        }
+        parsed = parse_ss_jeu_to_metadata(jeu, "psx")
+        support = [it for it in parsed["media_inventory"] if it["type"] == "support"]
+        self.assertEqual(parsed.get("disc_count"), 2)
+        self.assertEqual([it.get("disc_index") for it in support], [1, 2])
+        self.assertEqual([it["filename"] for it in support], ["support_jp.png", "support_jp_2.png"])
+
+    def test_miximage_three_tier_hierarchy_and_full_platform_samples(self) -> None:
+        from server.miximage import (
+            DEFAULT_MIXIMAGE_LAYOUT,
+            apply_miximage_config_patch,
+            miximage_cache_signature,
+            normalize_miximage_layout,
+            resolve_miximage_recipe,
+        )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            roms_root = tmp_path / "ROMs"
+            data_root = tmp_path / "RetroGameLib"
+            (roms_root / "famicom").mkdir(parents=True)
+            (roms_root / "ps2").mkdir(parents=True)
+            httpd, ctx = create_server("127.0.0.1", 0, roms_root=roms_root, data_root=data_root)
+            threading.Thread(target=httpd.serve_forever, daemon=True).start()
+            base_url = f"http://127.0.0.1:{httpd.server_address[1]}"
+            try:
+                for gid, title in (("101", "FC One"), ("102", "FC Two")):
+                    gd = ctx.paths.media_dir / "famicom" / gid
+                    _make_png(gd / "screenshot_jp.png", (256, 240), (30, 80, 180, 255))
+                    atomic_write_json(gd / "metadata.json", {
+                        "id": gid,
+                        "platform_id": "famicom",
+                        "titles": {"zh": title},
+                        "regions_available": ["jp"],
+                        "media_inventory": [{"type": "screenshot", "region": "jp", "filename": "screenshot_jp.png", "downloaded": True}],
+                    })
+
+                ps2_dir = ctx.paths.media_dir / "ps2" / "22001"
+                _make_png(ps2_dir / "screenshot_jp.png", (640, 480), (40, 140, 200, 255))
+                _make_png(ps2_dir / "box3d_jp.png", (300, 420), (190, 60, 60, 255))
+                atomic_write_json(ps2_dir / "metadata.json", {
+                    "id": "22001",
+                    "platform_id": "ps2",
+                    "titles": {"zh": "PS2 Sample"},
+                    "regions_available": ["jp"],
+                    "default_region": "jp",
+                    "media_inventory": [
+                        {"type": "screenshot", "region": "jp", "filename": "screenshot_jp.png", "downloaded": True},
+                        {"type": "box3d", "region": "jp", "filename": "box3d_jp.png", "downloaded": True},
+                    ],
+                })
+
+                # 1) 全平台清单不应因 limit=1 被截断
+                lim_res = json.loads(urllib.request.urlopen(f"{base_url}/api/v2/miximages/samples?limit=1").read())
+                self.assertTrue(lim_res["ok"])
+                self.assertEqual(len(lim_res["items"]), 1)
+                plat_ids = [p["id"] for p in lim_res["platforms"]]
+                self.assertIn("famicom", plat_ids)
+                self.assertIn("ps2", plat_ids)
+
+                # 按平台过滤应能精确拿回 ps2 样本
+                ps2_res = json.loads(urllib.request.urlopen(f"{base_url}/api/v2/miximages/samples?platform=ps2&limit=50").read())
+                self.assertEqual(len(ps2_res["items"]), 1)
+                self.assertEqual(ps2_res["items"][0]["ss_game_id"], "22001")
+
+                # 2) 全局 -> 平台 -> 游戏三级叠加与稀疏差异存储
+                plat_lay = normalize_miximage_layout(DEFAULT_MIXIMAGE_LAYOUT)
+                plat_lay["layers"]["box"]["x"] = 66
+                apply_miximage_config_patch(ctx.paths, {"platform_layout_diffs": {"ps2": plat_lay}})
+                sig_before = miximage_cache_signature(ctx.paths, "ps2", "22001", "jp")
+
+                game_lay = normalize_miximage_layout(plat_lay)
+                game_lay["layers"]["screenshot"]["x"] = 123
+                pref_req = urllib.request.Request(
+                    f"{base_url}/api/v2/miximages/preferences",
+                    data=json.dumps({
+                        "platform_id": "ps2",
+                        "ss_game_id": "22001",
+                        "default_region": "jp",
+                        "layer_regions": {},
+                        "game_layout": game_lay,
+                        "build": True,
+                        "force": True,
+                    }).encode("utf-8"),
+                    method="POST",
+                    headers={"Content-Type": "application/json"},
+                )
+                pref_res = json.loads(urllib.request.urlopen(pref_req).read())
+                self.assertTrue(pref_res["ok"])
+                self.assertTrue(pref_res["has_game_layout"])
+                self.assertTrue(pref_res["built"])
+                # 仅应持久化差异字段 screenshot.x=123
+                self.assertEqual(pref_res["game_layout"], {"layers": {"screenshot": {"x": 123}}})
+
+                sig_after = miximage_cache_signature(ctx.paths, "ps2", "22001", "jp")
+                self.assertNotEqual(sig_before, sig_after)
+
+                recipe = resolve_miximage_recipe(ctx.paths, "ps2", "22001", "jp")
+                self.assertEqual(recipe["layout"]["layers"]["box"]["x"], 66)
+                self.assertEqual(recipe["layout"]["layers"]["screenshot"]["x"], 123)
+                self.assertTrue(recipe["matched"]["applied_game_layout"])
+
+                # preview 支持 active_game_layout=False 临时对比上一级（平台层）
+                prev_parent_req = urllib.request.Request(
+                    f"{base_url}/api/v2/miximages/preview",
+                    data=json.dumps({
+                        "platform_id": "ps2",
+                        "ss_game_id": "22001",
+                        "region": "jp",
+                        "active_game_layout": False,
+                    }).encode("utf-8"),
+                    method="POST",
+                    headers={"Content-Type": "application/json"},
+                )
+                prev_parent = json.loads(urllib.request.urlopen(prev_parent_req).read())
+                self.assertEqual(prev_parent["layout"]["layers"]["box"]["x"], 66)
+                self.assertNotEqual(prev_parent["layout"]["layers"]["screenshot"]["x"], 123)
+
+                # game_layout=null 清除游戏级覆盖
+                clear_req = urllib.request.Request(
+                    f"{base_url}/api/v2/miximages/preferences",
+                    data=json.dumps({
+                        "platform_id": "ps2",
+                        "ss_game_id": "22001",
+                        "default_region": "jp",
+                        "layer_regions": {},
+                        "game_layout": None,
+                        "build": True,
+                    }).encode("utf-8"),
+                    method="POST",
+                    headers={"Content-Type": "application/json"},
+                )
+                clear_res = json.loads(urllib.request.urlopen(clear_req).read())
+                self.assertTrue(clear_res["ok"])
+                self.assertFalse(clear_res["has_game_layout"])
+                self.assertIsNone(clear_res["game_layout"])
+            finally:
+                httpd.shutdown()
+                httpd.server_close()
+
+    def test_miximage_align_platform_region_presets_and_media_regions(self) -> None:
+        from io import BytesIO
+        from PIL import Image
+        from server.miximage import (
+            DEFAULT_MIXIMAGE_LAYOUT,
+            apply_miximage_config_patch,
+            normalize_miximage_layout,
+            render_miximage_from_images_with_boxes,
+            resolve_miximage_recipe,
+        )
+
+        # 1) 验证 align_x / align_y 与 region_x / region_y / region_w / region_h 盒模型数学
+        lay = normalize_miximage_layout(DEFAULT_MIXIMAGE_LAYOUT)
+        lay["layers"]["screenshot"]["visible"] = False
+        lay["layers"]["support"]["visible"] = False
+        lay["layers"]["wheel"]["visible"] = False
+        lay["layers"]["box"] = {
+            **lay["layers"]["box"],
+            "visible": True,
+            "anchor": "top-left",
+            "x": 100,
+            "y": 50,
+            "max_w": 400,
+            "max_h": 400,
+            "align_x": "right",
+            "align_y": "bottom",
+            "shadow_alpha": 0,
+            "border_width": 0,
+        }
+        wide_box = Image.new("RGBA", (200, 100), (220, 80, 60, 255))
+        _, boxes = render_miximage_from_images_with_boxes({"box": wide_box}, lay)
+        b_info = boxes["box"]
+        self.assertEqual((b_info["region_x"], b_info["region_y"], b_info["region_w"], b_info["region_h"]), (100, 50, 400, 400))
+        self.assertEqual((b_info["w"], b_info["h"]), (400, 200))
+        # align_x=right (100 + 400 - 400 = 100), align_y=bottom (50 + 400 - 200 = 250)
+        self.assertEqual((b_info["x"], b_info["y"]), (100, 250))
+
+        tall_box = Image.new("RGBA", (100, 200), (60, 140, 220, 255))
+        lay["layers"]["box"]["align_x"] = "left"
+        lay["layers"]["box"]["align_y"] = "top"
+        _, boxes_lt = render_miximage_from_images_with_boxes({"box": tall_box}, lay)
+        self.assertEqual((boxes_lt["box"]["w"], boxes_lt["box"]["h"]), (200, 400))
+        self.assertEqual((boxes_lt["box"]["x"], boxes_lt["box"]["y"]), (100, 50))
+
+        lay["layers"]["box"]["align_x"] = "right"
+        lay["layers"]["box"]["align_y"] = "middle"
+        _, boxes_rm = render_miximage_from_images_with_boxes({"box": tall_box}, lay)
+        self.assertEqual((boxes_rm["box"]["x"], boxes_rm["box"]["y"]), (300, 50))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            roms_root = tmp_path / "ROMs"
+            data_root = tmp_path / "RetroGameLib"
+            fc_dir = roms_root / "famicom"
+            fc_dir.mkdir(parents=True)
+            (fc_dir / "Region Test (JP).nes").write_bytes(b"NES\x1a" + b"\x05" * 64)
+
+            httpd, ctx = create_server("127.0.0.1", 0, roms_root=roms_root, data_root=data_root)
+            threading.Thread(target=httpd.serve_forever, daemon=True).start()
+            base_url = f"http://127.0.0.1:{httpd.server_address[1]}"
+            try:
+                gd = ctx.paths.media_dir / "famicom" / "33001"
+                _make_png(gd / "screenshot_wor.png", (256, 240), (30, 120, 220, 255))
+                _make_png(gd / "box3d_jp.png", (320, 220), (200, 60, 60, 255))
+                _make_png(gd / "box3d_us.png", (240, 340), (60, 190, 90, 255))
+                atomic_write_json(gd / "metadata.json", {
+                    "id": "33001",
+                    "platform_id": "famicom",
+                    "titles": {"zh": "双区测试", "en": "Region Test", "jp": "Region Test"},
+                    "regions_available": ["wor", "jp", "us"],
+                    "default_region": "jp",
+                    "media_inventory": [
+                        {"type": "screenshot", "region": "wor", "filename": "screenshot_wor.png", "downloaded": True},
+                        {"type": "box3d", "region": "jp", "filename": "box3d_jp.png", "downloaded": True},
+                        {"type": "box3d", "region": "us", "filename": "box3d_us.png", "downloaded": True},
+                    ],
+                })
+                scan_platform(ctx.paths, ctx.db, "famicom")
+                work_row = ctx.db.list_works("famicom")[0]
+                bind_req = urllib.request.Request(
+                    f"{base_url}/api/v2/works/{urllib.parse.quote(work_row['work_key'])}/bind",
+                    data=json.dumps({"ss_game_id": "33001"}).encode("utf-8"),
+                    method="POST",
+                    headers={"Content-Type": "application/json"},
+                )
+                bind_res = json.loads(urllib.request.urlopen(bind_req).read())
+                self.assertTrue(bind_res["ok"])
+
+                # 2) 配置 famicom、famicom:jp 与 famicom:us 三份差异，验证按 box 实际地区精确匹配
+                fc_def = normalize_miximage_layout(DEFAULT_MIXIMAGE_LAYOUT)
+                fc_def["layers"]["box"]["x"] = 20
+                fc_jp = normalize_miximage_layout(DEFAULT_MIXIMAGE_LAYOUT)
+                fc_jp["layers"]["box"]["x"] = 44
+                fc_jp["layers"]["box"]["align_x"] = "center"
+                fc_us = normalize_miximage_layout(DEFAULT_MIXIMAGE_LAYOUT)
+                fc_us["layers"]["box"]["x"] = 88
+                fc_us["layers"]["box"]["align_x"] = "right"
+                apply_miximage_config_patch(ctx.paths, {
+                    "platform_layout_diffs": {
+                        "famicom": fc_def,
+                        "famicom:jp": fc_jp,
+                        "famicom:us": fc_us,
+                    },
+                    "saved_presets": {"FC_TEST_PRESET": fc_us},
+                })
+
+                rec_jp = resolve_miximage_recipe(ctx.paths, "famicom", "33001", "jp")
+                self.assertEqual(rec_jp["matched"]["active_source_tier"], "platform_region")
+                self.assertEqual(rec_jp["matched"]["box_region"], "jp")
+                self.assertEqual(rec_jp["layout"]["layers"]["box"]["x"], 44)
+                self.assertEqual(rec_jp["layout"]["layers"]["box"]["align_x"], "center")
+
+                rec_us = resolve_miximage_recipe(ctx.paths, "famicom", "33001", "us")
+                self.assertEqual(rec_us["matched"]["active_source_tier"], "platform_region")
+                self.assertEqual(rec_us["matched"]["box_region"], "us")
+                self.assertEqual(rec_us["layout"]["layers"]["box"]["x"], 88)
+                self.assertEqual(rec_us["layout"]["layers"]["box"]["align_x"], "right")
+
+                # 跨区层混搭：主区 jp 但盒装指定 us，应命中 famicom:us
+                rec_mix = resolve_miximage_recipe(ctx.paths, "famicom", "33001", "jp", layer_regions={"box": "us"})
+                self.assertEqual(rec_mix["matched"]["box_region"], "us")
+                self.assertEqual(rec_mix["layout"]["layers"]["box"]["x"], 88)
+
+                # 3) 验证 saved_presets 读取与删除
+                cfg_get = json.loads(urllib.request.urlopen(f"{base_url}/api/v2/miximages/layout").read())
+                self.assertIn("FC_TEST_PRESET", cfg_get["config_v2"]["saved_presets"])
+                del_req = urllib.request.Request(
+                    f"{base_url}/api/v2/miximages/layout",
+                    data=json.dumps({"config_patch": {"saved_presets": {"FC_TEST_PRESET": None}}}).encode("utf-8"),
+                    method="POST",
+                    headers={"Content-Type": "application/json"},
+                )
+                del_res = json.loads(urllib.request.urlopen(del_req).read())
+                self.assertNotIn("FC_TEST_PRESET", del_res["config_v2"]["saved_presets"])
+
+                # 4) 验证列表页 works 接口返回 media_regions 且按区域切换 miximage_us.webp 可按需懒渲染
+                works_res = json.loads(urllib.request.urlopen(f"{base_url}/api/v2/platforms/famicom/works").read())
+                self.assertEqual(works_res["works"][0]["media_regions"], ["wor", "jp", "us"])
+                webp_bytes = urllib.request.urlopen(f"{base_url}/media/famicom/33001/miximage_us.webp").read()
+                im = Image.open(BytesIO(webp_bytes))
+                self.assertEqual(im.size, (960, 720))
+            finally:
+                httpd.shutdown()
+                httpd.server_close()
 
 
 if __name__ == "__main__":

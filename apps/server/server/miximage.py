@@ -6,12 +6,13 @@ import hashlib
 import io
 import json
 import os
+import re
 import tempfile
 import threading
 import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
-from PIL import Image, ImageChops, ImageDraw, ImageFilter
+from PIL import Image, ImageChops, ImageDraw, ImageEnhance, ImageFilter
 
 from server.config import (
     PLATFORM_CATALOG,
@@ -33,6 +34,11 @@ VALID_ANCHORS = (
 )
 VALID_CROP_MODES = ("off", "smart", "all")
 VALID_ASPECT_FITS = ("stretch", "crop", "letterbox")
+VALID_STACK_MODES = ("horizontal", "single")
+VALID_STACK_DIRECTIONS = ("rtl", "ltr")
+VALID_STACK_Z_ORDERS = ("disc1_top", "disc1_bottom")
+VALID_ALIGN_X = ("left", "center", "right")
+VALID_ALIGN_Y = ("top", "middle", "bottom")
 ASPECT_RATIOS: Dict[str, Optional[float]] = {
     "auto": None,
     "4:3": 4.0 / 3.0,
@@ -75,6 +81,8 @@ DEFAULT_MIXIMAGE_LAYOUT: Dict[str, Any] = {
             "y": 128,
             "max_w": 680,
             "max_h": 490,
+            "align_x": "center",
+            "align_y": "middle",
             "radius": 18,
             "border_width": 2,
             "border_alpha": 50,
@@ -98,6 +106,8 @@ DEFAULT_MIXIMAGE_LAYOUT: Dict[str, Any] = {
             "y": 32,
             "max_w": 360,
             "max_h": 440,
+            "align_x": "left",
+            "align_y": "bottom",
             "radius": 0,
             "border_width": 0,
             "border_alpha": 0,
@@ -116,11 +126,20 @@ DEFAULT_MIXIMAGE_LAYOUT: Dict[str, Any] = {
             "y": 24,
             "max_w": 235,
             "max_h": 215,
+            "align_x": "right",
+            "align_y": "bottom",
             "radius": 0,
             "border_width": 0,
             "border_alpha": 0,
             "border_color": "#ffffff",
             "mask_scale": 100,
+            "stack_mode": "horizontal",
+            "stack_direction": "rtl",
+            "stack_step_ratio": 38,
+            "stack_max_items": 4,
+            "stack_max_group_w": 420,
+            "stack_z_order": "disc1_top",
+            "stack_depth_dim": 10,
             "shadow_x": 4,
             "shadow_y": 12,
             "shadow_blur": 14,
@@ -134,6 +153,8 @@ DEFAULT_MIXIMAGE_LAYOUT: Dict[str, Any] = {
             "y": 22,
             "max_w": 520,
             "max_h": 155,
+            "align_x": "left",
+            "align_y": "top",
             "radius": 0,
             "border_width": 0,
             "border_alpha": 0,
@@ -217,17 +238,17 @@ def _build_default_profiles() -> Dict[str, Dict[str, Any]]:
 
     p5 = copy.deepcopy(DEFAULT_MIXIMAGE_LAYOUT)
     p5["layers"]["screenshot"].update({
-        "anchor": "middle-right", "x": 86, "y": 30, "max_w": 450, "max_h": 540,
+        "anchor": "middle-right", "x": 86, "y": 30, "max_w": 450, "max_h": 540, "align_x": "right", "align_y": "middle",
     })
     p5["layers"]["box"].update({"anchor": "bottom-left", "x": 52, "y": 34, "max_w": 335, "max_h": 430})
-    p5["layers"]["support"].update({"anchor": "bottom-center", "x": -18, "y": 28, "max_w": 195, "max_h": 185})
+    p5["layers"]["support"].update({"anchor": "bottom-center", "x": -18, "y": 28, "max_w": 195, "max_h": 185, "align_x": "center", "align_y": "bottom"})
     p5["layers"]["wheel"].update({"anchor": "top-left", "x": 44, "y": 22, "max_w": 460, "max_h": 145})
 
     p6 = copy.deepcopy(DEFAULT_MIXIMAGE_LAYOUT)
     p6["layers"]["screenshot"].update({"x": 0, "y": 134, "max_w": 750, "max_h": 520})
     p6["layers"]["box"].update({"x": 44, "y": 32, "max_w": 340, "max_h": 420})
     p6["layers"]["support"].update({"x": 72, "y": 26, "max_w": 220, "max_h": 200})
-    p6["layers"]["wheel"].update({"anchor": "top-center", "x": 0, "y": 18, "max_w": 560, "max_h": 150})
+    p6["layers"]["wheel"].update({"anchor": "top-center", "x": 0, "y": 18, "max_w": 560, "max_h": 150, "align_x": "center", "align_y": "top"})
 
     return {
         "console_4_3": p1,
@@ -292,6 +313,12 @@ def normalize_miximage_layout(raw: Optional[Dict[str, Any]]) -> Dict[str, Any]:
         d_cfg["y"] = _clamp_int(u.get("y"), d_cfg["y"], -ch, ch)
         d_cfg["max_w"] = _clamp_int(u.get("max_w"), d_cfg["max_w"], 24, cw)
         d_cfg["max_h"] = _clamp_int(u.get("max_h"), d_cfg["max_h"], 24, ch)
+        ax = str(u.get("align_x") or d_cfg.get("align_x") or "center").strip().lower()
+        if ax in VALID_ALIGN_X:
+            d_cfg["align_x"] = ax
+        ay = str(u.get("align_y") or d_cfg.get("align_y") or "middle").strip().lower()
+        if ay in VALID_ALIGN_Y:
+            d_cfg["align_y"] = ay
         d_cfg["radius"] = _clamp_int(u.get("radius"), d_cfg["radius"], 0, 120)
         d_cfg["border_width"] = _clamp_int(u.get("border_width"), d_cfg["border_width"], 0, 32)
         d_cfg["border_alpha"] = _clamp_int(u.get("border_alpha"), d_cfg["border_alpha"], 0, 255)
@@ -316,6 +343,20 @@ def normalize_miximage_layout(raw: Optional[Dict[str, Any]]) -> Dict[str, Any]:
             mp = str(u.get("mask_preset") or d_cfg["mask_preset"]).strip()
             if mp:
                 d_cfg["mask_preset"] = mp
+        elif layer_name == "support":
+            sm = str(u.get("stack_mode") or d_cfg["stack_mode"]).strip().lower()
+            if sm in VALID_STACK_MODES:
+                d_cfg["stack_mode"] = sm
+            sd = str(u.get("stack_direction") or d_cfg["stack_direction"]).strip().lower()
+            if sd in VALID_STACK_DIRECTIONS:
+                d_cfg["stack_direction"] = sd
+            sz = str(u.get("stack_z_order") or d_cfg["stack_z_order"]).strip().lower()
+            if sz in VALID_STACK_Z_ORDERS:
+                d_cfg["stack_z_order"] = sz
+            d_cfg["stack_step_ratio"] = _clamp_int(u.get("stack_step_ratio"), d_cfg["stack_step_ratio"], 15, 85)
+            d_cfg["stack_max_items"] = _clamp_int(u.get("stack_max_items"), d_cfg["stack_max_items"], 1, 8)
+            d_cfg["stack_max_group_w"] = _clamp_int(u.get("stack_max_group_w"), d_cfg["stack_max_group_w"], 80, cw)
+            d_cfg["stack_depth_dim"] = _clamp_int(u.get("stack_depth_dim"), d_cfg["stack_depth_dim"], 0, 40)
     return base
 
 
@@ -542,19 +583,49 @@ def _normalize_platform_aspects(raw: Any) -> Dict[str, str]:
     return out
 
 
+def normalize_platform_layout_key(raw_key: Any) -> str:
+    """规范化平台 / 平台+地区布局键：支持 `<pid>` 与 `<pid>:<region>`（如 `famicom:jp`）。"""
+    text = str(raw_key or "").strip().lower()
+    if not text:
+        return ""
+    if ":" in text:
+        pid, reg = text.split(":", 1)
+        pid = pid.strip()
+        reg = normalize_region(reg) if reg.strip() else ""
+        if pid in PLATFORM_CATALOG and reg and re.match(r"^[a-z0-9_-]{2,8}$", reg):
+            return f"{pid}:{reg}"
+        return ""
+    return text if text in PLATFORM_CATALOG else ""
+
+
+def _normalize_saved_presets(raw: Any) -> Dict[str, Dict[str, Any]]:
+    out: Dict[str, Dict[str, Any]] = {}
+    if not isinstance(raw, dict):
+        return out
+    for idx, (raw_name, val) in enumerate(raw.items()):
+        if idx >= 50:
+            break
+        name = str(raw_name or "").strip()[:60]
+        if not name or not isinstance(val, dict):
+            continue
+        out[name] = normalize_miximage_layout(val)
+    return out
+
+
 def _normalize_patch_map(
     raw: Any,
     base: Dict[str, Any],
     valid_keys: Optional[Tuple[str, ...]] = None,
     *,
     keep_empty: bool = False,
+    key_normalizer: Optional[Any] = None,
 ) -> Dict[str, Dict[str, Any]]:
     out: Dict[str, Dict[str, Any]] = {}
     if not isinstance(raw, dict):
         return out
     valid_set = set(valid_keys) if valid_keys else None
     for key, patch in raw.items():
-        clean = str(key or "").strip().lower()
+        clean = key_normalizer(key) if key_normalizer else str(key or "").strip().lower()
         if not clean or not isinstance(patch, dict):
             continue
         if valid_set is not None and clean not in valid_set:
@@ -590,6 +661,7 @@ def _empty_internal_config(base: Dict[str, Any]) -> Dict[str, Any]:
         "custom_profile_diffs": {},
         "platform_layout_diffs": {},
         "platform_aspects": {},
+        "saved_presets": {},
         "rules": copy.deepcopy(DEFAULT_LAYOUT_RULES),
         "traits": copy.deepcopy(DEFAULT_MIXIMAGE_TRAITS),
     }
@@ -606,9 +678,10 @@ def _internal_from_store(raw: Optional[Dict[str, Any]], base: Dict[str, Any]) ->
             raw.get("profile_diffs"), base, MIXIMAGE_PROFILE_ORDER, keep_empty=True
         )
         cfg["platform_layout_diffs"] = _normalize_patch_map(
-            raw.get("platform_layout_diffs"), base
+            raw.get("platform_layout_diffs"), base, key_normalizer=normalize_platform_layout_key
         )
         cfg["platform_aspects"] = _normalize_platform_aspects(raw.get("platform_aspects"))
+        cfg["saved_presets"] = _normalize_saved_presets(raw.get("saved_presets"))
         try:
             cfg["rules"] = normalize_miximage_rules(raw.get("rules"))
         except ValueError:
@@ -657,6 +730,9 @@ def _store_from_internal(cfg: Dict[str, Any]) -> Dict[str, Any]:
     aspects = cfg.get("platform_aspects") or {}
     if aspects:
         store["platform_aspects"] = copy.deepcopy(aspects)
+    saved_presets = cfg.get("saved_presets") or {}
+    if saved_presets:
+        store["saved_presets"] = copy.deepcopy(saved_presets)
     if cfg.get("rules") != DEFAULT_LAYOUT_RULES:
         store["rules"] = copy.deepcopy(cfg.get("rules"))
     if cfg.get("traits") != DEFAULT_MIXIMAGE_TRAITS:
@@ -720,6 +796,7 @@ def get_miximage_config_payload(paths: ServerPaths) -> Dict[str, Any]:
             for pid, pdiff in (cfg.get("platform_layout_diffs") or {}).items()
         },
         "platform_aspects": copy.deepcopy(cfg.get("platform_aspects") or {}),
+        "saved_presets": copy.deepcopy(cfg.get("saved_presets") or {}),
         "rules": copy.deepcopy(rules),
         "default_rules": copy.deepcopy(DEFAULT_LAYOUT_RULES),
         "rules_customized": rules != DEFAULT_LAYOUT_RULES,
@@ -848,8 +925,8 @@ def apply_miximage_config_patch(paths: ServerPaths, patch: Dict[str, Any]) -> Di
         if raw_platform_diffs is None or isinstance(raw_platform_diffs, dict):
             platform_diffs = dict(internal.get("platform_layout_diffs") or {})
             for pid, val in (raw_platform_diffs or {}).items():
-                clean = str(pid or "").strip().lower()
-                if not clean or clean not in PLATFORM_CATALOG:
+                clean = normalize_platform_layout_key(pid)
+                if not clean:
                     continue
                 if val is None:
                     platform_diffs.pop(clean, None)
@@ -864,6 +941,21 @@ def apply_miximage_config_patch(paths: ServerPaths, patch: Dict[str, Any]) -> Di
 
     if "platform_aspects" in patch:
         internal["platform_aspects"] = _normalize_platform_aspects(patch.get("platform_aspects"))
+    if "saved_presets" in patch:
+        raw_presets = patch.get("saved_presets")
+        if raw_presets is None:
+            internal["saved_presets"] = {}
+        elif isinstance(raw_presets, dict):
+            presets = dict(internal.get("saved_presets") or {})
+            for p_name, val in raw_presets.items():
+                clean_name = str(p_name or "").strip()[:60]
+                if not clean_name:
+                    continue
+                if val is None:
+                    presets.pop(clean_name, None)
+                elif isinstance(val, dict):
+                    presets[clean_name] = normalize_miximage_layout(val)
+            internal["saved_presets"] = _normalize_saved_presets(presets)
     if "rules" in patch:
         if patch.get("rules") is None:
             internal["rules"] = copy.deepcopy(DEFAULT_LAYOUT_RULES)
@@ -879,7 +971,7 @@ def apply_miximage_config_patch(paths: ServerPaths, patch: Dict[str, Any]) -> Di
         internal.get("custom_profile_diffs"), base, MIXIMAGE_PROFILE_ORDER, keep_empty=True
     )
     internal["platform_layout_diffs"] = _normalize_patch_map(
-        internal.get("platform_layout_diffs"), base
+        internal.get("platform_layout_diffs"), base, key_normalizer=normalize_platform_layout_key
     )
     save_server_config(paths, {
         "miximage_layout": base,
@@ -911,9 +1003,15 @@ def build_miximage_config_from_draft(
     platform_src = raw.get("platform_layout_diffs")
     if platform_src is None:
         platform_src = base_cfg.get("platform_layout_diffs")
-    cfg["platform_layout_diffs"] = _normalize_patch_map(platform_src, conversion_base)
+    cfg["platform_layout_diffs"] = _normalize_patch_map(
+        platform_src, conversion_base, key_normalizer=normalize_platform_layout_key
+    )
     aspects = raw.get("platform_aspects") if "platform_aspects" in raw else base_cfg.get("platform_aspects")
     cfg["platform_aspects"] = _normalize_platform_aspects(aspects)
+    if "saved_presets" in raw:
+        cfg["saved_presets"] = _normalize_saved_presets(raw.get("saved_presets"))
+    else:
+        cfg["saved_presets"] = copy.deepcopy(base_cfg.get("saved_presets") or {})
     rules_src = raw.get("rules") if "rules" in raw else base_cfg.get("rules")
     cfg["rules"] = normalize_miximage_rules(rules_src)
     traits_src = raw.get("traits") if "traits" in raw else base_cfg.get("traits")
@@ -1033,6 +1131,137 @@ def _pick_media_file_detailed(
     return None
 
 
+def _extract_filename_seq(fname: str) -> int:
+    stem = Path(str(fname or "")).stem
+    m = re.search(r"_(\d+)$", stem)
+    if m:
+        try:
+            return max(1, int(m.group(1)))
+        except ValueError:
+            return 1
+    return 1
+
+
+def _pick_support_files_detailed(
+    gdir: Path,
+    inventory: List[Dict],
+    candidates: List[str],
+    *,
+    requested_region: str = "",
+    disc_count: Optional[int] = None,
+) -> Optional[Dict[str, Any]]:
+    """按单区优先级收集 support 载体；同一最佳区域存在多碟时保留全部分碟（按碟号升序）。"""
+    by_reg: Dict[str, List[Tuple[int, int, Path]]] = {}
+    for inv_idx, item in enumerate(inventory):
+        if item.get("type") != "support" or not item.get("filename"):
+            continue
+        p = gdir / str(item["filename"])
+        if not (p.exists() and p.is_file() and p.stat().st_size > 0):
+            continue
+        reg = normalize_region(item.get("region"))
+        raw_disc = item.get("disc_index")
+        try:
+            disc_ord = int(raw_disc) if raw_disc is not None else _extract_filename_seq(p.name)
+        except (TypeError, ValueError):
+            disc_ord = _extract_filename_seq(p.name)
+        by_reg.setdefault(reg, []).append((disc_ord, inv_idx, p))
+
+    first_region = candidates[0] if candidates else ""
+    chosen_reg: Optional[str] = None
+    rank = 0
+    for r_idx, reg in enumerate(candidates):
+        if reg in by_reg:
+            chosen_reg = reg
+            rank = r_idx
+            break
+    if chosen_reg is None and by_reg:
+        chosen_reg = next(iter(by_reg.keys()))
+        rank = max(1, len(candidates))
+
+    if chosen_reg and chosen_reg in by_reg:
+        seen_paths: set[Path] = set()
+        seen_hashes: set[str] = set()
+        ordered_paths: List[Path] = []
+        for disc_ord, _, p in sorted(by_reg[chosen_reg], key=lambda t: (t[0], t[1])):
+            if p in seen_paths:
+                continue
+            if disc_count and disc_ord > disc_count:
+                continue
+            try:
+                digest = hashlib.sha256(p.read_bytes()).hexdigest()
+            except OSError:
+                digest = ""
+            if digest and digest in seen_hashes:
+                continue
+            seen_paths.add(p)
+            if digest:
+                seen_hashes.add(digest)
+            ordered_paths.append(p)
+        if ordered_paths:
+            return {
+                "path": ordered_paths[0],
+                "paths": ordered_paths,
+                "filename": ordered_paths[0].name,
+                "filenames": [p.name for p in ordered_paths],
+                "type": "support",
+                "region": chosen_reg,
+                "source": "inventory",
+                "fallback": rank > 0,
+                "requested_region": requested_region or first_region,
+            }
+
+    glob_by_reg: Dict[str, List[Tuple[int, str, Path]]] = {}
+    for p in sorted(gdir.glob("support_*")):
+        if p.is_file() and p.stat().st_size > 0 and not p.name.endswith(".part"):
+            parts = p.stem.split("_")
+            reg = normalize_region(parts[1]) if len(parts) >= 2 and parts[1] else (first_region or "wor")
+            glob_by_reg.setdefault(reg, []).append((_extract_filename_seq(p.name), p.name, p))
+    for r_idx, reg in enumerate(candidates):
+        if reg in glob_by_reg:
+            paths = [t[2] for t in sorted(glob_by_reg[reg], key=lambda t: (t[0], t[1]))]
+            return {
+                "path": paths[0],
+                "paths": paths,
+                "filename": paths[0].name,
+                "filenames": [p.name for p in paths],
+                "type": "support",
+                "region": reg,
+                "source": "glob",
+                "fallback": r_idx > 0,
+                "requested_region": requested_region or first_region,
+            }
+    if glob_by_reg:
+        reg, entries = next(iter(glob_by_reg.items()))
+        paths = [t[2] for t in sorted(entries, key=lambda t: (t[0], t[1]))]
+        return {
+            "path": paths[0],
+            "paths": paths,
+            "filename": paths[0].name,
+            "filenames": [p.name for p in paths],
+            "type": "support",
+            "region": reg,
+            "source": "glob",
+            "fallback": True,
+            "requested_region": requested_region or first_region,
+        }
+    return None
+
+
+def resolve_miximage_support_files(
+    gdir: Path,
+    region: str = "wor",
+    layer_regions: Optional[Dict[str, str]] = None,
+) -> List[Path]:
+    """解析给定区域（及单层覆盖）下应参与渲染的 support 文件列表（单张或同区多碟）。"""
+    detailed = resolve_miximage_sources_detailed(gdir, region, layer_regions)
+    sup = detailed.get("support") or {}
+    paths = sup.get("paths") or []
+    if paths:
+        return list(paths)
+    p = sup.get("path")
+    return [p] if p else []
+
+
 def _pick_media_file(gdir: Path, inventory: List[Dict], mtype: str, candidates: List[str]) -> Optional[Path]:
     info = _pick_media_file_detailed(gdir, inventory, mtype, candidates)
     return info["path"] if info else None
@@ -1056,9 +1285,19 @@ def resolve_miximage_sources_detailed(
         candidates = media_region_candidates(requested)
         chosen: Optional[Dict[str, Any]] = None
         for type_rank, mtype in enumerate(MIXIMAGE_LAYER_SOURCE_TYPES[layer]):
-            info = _pick_media_file_detailed(
-                gdir, inv, mtype, candidates, requested_region=requested
-            )
+            if layer == "support":
+                raw_dc = meta.get("disc_count")
+                try:
+                    dc = max(1, int(raw_dc)) if raw_dc else None
+                except (TypeError, ValueError):
+                    dc = None
+                info = _pick_support_files_detailed(
+                    gdir, inv, candidates, requested_region=requested, disc_count=dc
+                )
+            else:
+                info = _pick_media_file_detailed(
+                    gdir, inv, mtype, candidates, requested_region=requested
+                )
             if info:
                 info = dict(info)
                 info.update({
@@ -1503,19 +1742,34 @@ def resolve_effective_layout_from_config(
     profile_override: Optional[str] = None,
     active_platform_layout: bool = True,
     apply_traits: bool = True,
+    box_region: str = "",
+    game_layout: Optional[Dict[str, Any]] = None,
+    active_game_layout: bool = True,
 ) -> Tuple[Dict[str, Any], Dict[str, Any]]:
-    """在给定配置与特征上解析生效布局；支持预览时强制指定 profile / 关闭平台覆盖。"""
+    """在给定配置与特征上解析生效布局；依次叠加 全局/规则 → 平台 → 平台+盒地区 → 游戏本作。"""
     pid = str(platform_id or "").strip().lower()
+    norm_box_reg = normalize_region(box_region) if str(box_region or "").strip() else ""
+    plat_reg_key = f"{pid}:{norm_box_reg}" if pid and norm_box_reg else ""
     matched = classify_features(pid, features, rules=cfg.get("rules"))
     base = normalize_miximage_layout(cfg.get("base_layout"))
     platform_diffs = cfg.get("platform_layout_diffs") or {}
     has_plat = pid in platform_diffs
+    has_plat_reg = bool(plat_reg_key and plat_reg_key in platform_diffs)
+    has_game = isinstance(game_layout, dict) and bool(game_layout)
+    matched["box_region"] = norm_box_reg
+    matched["platform_region_key"] = plat_reg_key
     matched["has_platform_layout"] = has_plat
+    matched["has_platform_region_layout"] = has_plat_reg
+    matched["has_game_layout"] = has_game
+    matched["applied_game_layout"] = False
+    matched["applied_platform_layout"] = False
+    matched["applied_platform_region_layout"] = False
     if explicit_layout is not None:
         eff = normalize_miximage_layout(explicit_layout)
         matched["applied_profile"] = None
         matched["profile_override"] = profile_override
         matched["applied_traits"] = {}
+        matched["active_source_tier"] = "custom"
         return eff, matched
 
     eff = base
@@ -1543,12 +1797,16 @@ def resolve_effective_layout_from_config(
             applied_traits["aspect"] = aspect
 
     platform_diff = platform_diffs.get(pid) if has_plat and active_platform_layout else None
+    plat_reg_diff = platform_diffs.get(plat_reg_key) if has_plat_reg and active_platform_layout else None
     platform_diff_sets_aspect = bool(
-        platform_diff and "screenshot" in (platform_diff.get("layers") or {})
-        and "aspect_mode" in ((platform_diff.get("layers") or {}).get("screenshot") or {})
+        (platform_diff and "screenshot" in (platform_diff.get("layers") or {})
+         and "aspect_mode" in ((platform_diff.get("layers") or {}).get("screenshot") or {}))
+        or (plat_reg_diff and "screenshot" in (plat_reg_diff.get("layers") or {})
+            and "aspect_mode" in ((plat_reg_diff.get("layers") or {}).get("screenshot") or {}))
     )
     if platform_diff:
         eff = merge_miximage_layout_patch(eff, platform_diff)
+        matched["applied_platform_layout"] = True
 
     plat_aspect = (cfg.get("platform_aspects") or {}).get(pid)
     if (
@@ -1559,9 +1817,27 @@ def resolve_effective_layout_from_config(
         eff["layers"]["screenshot"]["aspect_mode"] = plat_aspect
         applied_traits["platform_aspect"] = plat_aspect
 
+    if plat_reg_diff:
+        eff = merge_miximage_layout_patch(eff, plat_reg_diff)
+        matched["applied_platform_region_layout"] = True
+
+    if has_game and active_game_layout:
+        eff = merge_miximage_layout_patch(eff, game_layout)
+        matched["applied_game_layout"] = True
+
     matched["applied_profile"] = applied_profile
     matched["profile_override"] = proc_override
     matched["applied_traits"] = applied_traits
+    if matched["applied_game_layout"]:
+        matched["active_source_tier"] = "game"
+    elif matched["applied_platform_region_layout"]:
+        matched["active_source_tier"] = "platform_region"
+    elif matched["applied_platform_layout"]:
+        matched["active_source_tier"] = "platform"
+    elif applied_profile:
+        matched["active_source_tier"] = "profile"
+    else:
+        matched["active_source_tier"] = "base"
     return eff, matched
 
 
@@ -1702,17 +1978,88 @@ def _apply_screenshot_frame(
     return item
 
 
+def _compose_support_stack(src_items: List[Image.Image], cfg: Dict[str, Any]) -> Image.Image:
+    """将单张载体或同区多碟光盘横向叠放合成为统一尺寸的透明图层，兼容后续通用锚点、圆角与投影。"""
+    m_scale = max(0.60, min(1.60, float(cfg.get("mask_scale") or 100) / 100.0))
+    eff_max_w = max(24, int(round(int(cfg["max_w"]) * m_scale)))
+    eff_max_h = max(24, int(round(int(cfg["max_h"]) * m_scale)))
+
+    stack_mode = str(cfg.get("stack_mode") or "horizontal").strip().lower()
+    if len(src_items) <= 1 or stack_mode == "single":
+        return _fit_contain(src_items[0].convert("RGBA"), eff_max_w, eff_max_h)
+
+    max_items = _clamp_int(cfg.get("stack_max_items"), 4, 1, 8)
+    discs = src_items[:max_items]
+    n = len(discs)
+    if n <= 1:
+        return _fit_contain(discs[0].convert("RGBA"), eff_max_w, eff_max_h)
+
+    scaled = [_fit_contain(im.convert("RGBA"), eff_max_w, eff_max_h) for im in discs]
+    disc_w = max(im.width for im in scaled)
+    disc_h = max(im.height for im in scaled)
+
+    step_ratio = _clamp_int(cfg.get("stack_step_ratio"), 38, 15, 85) / 100.0
+    step_px = max(8, int(round(disc_w * step_ratio)))
+    max_group_w = max(eff_max_w, int(round(int(cfg.get("stack_max_group_w") or 420) * m_scale)))
+    if disc_w + (n - 1) * step_px > max_group_w:
+        min_step = max(8, int(round(disc_w * 0.16)))
+        step_px = max(min_step, (max_group_w - disc_w) // max(1, n - 1))
+
+    total_w = disc_w + (n - 1) * step_px
+    total_h = disc_h
+    group = Image.new("RGBA", (total_w, total_h), (0, 0, 0, 0))
+
+    direction = str(cfg.get("stack_direction") or "rtl").strip().lower()
+    z_order = str(cfg.get("stack_z_order") or "disc1_top").strip().lower()
+    depth_dim = _clamp_int(cfg.get("stack_depth_dim"), 10, 0, 40)
+
+    draw_indices = list(range(n - 1, -1, -1)) if z_order == "disc1_top" else list(range(0, n))
+    for draw_step, i in enumerate(draw_indices):
+        disc_im = scaled[i]
+        slot_x = (n - 1 - i) * step_px if direction == "rtl" else i * step_px
+        px = slot_x + (disc_w - disc_im.width) // 2
+        py = (disc_h - disc_im.height) // 2
+
+        depth_rank = i if z_order == "disc1_top" else (n - 1 - i)
+        if depth_dim > 0 and depth_rank > 0:
+            factor = max(0.55, 1.0 - (depth_dim / 100.0) * min(depth_rank, 3) / 2.0)
+            r, g, b, a = disc_im.split()
+            rgb = ImageEnhance.Brightness(Image.merge("RGB", (r, g, b))).enhance(factor)
+            nr, ng, nb = rgb.split()
+            disc_im = Image.merge("RGBA", (nr, ng, nb, a))
+
+        # 在叠压上层的盘片下方加极浅分隔边影，保证同色盘面边界清晰又不产生外扩黑块
+        if draw_step > 0:
+            alpha_ch = disc_im.getchannel("A")
+            inter_sh = Image.new("RGBA", disc_im.size, (0, 0, 0, 0))
+            sh_fill = Image.new("RGBA", disc_im.size, (0, 0, 0, 72))
+            inter_sh.paste(sh_fill, (0, 0), alpha_ch)
+            inter_sh = inter_sh.filter(ImageFilter.GaussianBlur(4))
+            sh_dx = -3 if direction == "rtl" else 3
+            sh_px = max(0, min(total_w - inter_sh.width, px + sh_dx))
+            sh_py = max(0, min(total_h - inter_sh.height, py + 2))
+            group.alpha_composite(inter_sh, (sh_px, sh_py))
+
+        group.alpha_composite(disc_im, (px, py))
+
+    return group
+
+
 def _fit_layer_item(
-    src: Image.Image,
+    src: Any,
     cfg: Dict[str, Any],
 ) -> Image.Image:
-    """非截图层的等比缩放、圆角与边框，供渲染与预览共用。"""
-    m_scale = max(0.60, min(1.60, float(cfg.get("mask_scale") or 100) / 100.0))
-    item = _fit_contain(
-        src.convert("RGBA"),
-        max(24, int(round(int(cfg["max_w"]) * m_scale))),
-        max(24, int(round(int(cfg["max_h"]) * m_scale))),
-    )
+    """非截图层的等比缩放、圆角与边框，供渲染与预览共用（支持多碟列表横向叠放）。"""
+    src_items = [x for x in src if x is not None] if isinstance(src, (list, tuple)) else ([src] if src is not None else [])
+    if len(src_items) > 1:
+        item = _compose_support_stack(src_items, cfg)
+    else:
+        m_scale = max(0.60, min(1.60, float(cfg.get("mask_scale") or 100) / 100.0))
+        item = _fit_contain(
+            src_items[0].convert("RGBA"),
+            max(24, int(round(int(cfg["max_w"]) * m_scale))),
+            max(24, int(round(int(cfg["max_h"]) * m_scale))),
+        )
     rad = int(cfg.get("radius") or 0)
     if rad > 0:
         item = _round_corners(item, rad)
@@ -1729,30 +2076,47 @@ def _fit_layer_item(
 
 
 def render_miximage_from_images_with_boxes(
-    images: Dict[str, Optional[Image.Image]],
+    images: Dict[str, Any],
     layout: Optional[Dict[str, Any]] = None,
     *,
     platform_id: str = "",
     paths: Optional[ServerPaths] = None,
 ) -> Tuple[Optional[Image.Image], Dict[str, Dict[str, Any]]]:
     """渲染并返回每层实际矩形（画布坐标），供前端画布与手柄严格对齐。"""
+    def _has_layer_img(val: Any) -> bool:
+        if isinstance(val, (list, tuple)):
+            return any(x is not None for x in val)
+        return val is not None
+
     boxes: Dict[str, Dict[str, Any]] = {}
     norm = normalize_miximage_layout(layout)
     layers_cfg = norm["layers"]
+    cw, ch = int(norm["canvas_width"]), int(norm["canvas_height"])
     for key in MIXIMAGE_LAYER_ORDER:
         cfg = layers_cfg[key]
+        m_scale = max(0.60, min(1.60, float(cfg.get("mask_scale") or 100) / 100.0))
+        reg_w = max(24, int(round(int(cfg["max_w"]) * m_scale)))
+        reg_h = max(24, int(round(int(cfg["max_h"]) * m_scale)))
+        rx, ry = compute_anchored_pos(
+            cw, ch, reg_w, reg_h, str(cfg["anchor"]), int(cfg["x"]), int(cfg["y"])
+        )
         boxes[key] = {
-            "x": 0,
-            "y": 0,
+            "x": int(rx),
+            "y": int(ry),
             "w": 0,
             "h": 0,
+            "region_x": int(rx),
+            "region_y": int(ry),
+            "region_w": int(reg_w),
+            "region_h": int(reg_h),
+            "align_x": str(cfg.get("align_x") or "center"),
+            "align_y": str(cfg.get("align_y") or "middle"),
             "z": int(cfg.get("z") or 1),
             "visible": bool(cfg.get("visible", True)),
-            "has_image": images.get(key) is not None,
+            "has_image": _has_layer_img(images.get(key)),
         }
-    if not any(images.get(k) is not None for k in MIXIMAGE_LAYER_ORDER):
+    if not any(_has_layer_img(images.get(k)) for k in MIXIMAGE_LAYER_ORDER):
         return None, boxes
-    cw, ch = int(norm["canvas_width"]), int(norm["canvas_height"])
     canvas = Image.new("RGBA", (cw, ch), (0, 0, 0, 0))
     ordered = sorted(
         MIXIMAGE_LAYER_ORDER,
@@ -1763,16 +2127,43 @@ def render_miximage_from_images_with_boxes(
         if not cfg.get("visible", True):
             continue
         src = images.get(key)
-        if src is None:
+        if not _has_layer_img(src):
             continue
         try:
             if key == "screenshot":
-                item = _apply_screenshot_frame(src, cfg, platform_id=platform_id, paths=paths)
+                shot_img = src[0] if isinstance(src, (list, tuple)) else src
+                item = _apply_screenshot_frame(shot_img, cfg, platform_id=platform_id, paths=paths)
             else:
                 item = _fit_layer_item(src, cfg)
-            px, py = compute_anchored_pos(
-                cw, ch, item.width, item.height, str(cfg["anchor"]), int(cfg["x"]), int(cfg["y"])
-            )
+            rx = boxes[key]["region_x"]
+            ry = boxes[key]["region_y"]
+            reg_w = boxes[key]["region_w"]
+            reg_h = boxes[key]["region_h"]
+            if key == "support" and isinstance(src, (list, tuple)) and len([x for x in src if x is not None]) > 1:
+                if item.width > reg_w or item.height > reg_h:
+                    reg_w = max(reg_w, item.width)
+                    reg_h = max(reg_h, item.height)
+                    rx, ry = compute_anchored_pos(
+                        cw, ch, reg_w, reg_h, str(cfg["anchor"]), int(cfg["x"]), int(cfg["y"])
+                    )
+                    boxes[key]["region_x"] = int(rx)
+                    boxes[key]["region_y"] = int(ry)
+                    boxes[key]["region_w"] = int(reg_w)
+                    boxes[key]["region_h"] = int(reg_h)
+            ax = str(cfg.get("align_x") or "center").strip().lower()
+            ay = str(cfg.get("align_y") or "middle").strip().lower()
+            if ax == "left":
+                px = rx
+            elif ax == "right":
+                px = rx + reg_w - item.width
+            else:
+                px = rx + (reg_w - item.width) // 2
+            if ay == "top":
+                py = ry
+            elif ay == "bottom":
+                py = ry + reg_h - item.height
+            else:
+                py = ry + (reg_h - item.height) // 2
             boxes[key].update({
                 "x": int(px),
                 "y": int(py),
@@ -1796,20 +2187,20 @@ def render_miximage_from_images_with_boxes(
 
 
 def render_miximage_from_images(
-    images: Dict[str, Optional[Image.Image]],
+    images: Dict[str, Any],
     layout: Optional[Dict[str, Any]] = None,
     *,
     platform_id: str = "",
     paths: Optional[ServerPaths] = None,
 ) -> Optional[Image.Image]:
-    """根据给定图层图片与布局配置渲染透明背景 Artbook miximage。"""
+    """根据给定图层图片与布局配置渲染透明背景 Artbook miximage（support 支持单图或多碟列表）。"""
     canvas, _ = render_miximage_from_images_with_boxes(
         images, layout, platform_id=platform_id, paths=paths
     )
     return canvas
 
 
-MIXIMAGE_CACHE_VERSION = 3
+MIXIMAGE_CACHE_VERSION = 5
 
 
 def _effective_layer_regions(meta: Dict[str, Any], layer_regions: Optional[Dict[str, str]]) -> Dict[str, str]:
@@ -1835,6 +2226,16 @@ def _bezel_dir_signature(paths: ServerPaths) -> List[Dict[str, Any]]:
     return out
 
 
+def _effective_game_layout(
+    meta: Dict[str, Any],
+    game_layout_override: Any = "__unset__",
+) -> Optional[Dict[str, Any]]:
+    raw = meta.get("miximage_layout") if game_layout_override == "__unset__" else game_layout_override
+    if isinstance(raw, dict) and raw:
+        return copy.deepcopy(raw)
+    return None
+
+
 def _miximage_signature_payload(
     paths: ServerPaths,
     platform_id: str,
@@ -1845,18 +2246,27 @@ def _miximage_signature_payload(
     box_front: Optional[Dict[str, Any]],
     config: Dict[str, Any],
     explicit_layout: Optional[Dict[str, Any]],
+    game_layout: Optional[Dict[str, Any]] = None,
+    box_region: str = "",
 ) -> Dict[str, Any]:
     source_states: Dict[str, Any] = {}
     for layer in MIXIMAGE_LAYER_ORDER:
         info = detailed.get(layer)
-        source_states[layer] = None if not info else {
+        if not info:
+            source_states[layer] = None
+            continue
+        state: Dict[str, Any] = {
             "file": file_signature(info.get("path")),
             "type": info.get("type"),
             "region": info.get("region"),
             "fallback": bool(info.get("fallback")),
             "type_fallback": bool(info.get("type_fallback")),
         }
-    return {
+        multi_paths = info.get("paths")
+        if isinstance(multi_paths, list) and len(multi_paths) > 1:
+            state["files"] = [file_signature(fp) for fp in multi_paths]
+        source_states[layer] = state
+    out: Dict[str, Any] = {
         "cache_version": MIXIMAGE_CACHE_VERSION,
         "platform_id": str(platform_id or "").strip().lower(),
         "ss_game_id": str(ss_game_id or ""),
@@ -1883,6 +2293,11 @@ def _miximage_signature_payload(
         },
         "bezels": _bezel_dir_signature(paths),
     }
+    if box_region:
+        out["box_region"] = box_region
+    if isinstance(game_layout, dict) and game_layout:
+        out["game_layout"] = game_layout
+    return out
 
 
 def _hash_payload(payload: Any) -> str:
@@ -1900,17 +2315,32 @@ def miximage_cache_signature(
     layer_regions: Optional[Dict[str, str]] = None,
     explicit_layout: Optional[Dict[str, Any]] = None,
     config: Optional[Dict[str, Any]] = None,
+    game_layout: Any = "__unset__",
 ) -> str:
-    """不含图片解码的廉价缓存签名：配置 + 选中源文件状态 + 遮罩文件状态。"""
+    """不含图片解码的廉价缓存签名：配置 + 选中源文件状态 + 盒地区 + 单游戏覆盖 + 遮罩文件状态。"""
     pid = str(platform_id or "").strip().lower()
     gdir = paths.media_dir / pid / str(ss_game_id)
     meta = read_json(gdir / "metadata.json", {}) or {}
     effective_regions = _effective_layer_regions(meta, layer_regions)
+    effective_game_layout = _effective_game_layout(meta, game_layout)
     detailed = resolve_miximage_sources_detailed(gdir, region, effective_regions)
     box_front = resolve_miximage_box_front_detailed(gdir, region, effective_regions)
+    box_reg = normalize_region(
+        (box_front or {}).get("region") or (detailed.get("box") or {}).get("region") or region
+    )
     cfg = config or get_miximage_config_internal(paths)
     payload = _miximage_signature_payload(
-        paths, pid, ss_game_id, region, effective_regions, detailed, box_front, cfg, explicit_layout
+        paths,
+        pid,
+        ss_game_id,
+        region,
+        effective_regions,
+        detailed,
+        box_front,
+        cfg,
+        explicit_layout,
+        effective_game_layout,
+        box_region=box_reg,
     )
     return _hash_payload(payload)
 
@@ -1951,7 +2381,7 @@ def _probe_source_features(
 def _public_source_info(info: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
     if not info:
         return None
-    return {
+    out: Dict[str, Any] = {
         "filename": info.get("filename") or "",
         "type": info.get("type") or "",
         "region": info.get("region") or "",
@@ -1962,6 +2392,11 @@ def _public_source_info(info: Optional[Dict[str, Any]]) -> Optional[Dict[str, An
         "layer_region_override": info.get("layer_region_override") or "",
         "source": info.get("source") or "",
     }
+    filenames = info.get("filenames")
+    if isinstance(filenames, list) and filenames:
+        out["filenames"] = list(filenames)
+        out["disc_count"] = len(filenames)
+    return out
 
 
 def resolve_miximage_recipe(
@@ -1976,6 +2411,8 @@ def resolve_miximage_recipe(
     profile_override: Optional[str] = None,
     active_platform_layout: bool = True,
     apply_traits: bool = True,
+    game_layout: Any = "__unset__",
+    active_game_layout: bool = True,
 ) -> Optional[Dict[str, Any]]:
     """统一解析 Miximage 素材、特征、命中规则、生效布局与缓存指纹。"""
     pid = str(platform_id or "").strip().lower()
@@ -1985,12 +2422,18 @@ def resolve_miximage_recipe(
         return None
     meta = read_json(gdir / "metadata.json", {}) or {}
     effective_regions = _effective_layer_regions(meta, layer_regions)
+    effective_game_layout = _effective_game_layout(meta, game_layout)
     detailed = resolve_miximage_sources_detailed(gdir, reg, effective_regions)
     box_front = resolve_miximage_box_front_detailed(gdir, reg, effective_regions)
+    box_reg = normalize_region(
+        (box_front or {}).get("region") or (detailed.get("box") or {}).get("region") or reg
+    )
     source_paths = {
         layer: (info.get("path") if info else None)
         for layer, info in detailed.items()
     }
+    sup_info = detailed.get("support") or {}
+    support_paths = list(sup_info.get("paths") or ([] if not source_paths.get("support") else [source_paths["support"]]))
     features = _probe_source_features(pid, source_paths, box_front.get("path") if box_front else None)
     cfg = config or get_miximage_config_internal(paths)
     layout, matched = resolve_effective_layout_from_config(
@@ -2001,9 +2444,22 @@ def resolve_miximage_recipe(
         profile_override=profile_override,
         active_platform_layout=active_platform_layout,
         apply_traits=apply_traits,
+        box_region=box_reg,
+        game_layout=effective_game_layout,
+        active_game_layout=active_game_layout,
     )
     signature_payload = _miximage_signature_payload(
-        paths, pid, ss_game_id, reg, effective_regions, detailed, box_front, cfg, explicit_layout
+        paths,
+        pid,
+        ss_game_id,
+        reg,
+        effective_regions,
+        detailed,
+        box_front,
+        cfg,
+        explicit_layout,
+        effective_game_layout if active_game_layout else None,
+        box_region=box_reg,
     )
     signature = _hash_payload(signature_payload)
     fingerprint = _hash_payload({
@@ -2016,11 +2472,14 @@ def resolve_miximage_recipe(
         "platform_id": pid,
         "ss_game_id": str(ss_game_id),
         "region": reg,
+        "box_region": box_reg,
         "gdir": gdir,
         "source_paths": source_paths,
+        "source_support_paths": support_paths,
         "sources": {layer: _public_source_info(info) for layer, info in detailed.items()},
         "box_front": _public_source_info(box_front),
         "layer_regions": effective_regions,
+        "game_layout": effective_game_layout,
         "features": features,
         "matched": matched,
         "layout": layout,
@@ -2037,9 +2496,11 @@ def recipe_public_view(recipe: Optional[Dict[str, Any]]) -> Optional[Dict[str, A
         "platform_id": recipe.get("platform_id") or "",
         "ss_game_id": recipe.get("ss_game_id") or "",
         "region": recipe.get("region") or "",
+        "box_region": recipe.get("box_region") or "",
         "sources": recipe.get("sources") or {},
         "box_front": recipe.get("box_front"),
         "layer_regions": recipe.get("layer_regions") or {},
+        "game_layout": recipe.get("game_layout"),
         "features": recipe.get("features") or {},
         "matched": recipe.get("matched") or {},
         "layout": recipe.get("layout") or {},
@@ -2048,9 +2509,37 @@ def recipe_public_view(recipe: Optional[Dict[str, Any]]) -> Optional[Dict[str, A
     }
 
 
-def _load_recipe_images(recipe: Dict[str, Any]) -> Dict[str, Optional[Image.Image]]:
-    loaded: Dict[str, Optional[Image.Image]] = {}
+def _close_loaded_images(images: Dict[str, Any]) -> None:
+    for val in images.values():
+        items = val if isinstance(val, (list, tuple)) else [val]
+        for im in items:
+            if im is not None:
+                try:
+                    im.close()
+                except Exception:
+                    pass
+
+
+def _load_recipe_images(recipe: Dict[str, Any]) -> Dict[str, Any]:
+    loaded: Dict[str, Any] = {}
     for layer, fp in (recipe.get("source_paths") or {}).items():
+        if layer == "support":
+            sup_paths = [p for p in (recipe.get("source_support_paths") or []) if p and p.exists()]
+            if not sup_paths and fp and fp.exists():
+                sup_paths = [fp]
+            sup_imgs: List[Image.Image] = []
+            for sp in sup_paths[:8]:
+                try:
+                    im = Image.open(sp)
+                    im.load()
+                    sup_imgs.append(im)
+                except Exception:
+                    pass
+            if len(sup_imgs) > 1:
+                loaded["support"] = sup_imgs
+            elif len(sup_imgs) == 1:
+                loaded["support"] = sup_imgs[0]
+            continue
         if fp and fp.exists():
             try:
                 im = Image.open(fp)
@@ -2074,12 +2563,7 @@ def render_miximage_recipe(
             paths=paths,
         )
     finally:
-        for im in images.values():
-            if im is not None:
-                try:
-                    im.close()
-                except Exception:
-                    pass
+        _close_loaded_images(images)
 
 
 def render_miximage_from_dir(
@@ -2108,9 +2592,24 @@ def render_miximage_from_dir(
     meta = read_json(gdir / "metadata.json", {}) or {}
     regions = _effective_layer_regions(meta, layer_regions)
     detailed = resolve_miximage_sources_detailed(gdir, region, regions)
-    loaded: Dict[str, Optional[Image.Image]] = {}
+    loaded: Dict[str, Any] = {}
     try:
         for layer, info in detailed.items():
+            if layer == "support" and info and info.get("paths"):
+                sup_imgs: List[Image.Image] = []
+                for sp in list(info["paths"])[:8]:
+                    if sp and sp.exists():
+                        try:
+                            im = Image.open(sp)
+                            im.load()
+                            sup_imgs.append(im)
+                        except Exception:
+                            pass
+                if len(sup_imgs) > 1:
+                    loaded["support"] = sup_imgs
+                elif len(sup_imgs) == 1:
+                    loaded["support"] = sup_imgs[0]
+                continue
             fp = info.get("path") if info else None
             if fp and fp.exists():
                 im = Image.open(fp)
@@ -2118,12 +2617,7 @@ def render_miximage_from_dir(
                 loaded[layer] = im
         return render_miximage_from_images(loaded, layout=layout or DEFAULT_MIXIMAGE_LAYOUT, platform_id=pid, paths=None)
     finally:
-        for im in loaded.values():
-            if im is not None:
-                try:
-                    im.close()
-                except Exception:
-                    pass
+        _close_loaded_images(loaded)
 
 
 def render_miximage_preview_result(
@@ -2133,19 +2627,21 @@ def render_miximage_preview_result(
     ss_game_id: str = "",
     region: str = "wor",
     layout: Optional[Dict[str, Any]] = None,
-    custom_images: Optional[Dict[str, Image.Image]] = None,
+    custom_images: Optional[Dict[str, Any]] = None,
     layer_regions: Optional[Dict[str, str]] = None,
     config: Optional[Dict[str, Any]] = None,
     profile_override: Optional[str] = None,
     active_platform_layout: bool = True,
     apply_traits: bool = True,
+    game_layout: Any = "__unset__",
+    active_game_layout: bool = True,
 ) -> Optional[Dict[str, Any]]:
     """内存中渲染预览，返回图片字节、每层矩形与解析诊断（不写磁盘缓存）。"""
     canvas: Optional[Image.Image] = None
     boxes: Dict[str, Dict[str, Any]] = {}
     recipe: Optional[Dict[str, Any]] = None
     effective_layout: Dict[str, Any] = normalize_miximage_layout(layout)
-    if custom_images:
+    if custom_images and not (platform_id and ss_game_id):
         canvas, boxes = render_miximage_from_images_with_boxes(
             custom_images,
             layout=layout or DEFAULT_MIXIMAGE_LAYOUT,
@@ -2164,10 +2660,33 @@ def render_miximage_preview_result(
             profile_override=profile_override,
             active_platform_layout=active_platform_layout,
             apply_traits=apply_traits,
+            game_layout=game_layout,
+            active_game_layout=active_game_layout,
         )
         if recipe:
             effective_layout = recipe["layout"]
-            canvas, boxes = render_miximage_recipe(recipe, paths)
+            if custom_images:
+                disk_images = _load_recipe_images(recipe)
+                try:
+                    merged = dict(disk_images)
+                    merged.update(custom_images)
+                    canvas, boxes = render_miximage_from_images_with_boxes(
+                        merged,
+                        layout=effective_layout,
+                        platform_id=str(recipe.get("platform_id") or ""),
+                        paths=paths,
+                    )
+                finally:
+                    _close_loaded_images(disk_images)
+            else:
+                canvas, boxes = render_miximage_recipe(recipe, paths)
+        elif custom_images:
+            canvas, boxes = render_miximage_from_images_with_boxes(
+                custom_images,
+                layout=layout or DEFAULT_MIXIMAGE_LAYOUT,
+                platform_id=platform_id,
+                paths=paths,
+            )
     if canvas is None:
         return None
     buf = io.BytesIO()
@@ -2482,7 +3001,11 @@ def preview_miximage_rule_changes(
                 if rid:
                     rule_counts[rid] = rule_counts.get(rid, 0) + 1
             current_layout, _current_matched = resolve_effective_layout_from_config(
-                current, pid, recipe["features"]
+                current,
+                pid,
+                recipe["features"],
+                box_region=str(recipe.get("box_region") or ""),
+                game_layout=recipe.get("game_layout"),
             )
             if current_layout != recipe["layout"]:
                 changed_count += 1
