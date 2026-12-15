@@ -3115,6 +3115,7 @@
   }
 
   function formatJobText(st) {
+    const kind = st?.kind || state.activeJob?.kind || "";
     const title = String(st?.title || "").trim();
     const stage = String(st?.stage || "").trim();
     const file = st?.filename ? mediaLabel(st.filename) : "";
@@ -3126,12 +3127,44 @@
     if (fileTotal > 0) count = `（${fileCur}/${fileTotal}）`;
     else if (total > 1 && total !== 100) count = `（${cur}/${total}）`;
     else if (total === 100) count = `（${Math.round((cur / Math.max(1, total)) * 100)}%）`;
-    const prefix = st?.state === "done" ? "已完成" : st?.state === "error" ? "失败" : st?.mode === "fill" ? "正在补全" : "正在刮削";
+    const prefix = st?.state === "done"
+      ? "已完成"
+      : st?.state === "cancelled"
+        ? "已停止"
+        : st?.state === "error"
+          ? "失败"
+          : kind === "rebuild_miximages"
+            ? "正在重建"
+            : kind === "scan"
+              ? "正在扫描"
+              : st?.mode === "fill"
+                ? "正在补全"
+                : "正在刮削";
     if (title) {
       const detail = [stage, file].filter(Boolean).join(" · ");
       return `${prefix} ${title}${detail ? ` · ${detail}` : ""}${count}`;
     }
     return `${st?.label || "处理中..."}${count}`;
+  }
+
+  function updateMixInlineJobProgress(st) {
+    const box = $("mix-job-inline");
+    if (!box) return;
+    const jobKind = st?.kind || state.activeJob?.kind || "";
+    if (!st || jobKind !== "rebuild_miximages") {
+      box.classList.add("hidden");
+      return;
+    }
+    const { cur, total, pct } = jobProgress(st);
+    box.classList.remove("hidden");
+    if ($("mix-job-text")) $("mix-job-text").textContent = formatJobText(st);
+    if ($("mix-job-pct")) $("mix-job-pct").textContent = `${cur} / ${total} (${pct}%)`;
+    if ($("mix-job-bar")) $("mix-job-bar").style.width = `${st.state === "done" ? 100 : st.state === "cancelled" ? 0 : pct}%`;
+    const logs = Array.isArray(st.logs) ? st.logs : [];
+    const lastLog = logs.length ? logs[logs.length - 1] : (st.label || "");
+    if ($("mix-job-log")) $("mix-job-log").textContent = lastLog || "";
+    const stopBtn = $("btn-mix-job-stop");
+    if (stopBtn) stopBtn.classList.toggle("hidden", st.state !== "running");
   }
 
   function jobProgress(st) {
@@ -3148,6 +3181,7 @@
     const { cur, total, pct } = jobProgress(st);
     $("job-banner-pct").textContent = `${cur} / ${total} (${pct}%)`;
     $("job-banner-bar").style.width = `${pct}%`;
+    updateMixInlineJobProgress(st);
   }
 
   function jobModeLabel(mode) {
@@ -3165,23 +3199,32 @@
     }
     if (meta.kind === "scrape_work") return `作品：${meta.title || meta.workKey || "-"}`;
     if (meta.kind === "scan") return `扫描：${meta.platformId || "全部平台"}`;
-    if (meta.kind === "rebuild_miximages") return `Miximage 重建：${meta.title || meta.platformId || "全部平台"}`;
+    if (meta.kind === "rebuild_miximages") {
+      return meta.platformId ? `平台：${meta.platformId.toUpperCase()} · Miximage 重建` : "全部平台 · Miximage 重建";
+    }
     return meta.label || "任务";
   }
 
   function jobReturnLabel(meta) {
+    if (meta?.kind === "rebuild_miximages") return "返回 Miximage 工作室";
     if (meta?.kind === "scrape_work" && meta.workKey) return "返回详情页";
     if (meta?.kind === "scrape_global") return "返回设置";
     if (meta?.kind === "scrape_platform") return "返回列表页";
     return "返回当前页";
   }
 
-  function updateJobSteps(stage, jobState) {
+  function updateJobSteps(stage, jobState, kind = "") {
     const s = String(stage || "");
     let active = 0;
-    if (/下载/.test(s)) active = 1;
-    else if (/写入|整理|合成|重建/.test(s)) active = 2;
-    else if (/完成/.test(s)) active = 3;
+    if (kind === "rebuild_miximages") {
+      if (/校验|准备/.test(s)) active = 1;
+      else if (/合成|重建|渲染/.test(s)) active = 2;
+      else if (/完成/.test(s)) active = 3;
+    } else {
+      if (/下载/.test(s)) active = 1;
+      else if (/写入|整理|合成|重建/.test(s)) active = 2;
+      else if (/完成/.test(s)) active = 3;
+    }
     document.querySelectorAll("#job-status-steps .job-step").forEach((el, idx) => {
       el.classList.toggle("done", jobState === "done" || idx < active);
       el.classList.toggle("active", jobState !== "done" && idx === active);
@@ -3192,6 +3235,7 @@
   function updateJobStatusModal(st) {
     const modal = $("job-status-modal");
     if (!modal || modal.classList.contains("hidden") || !st) return;
+    const kind = st.kind || state.activeJob?.kind || "";
     const { cur, total, pct } = jobProgress(st);
     $("job-status-text").textContent = formatJobText(st);
     $("job-status-bar").style.width = `${pct}%`;
@@ -3217,9 +3261,9 @@
     const stateEl = $("job-status-state");
     if (stateEl) {
       stateEl.className = `job-state-badge ${jobState}`;
-      stateEl.textContent = jobState === "done" ? "已完成" : jobState === "error" ? "失败" : "运行中";
+      stateEl.textContent = jobState === "done" ? "已完成" : jobState === "error" ? "失败" : st.state === "cancelled" ? "已停止" : "运行中";
     }
-    updateJobSteps(st.stage, jobState);
+    updateJobSteps(st.stage, jobState, kind);
     const logs = Array.isArray(st.logs) ? st.logs : [];
     const logsEl = $("job-status-logs");
     if (logs.length) {
@@ -3236,6 +3280,15 @@
       alert("当前没有可查看的任务");
       return;
     }
+    const isMix = job.kind === "rebuild_miximages";
+    if ($("job-fact-matched-label")) $("job-fact-matched-label").textContent = isMix ? "已合成" : "已匹配";
+    const stepLabels = isMix
+      ? ["扫描缓存", "校验指纹", "合成渲染", "重建完成"]
+      : ["匹配资料", "下载媒体", "整理媒体", "合成完成"];
+    stepLabels.forEach((txt, i) => {
+      const el = $(`job-step-${i}-text`);
+      if (el) el.textContent = txt;
+    });
     const modal = $("job-status-modal");
     modal.classList.remove("hidden");
     $("job-status-title").textContent = job.kind === "scrape_platform"
@@ -3244,7 +3297,7 @@
         ? "全局刮削任务"
         : job.kind === "scrape_work"
           ? "游戏刮削任务"
-          : job.kind === "rebuild_miximages"
+          : isMix
             ? "Miximage 重建任务"
             : "任务进度";
     $("job-status-origin").textContent = jobOriginText(job);
@@ -3257,7 +3310,7 @@
     $("job-status-file").textContent = "—";
     $("job-status-state").className = "job-state-badge running";
     $("job-status-state").textContent = "运行中";
-    updateJobSteps("", "running");
+    updateJobSteps("", "running", job.kind);
     if (job.status) updateJobStatusModal(job.status);
     else {
       $("job-status-text").textContent = "正在获取任务状态...";
@@ -3270,6 +3323,10 @@
   function goToJobPage() {
     const meta = state.activeJob || {};
     $("job-status-modal").classList.add("hidden");
+    if (meta.kind === "rebuild_miximages") {
+      if ($("mix-studio-modal")?.classList.contains("hidden")) openMixStudioModal();
+      return;
+    }
     if (meta.kind === "scrape_global") {
       return;
     }
@@ -6799,14 +6856,15 @@
       }
 
       await postMixConfigPatch(patch, msg);
+      markMixSaved();
       $("mix-save-popover")?.classList.add("hidden");
-      if (rebuild && selected !== "preset") {
-        await rebuildMiximagesForSelectedPlatform({ skipConfirm: true, platform: rebuildPid, force: true });
-      }
       if (s.platform_id && s.ss_game_id) {
         await loadMixSampleFromServer(s.platform_id, s.ss_game_id, s.region, mixStudio.layerRegions);
       }
       markMixSaved();
+      if (rebuild && selected !== "preset") {
+        rebuildMiximagesForSelectedPlatform({ skipConfirm: true, platform: rebuildPid, force: true, background: true });
+      }
       if (state.detailWork) openDetail(state.detailWork.work_key);
       else if (state.selectedWork) showStaticMiximageOrFallback();
     } catch (err) {
@@ -6879,9 +6937,10 @@
     }
     const btn = $("btn-mix-rebuild-only");
     if (btn) btn.disabled = true;
-    setMixStatus(`正在启动${label}的 Miximage 重制任务...`);
+    setMixStatus(`正在启动${label}的 Miximage 重制任务（后台执行，可随时关闭工作室）...`);
+    let jobRes;
     try {
-      const res = await api("/api/v2/miximages/rebuild", {
+      jobRes = await api("/api/v2/miximages/rebuild", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -6891,27 +6950,43 @@
           force: Boolean(options.force),
         }),
       });
-      if (!res.job) {
+      if (!jobRes.job) {
         throw new Error("服务端未返回重建任务");
       }
-      const st = await runTrackedJob(res.job.job_id, null, {
-        kind: "rebuild_miximages",
-        platformId: targetPid || "",
-        title: `Miximage 重建：${targetPid ? targetPid.toUpperCase() : "全部平台"}`,
-      });
+    } catch (err) {
+      if (btn) btn.disabled = false;
+      setMixStatus(`重制启动失败: ${err.message}`);
+      return;
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+
+    const trackPromise = runTrackedJob(jobRes.job.job_id, (st) => {
+      updateMixInlineJobProgress(st);
+    }, {
+      kind: "rebuild_miximages",
+      platformId: targetPid || "",
+      title: `Miximage 重建：${targetPid ? targetPid.toUpperCase() : "全部平台"}`,
+    }).then((st) => {
+      updateMixInlineJobProgress(st);
       if (st?.state === "cancelled") {
         setMixStatus(`${label} Miximage 重制已停止。`);
-        return;
+        setTimeout(() => { if (state.activeJob?.jobId === jobRes.job.job_id) $("mix-job-inline")?.classList.add("hidden"); }, 2500);
+        return st;
       }
       bumpCacheBust();
       if (state.detailWork) openDetail(state.detailWork.work_key);
       else if (state.selectedWork) showStaticMiximageOrFallback();
       const stats = st?.result || {};
       setMixStatus(`✅ ${label} Miximage 重制完成：成功 ${stats.rebuilt ?? "?"} 张，失败 ${stats.failed ?? 0} 张。`);
-    } catch (err) {
+      setTimeout(() => { if (state.activeJob?.jobId === jobRes.job.job_id) $("mix-job-inline")?.classList.add("hidden"); }, 3500);
+      return st;
+    }).catch((err) => {
       setMixStatus(`重制失败: ${err.message}`);
-    } finally {
-      if (btn) btn.disabled = false;
+    });
+
+    if (!options.background) {
+      await trackPromise;
     }
   }
 
@@ -6928,7 +7003,7 @@
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ clear_miximages: true, rebuild_miximages: false }),
       });
-      await rebuildMiximagesForSelectedPlatform({ skipConfirm: true, platform: targetPid, force: true });
+      await rebuildMiximagesForSelectedPlatform({ skipConfirm: true, platform: targetPid, force: true, background: true });
     } catch (err) {
       setMixStatus(`清理缓存重制失败: ${err.message}`);
     }
@@ -7042,6 +7117,7 @@
 
   async function openMixStudioModal() {
     $("mix-studio-modal").classList.remove("hidden");
+    $("mix-exit-overlay")?.classList.add("hidden");
     closeAllMixPopovers();
     mixStudio.rebuildPlatformPinned = false;
     mixStudio.savedSnapshot = "";
@@ -7105,6 +7181,11 @@
       renderMixInspector();
       refreshMixStudioViews();
       markMixSaved();
+      if (state.activeJob?.kind === "rebuild_miximages" && state.activeJob?.status) {
+        updateMixInlineJobProgress(state.activeJob.status);
+      } else {
+        $("mix-job-inline")?.classList.add("hidden");
+      }
     } catch (err) {
       setMixStatus(`初始化失败: ${err.message}`);
     }
@@ -7857,17 +7938,38 @@
   $("btn-ss-mgr-backfill").onclick = backfillAllSsArchives;
 
   // Miximage 调校工作室事件
-  const closeMixStudioModal = () => {
-    if (hasMixChanges() && !confirm("当前有未保存的 Miximage 修改，确定关闭工作室吗？")) return;
-    $("mix-studio-modal").classList.add("hidden");
+  let mixPendingExitAction = "close";
+  const performMixStudioExit = (action = "close") => {
+    $("mix-exit-overlay")?.classList.add("hidden");
+    closeAllMixPopovers();
+    if (action === "back") {
+      returnToSettingsFrom("mix-studio-modal");
+    } else {
+      $("mix-studio-modal").classList.add("hidden");
+    }
+  };
+  const attemptCloseMixStudio = (action = "close") => {
+    if (!hasMixChanges()) {
+      performMixStudioExit(action);
+      return;
+    }
+    mixPendingExitAction = action;
+    closeAllMixPopovers();
+    $("mix-exit-overlay")?.classList.remove("hidden");
   };
   $("btn-open-mix-studio").onclick = () => { closeSettings(); openMixStudioModal(); };
-  $("btn-back-mix-studio").onclick = () => {
-    if (hasMixChanges() && !confirm("当前有未保存的 Miximage 修改，确定返回设置吗？")) return;
-    returnToSettingsFrom("mix-studio-modal");
+  $("btn-back-mix-studio").onclick = () => attemptCloseMixStudio("back");
+  $("btn-close-mix-studio").onclick = () => attemptCloseMixStudio("close");
+  $("mix-studio-modal-backdrop").onclick = () => attemptCloseMixStudio("close");
+  $("btn-mix-exit-stay").onclick = () => $("mix-exit-overlay")?.classList.add("hidden");
+  $("btn-mix-exit-discard").onclick = () => performMixStudioExit(mixPendingExitAction);
+  $("btn-mix-exit-save").onclick = () => {
+    $("mix-exit-overlay")?.classList.add("hidden");
+    toggleMixPopover("mix-save-popover");
   };
-  $("btn-close-mix-studio").onclick = closeMixStudioModal;
-  $("mix-studio-modal-backdrop").onclick = closeMixStudioModal;
+  $("mix-exit-overlay").onclick = (ev) => {
+    if (ev.target === $("mix-exit-overlay")) $("mix-exit-overlay").classList.add("hidden");
+  };
   $("tab-mix-editor").onclick = () => switchMixTab("editor");
   $("tab-mix-real").onclick = () => switchMixTab("real");
   $("btn-mix-load-toggle").onclick = () => toggleMixPopover("mix-load-popover");
@@ -7910,8 +8012,7 @@
   $("mix-sample-region").onchange = () => {
     const s = mixStudio.currentSample;
     if (!s?.platform_id || !s?.ss_game_id) return;
-    syncMixLayerRegionsFromInputs();
-    loadMixSampleFromServer(s.platform_id, s.ss_game_id, $("mix-sample-region").value, mixStudio.layerRegions);
+    loadMixSampleFromServer(s.platform_id, s.ss_game_id, $("mix-sample-region").value);
   };
   $("mix-sample-search").oninput = () => {
     clearTimeout(mixStudio.searchTimer);
@@ -7955,9 +8056,14 @@
       ? `已切换重制范围为平台「${chosenPid.toUpperCase()}」`
       : "已切换重制范围为全部平台");
   };
-  $("btn-mix-rebuild-only").onclick = () => rebuildMiximagesForSelectedPlatform({ force: false });
-  $("btn-mix-rebuild-force").onclick = () => rebuildMiximagesForSelectedPlatform({ force: true });
+  $("btn-mix-rebuild-only").onclick = () => rebuildMiximagesForSelectedPlatform({ force: false, background: true });
+  $("btn-mix-rebuild-force").onclick = () => rebuildMiximagesForSelectedPlatform({ force: true, background: true });
   $("btn-mix-clear-rebuild").onclick = () => clearAndRebuildMiximages();
+  $("btn-mix-job-detail")?.addEventListener("click", openJobStatusModal);
+  $("btn-mix-job-stop")?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    cancelActiveJob();
+  });
   $("mix-platform-aspect-select").onchange = () => {
     const pid = getActiveMixPlatformId();
     if (!pid || !mixStudio.profilesCfg) return;
@@ -8310,6 +8416,21 @@
     if ($("mix-rules-modal") && !$("mix-rules-modal").classList.contains("hidden")) return;
     const editable = ["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName || "");
     if (editable) return;
+    if (e.key === "Escape") {
+      const exitOv = $("mix-exit-overlay");
+      if (exitOv && !exitOv.classList.contains("hidden")) {
+        exitOv.classList.add("hidden");
+        return;
+      }
+      const openPop = ["mix-load-popover", "mix-tools-popover", "mix-reset-popover", "mix-save-popover", "mix-regions-popover"]
+        .find((id) => $(id) && !$(id).classList.contains("hidden"));
+      if (openPop) {
+        $(openPop).classList.add("hidden");
+        return;
+      }
+      attemptCloseMixStudio("close");
+      return;
+    }
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") {
       e.preventDefault();
       if (e.shiftKey) redoMixEdit();

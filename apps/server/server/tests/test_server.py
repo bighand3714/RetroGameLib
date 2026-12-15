@@ -3133,6 +3133,23 @@ class RetroServerTests(unittest.TestCase):
                 webp_bytes = urllib.request.urlopen(f"{base_url}/media/famicom/33001/miximage_us.webp").read()
                 im = Image.open(BytesIO(webp_bytes))
                 self.assertEqual(im.size, (960, 720))
+
+                # 5) 若默认区 jp 曾保存 miximage_regions={"wheel": "jp"}，切换到非默认区 us 时 Logo 必须跟随切换到 wor/us
+                _make_png(gd / "wheel_jp.png", (300, 120), (240, 60, 60, 255))
+                _make_png(gd / "wheel_wor.png", (300, 120), (60, 200, 240, 255))
+                meta_z = read_json(gd / "metadata.json", {}) or {}
+                meta_z["default_region"] = "jp"
+                meta_z["miximage_regions"] = {"wheel": "jp"}
+                meta_z["media_inventory"].extend([
+                    {"type": "wheel", "region": "jp", "filename": "wheel_jp.png", "downloaded": True},
+                    {"type": "wheel", "region": "wor", "filename": "wheel_wor.png", "downloaded": True},
+                ])
+                atomic_write_json(gd / "metadata.json", meta_z)
+                rec_def_jp = resolve_miximage_recipe(ctx.paths, "famicom", "33001", "jp")
+                self.assertEqual(rec_def_jp["sources"]["wheel"]["filename"], "wheel_jp.png")
+                rec_sw_us = resolve_miximage_recipe(ctx.paths, "famicom", "33001", "us")
+                self.assertEqual(rec_sw_us["sources"]["wheel"]["filename"], "wheel_wor.png")
+                self.assertEqual(rec_sw_us["layer_regions"], {})
             finally:
                 httpd.shutdown()
                 httpd.server_close()

@@ -1004,16 +1004,16 @@
           <div class="job-facts">
             <div class="job-fact"><span>当前作品</span><b id="job-status-current-title">—</b></div>
             <div class="job-fact"><span>当前阶段</span><b id="job-status-stage">—</b></div>
-            <div class="job-fact"><span>已匹配</span><b id="job-status-matched">0</b></div>
+            <div class="job-fact"><span id="job-fact-matched-label">已匹配</span><b id="job-status-matched">0</b></div>
             <div class="job-fact"><span>当前文件</span><b id="job-status-file">—</b></div>
           </div>
           <span id="job-status-state" class="job-state-badge running">运行中</span>
         </div>
         <div id="job-status-steps" class="job-steps">
-          <div class="job-step" data-step="0"><span class="job-step-dot">1</span><span>匹配资料</span></div>
-          <div class="job-step" data-step="1"><span class="job-step-dot">2</span><span>下载媒体</span></div>
-          <div class="job-step" data-step="2"><span class="job-step-dot">3</span><span>整理媒体</span></div>
-          <div class="job-step" data-step="3"><span class="job-step-dot">4</span><span>合成完成</span></div>
+          <div class="job-step" data-step="0"><span class="job-step-dot">1</span><span id="job-step-0-text">匹配资料</span></div>
+          <div class="job-step" data-step="1"><span class="job-step-dot">2</span><span id="job-step-1-text">下载媒体</span></div>
+          <div class="job-step" data-step="2"><span class="job-step-dot">3</span><span id="job-step-2-text">整理媒体</span></div>
+          <div class="job-step" data-step="3"><span class="job-step-dot">4</span><span id="job-step-3-text">合成完成</span></div>
         </div>
         <div id="job-status-text" class="job-status-text">等待任务...</div>
         <div class="progress-track" style="margin-top:10px;">
@@ -1732,7 +1732,35 @@
               </details>
             </div>
 
+            <div id="mix-job-inline" class="mix-job-inline hidden">
+              <div class="mix-job-inline-top">
+                <span id="mix-job-text" class="mix-job-text">正在重建 Miximage...</span>
+                <span class="inline-row" style="gap:6px;flex-shrink:0;">
+                  <span id="mix-job-pct" class="muted" style="font-size:11px;">0%</span>
+                  <button id="btn-mix-job-detail" class="btn btn-ghost btn-sm" type="button" title="打开任务详情与完整实时日志">详情</button>
+                  <button id="btn-mix-job-stop" class="job-stop-btn" type="button" title="停止重建任务">停止</button>
+                </span>
+              </div>
+              <div class="progress-track" style="height:6px;">
+                <div id="mix-job-bar" class="progress-bar" style="width:0%"></div>
+              </div>
+              <div id="mix-job-log" class="mix-job-log muted"></div>
+            </div>
+
             <div id="mix-studio-status" class="audit-box mix-studio-status">就绪</div>
+          </div>
+        </div>
+        <div id="mix-exit-overlay" class="mix-exit-overlay hidden" role="alertdialog" aria-modal="true">
+          <div class="mix-exit-card">
+            <div style="font-weight:700;font-size:15px;color:var(--accent-2);margin-bottom:6px;">⚠️ 当前有未保存的 Miximage 修改</div>
+            <div class="muted" style="font-size:12px;line-height:1.5;margin-bottom:14px;">
+              当前画布、比例或遮罩调整尚未保存到服务端；直接退出不会写入配置文件。
+            </div>
+            <div class="inline-row" style="justify-content:flex-end;gap:8px;flex-wrap:wrap;">
+              <button id="btn-mix-exit-stay" class="btn btn-ghost btn-sm" type="button">继续编辑</button>
+              <button id="btn-mix-exit-save" class="btn btn-blue btn-sm" type="button">💾 去保存</button>
+              <button id="btn-mix-exit-discard" class="btn btn-danger btn-sm" type="button">放弃修改并退出</button>
+            </div>
           </div>
         </div>
       </div>

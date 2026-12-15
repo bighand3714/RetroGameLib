@@ -516,6 +516,30 @@ class ServerContext:
         with self.jobs_lock:
             self.jobs[job_id] = job
 
+        def _on_rebuild_progress(p: Dict[str, Any]) -> None:
+            cur = int(p.get("current") or 0)
+            tot = max(1, int(p.get("total") or 1))
+            lbl = str(p.get("label") or "")
+            item_ok = p.get("ok")
+            with self.jobs_lock:
+                j = self.jobs.get(job_id)
+                if j is not None:
+                    j["current"] = cur
+                    j["total"] = tot
+                    j["label"] = lbl
+                    if p.get("title"):
+                        j["title"] = str(p["title"])
+                    if p.get("filename") is not None:
+                        j["filename"] = str(p.get("filename") or "")
+                    j["stage"] = str(p.get("stage") or "合成 Miximage")
+                    j["matched"] = int(p.get("rebuilt") or 0)
+                    if lbl and (item_ok is False or cur <= 3 or cur == tot or cur % 5 == 0):
+                        logs = j.setdefault("logs", [])
+                        logs.append(f"[{cur}/{tot}] {lbl}")
+                        if len(logs) > 80:
+                            del logs[:len(logs) - 80]
+                    j["updated_at"] = time.time()
+
         def _worker() -> None:
             try:
                 with self.scan_lock:
@@ -526,13 +550,7 @@ class ServerContext:
                         force=force,
                         db=self.db,
                         should_stop=lambda: self.is_cancelled(job_id),
-                        progress_cb=lambda p: self._update_job(
-                            job_id,
-                            current=int(p.get("current") or 0),
-                            total=max(1, int(p.get("total") or 1)),
-                            label=str(p.get("label") or ""),
-                            stage=str(p.get("stage") or "重建 Miximage"),
-                        ),
+                        progress_cb=_on_rebuild_progress,
                     )
                 if self.is_cancelled(job_id) or res.get("cancelled"):
                     self._update_job(

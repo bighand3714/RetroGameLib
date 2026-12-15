@@ -2242,11 +2242,21 @@ def render_miximage_from_images(
     return canvas
 
 
-MIXIMAGE_CACHE_VERSION = 7
+MIXIMAGE_CACHE_VERSION = 8
 
 
-def _effective_layer_regions(meta: Dict[str, Any], layer_regions: Optional[Dict[str, str]]) -> Dict[str, str]:
-    raw = meta.get("miximage_regions") if layer_regions is None else layer_regions
+def _effective_layer_regions(
+    meta: Dict[str, Any],
+    layer_regions: Optional[Dict[str, str]],
+    target_region: Optional[str] = None,
+) -> Dict[str, str]:
+    if layer_regions is None:
+        raw_def = str(meta.get("default_region") or "").strip()
+        if raw_def and target_region and normalize_region(target_region) != normalize_region(raw_def):
+            return {}
+        raw = meta.get("miximage_regions")
+    else:
+        raw = layer_regions
     out: Dict[str, str] = {}
     if isinstance(raw, dict):
         for layer in MIXIMAGE_LAYER_ORDER:
@@ -2363,7 +2373,7 @@ def miximage_cache_signature(
     pid = str(platform_id or "").strip().lower()
     gdir = paths.media_dir / pid / str(ss_game_id)
     meta = read_json(gdir / "metadata.json", {}) or {}
-    effective_regions = _effective_layer_regions(meta, layer_regions)
+    effective_regions = _effective_layer_regions(meta, layer_regions, target_region=region)
     effective_game_layout = _effective_game_layout(meta, game_layout)
     detailed = resolve_miximage_sources_detailed(gdir, region, effective_regions)
     box_front = resolve_miximage_box_front_detailed(gdir, region, effective_regions)
@@ -2463,7 +2473,7 @@ def resolve_miximage_recipe(
     if not gdir.exists() or not gdir.is_dir():
         return None
     meta = read_json(gdir / "metadata.json", {}) or {}
-    effective_regions = _effective_layer_regions(meta, layer_regions)
+    effective_regions = _effective_layer_regions(meta, layer_regions, target_region=reg)
     effective_game_layout = _effective_game_layout(meta, game_layout)
     detailed = resolve_miximage_sources_detailed(gdir, reg, effective_regions)
     box_front = resolve_miximage_box_front_detailed(gdir, reg, effective_regions)
@@ -2632,7 +2642,7 @@ def render_miximage_from_dir(
         canvas, _ = render_miximage_recipe(recipe, paths)
         return canvas
     meta = read_json(gdir / "metadata.json", {}) or {}
-    regions = _effective_layer_regions(meta, layer_regions)
+    regions = _effective_layer_regions(meta, layer_regions, target_region=region)
     detailed = resolve_miximage_sources_detailed(gdir, region, regions)
     loaded: Dict[str, Any] = {}
     try:
@@ -2965,9 +2975,18 @@ def rebuild_existing_miximages(
         if should_stop and should_stop():
             cancelled = True
             break
+        game_title = f"#{ss_id}"
+        try:
+            meta = read_json(paths.media_dir / pid / ss_id / "metadata.json", {}) or {}
+            titles = meta.get("titles") if isinstance(meta.get("titles"), dict) else {}
+            game_title = str(titles.get("zh") or titles.get("en") or titles.get("jp") or f"#{ss_id}").strip()
+        except Exception:
+            pass
+        item_ok = False
         try:
             if ensure_miximage(paths, pid, ss_id, reg, force=force, layout=layout):
                 rebuilt += 1
+                item_ok = True
             else:
                 failed += 1
         except Exception:
@@ -2980,8 +2999,13 @@ def rebuild_existing_miximages(
                     "platform_id": pid,
                     "ss_game_id": ss_id,
                     "region": reg,
-                    "label": f"重建 {pid}/{ss_id} ({reg})",
-                    "stage": "重建 Miximage",
+                    "title": f"[{pid.upper()}] {game_title}",
+                    "filename": f"miximage_{reg}.webp",
+                    "rebuilt": rebuilt,
+                    "failed": failed,
+                    "ok": item_ok,
+                    "label": f"{'✅' if item_ok else '⚠️'} [{pid.upper()}] {game_title} ({reg})",
+                    "stage": "合成 Miximage",
                 })
             except Exception:
                 pass
