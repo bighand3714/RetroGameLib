@@ -47,6 +47,7 @@
   let globalSearchActive = -1;
   let activeReleaseDocs = [];
   let activeReleaseDocIndex = 0;
+  let docUploadMode = "file";
 
   function getToken() {
     return (localStorage.getItem("retro_api_token") || "").trim();
@@ -1682,6 +1683,122 @@
     $("release-docs-modal").classList.remove("hidden");
   }
 
+  function selectedDocRelease() {
+    const w = state.detailWork;
+    const releases = w?.releases || [];
+    const relId = $("doc-upload-release")?.value || "";
+    return releases.find((r) => r.id === relId) || releases[0] || null;
+  }
+
+  function syncDocUploadReleaseInfo() {
+    const rel = selectedDocRelease();
+    const docs = (rel?.documents || []).filter((doc) => String(doc.text || "").trim());
+    const info = $("doc-upload-existing");
+    if (info) {
+      info.textContent = docs.length
+        ? `当前 ROM 已有 ${docs.length} 份说明：${docs.map((doc) => doc.name || "说明文档").join("、")}`
+        : "当前 ROM 暂无汉化说明";
+    }
+    const viewBtn = $("btn-doc-view-existing");
+    if (viewBtn) {
+      viewBtn.disabled = !docs.length;
+      viewBtn.textContent = docs.length ? `👁 查看已有说明 (${docs.length})` : "👁 暂无已有说明";
+    }
+  }
+
+  function syncDocUploadModeUI() {
+    document.querySelectorAll("[data-doc-mode]").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.docMode === docUploadMode);
+    });
+    $("doc-pane-file")?.classList.toggle("hidden", docUploadMode !== "file");
+    $("doc-pane-text")?.classList.toggle("hidden", docUploadMode !== "text");
+  }
+
+  function openDocUploadModal() {
+    const w = state.detailWork;
+    if (!w) return;
+    const releases = w.releases || [];
+    if (!releases.length) {
+      alert("当前作品没有可关联的 ROM 文件");
+      return;
+    }
+    const sel = $("doc-upload-release");
+    if (sel) {
+      const targetId = state.selectedReleaseId && releases.some((r) => r.id === state.selectedReleaseId)
+        ? state.selectedReleaseId
+        : releases[0].id;
+      sel.innerHTML = releases.map((r) => `<option value="${escHtml(r.id)}">${escHtml(r.file_name || r.rel_path || r.id)}</option>`).join("");
+      sel.value = targetId;
+    }
+    $("doc-upload-file").value = "";
+    $("doc-upload-name").value = "";
+    $("doc-text-name").value = "汉化说明.txt";
+    $("doc-text-content").value = "";
+    $("doc-upload-msg").textContent = "";
+    docUploadMode = "file";
+    syncDocUploadModeUI();
+    syncDocUploadReleaseInfo();
+    $("doc-upload-modal").classList.remove("hidden");
+  }
+
+  function closeDocUploadModal() {
+    $("doc-upload-modal")?.classList.add("hidden");
+    $("doc-upload-msg").textContent = "";
+    $("doc-upload-file").value = "";
+  }
+
+  async function saveDocUpload() {
+    const w = state.detailWork;
+    if (!w) return;
+    const rel = selectedDocRelease();
+    if (!rel) return alert("请选择要关联的 ROM 文件");
+    const btn = $("btn-doc-save");
+    const msg = $("doc-upload-msg");
+    let blob = null;
+    let fname = "";
+    if (docUploadMode === "file") {
+      const file = $("doc-upload-file")?.files?.[0];
+      if (!file) return alert("请先选择要上传的说明文档（.txt / .md / .nfo）");
+      if (!/\.(txt|md|nfo)$/i.test(file.name)) {
+        return alert("仅支持 .txt / .md / .nfo 文本说明文档");
+      }
+      const custom = $("doc-upload-name").value.trim();
+      fname = custom || file.name;
+      const fileExt = (file.name.match(/\.[^.]+$/) || [".txt"])[0];
+      if (!/\.(txt|md|nfo)$/i.test(fname)) fname += fileExt;
+      blob = file;
+    } else {
+      const text = $("doc-text-content").value;
+      if (!text.trim()) return alert("请先输入或粘贴汉化说明内容");
+      fname = $("doc-text-name").value.trim() || "汉化说明.txt";
+      if (!/\.(txt|md|nfo)$/i.test(fname)) fname += ".txt";
+      blob = new Blob([text], { type: "text/plain;charset=utf-8" });
+    }
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = "保存中...";
+    }
+    if (msg) msg.textContent = "正在保存汉化说明...";
+    try {
+      const mode = docUploadMode === "file" ? "upload" : "paste";
+      const url = `/api/v2/works/${encodeURIComponent(w.work_key)}/documents/upload?release_id=${encodeURIComponent(rel.id)}&filename=${encodeURIComponent(fname)}&mode=${mode}`;
+      const res = await uploadBinaryFile(url, blob, (loaded, total) => {
+        if (msg && total) msg.textContent = `保存中 ${Math.round((loaded / total) * 100)}%`;
+      });
+      await openDetail(w.work_key);
+      closeDocUploadModal();
+      const barMsg = $("doc-upload-bar-msg");
+      if (barMsg) barMsg.textContent = `已保存汉化说明：${res.document?.name || fname}`;
+    } catch (err) {
+      if (msg) msg.textContent = `保存失败：${err.message}`;
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = "💾 保存汉化说明";
+      }
+    }
+  }
+
   function renderReleases() {
     const w = state.detailWork;
     const box = $("detail-releases");
@@ -2050,6 +2167,10 @@
         : `<div class="muted">暂无云存档记录（可从下方导入本地 .zip / .srm / .sav 存档，或通过客户端同步）</div>`;
 
       const relOpts = (w.releases || []).map((r) => `<option value="${escHtml(r.id)}"${r.id === state.selectedReleaseId ? " selected" : ""}>${escHtml(r.file_name)}</option>`).join("");
+      const docCount = (w.releases || []).reduce(
+        (n, r) => n + (Array.isArray(r.documents) ? r.documents.filter((doc) => String(doc.text || "").trim()).length : 0),
+        0,
+      );
       savesBox.innerHTML = `
         ${savesListHtml}
         <div class="save-import-bar">
@@ -2057,6 +2178,10 @@
           <input id="save-import-file" class="input input-sm" type="file" accept=".zip,.srm,.sav,.eep,.fla,.rtc,.mcr,.mcd,.dsv,.state*" style="max-width:220px;" />
           <button id="btn-import-save" class="btn btn-sm btn-accent" type="button">⬆ 导入存档</button>
           <span id="save-import-msg" class="muted"></span>
+        </div>
+        <div class="save-import-bar doc-upload-bar">
+          <button id="btn-open-doc-upload" class="btn btn-sm btn-blue" type="button">📄 上传汉化说明</button>
+          <span id="doc-upload-bar-msg" class="muted">${docCount ? `当前作品已有 ${docCount} 份汉化/附加说明` : "当前作品暂无汉化说明，可上传文档或直接粘贴"}</span>
         </div>
       `;
       savesBox.querySelectorAll(".save-hist-sel").forEach((sel) => {
@@ -2071,6 +2196,8 @@
       });
       const impBtn = $("btn-import-save");
       if (impBtn) impBtn.onclick = importCloudSaveForDetail;
+      const docBtn = $("btn-open-doc-upload");
+      if (docBtn) docBtn.onclick = openDocUploadModal;
     }
 
     const gf = w.gamefaqs_data?.game;
@@ -7696,6 +7823,23 @@
   $("global-search-backdrop").onclick = closeGlobalSearch;
   $("btn-close-release-docs").onclick = closeReleaseDocs;
   $("release-docs-backdrop").onclick = closeReleaseDocs;
+  $("btn-close-doc-upload").onclick = closeDocUploadModal;
+  $("doc-upload-backdrop").onclick = closeDocUploadModal;
+  $("doc-upload-release").onchange = syncDocUploadReleaseInfo;
+  document.querySelectorAll("[data-doc-mode]").forEach((btn) => {
+    btn.onclick = () => {
+      docUploadMode = btn.dataset.docMode === "text" ? "text" : "file";
+      syncDocUploadModeUI();
+    };
+  });
+  $("btn-doc-save").onclick = saveDocUpload;
+  $("btn-doc-view-existing").onclick = () => {
+    const rel = selectedDocRelease();
+    const docs = (rel?.documents || []).filter((doc) => String(doc.text || "").trim());
+    if (!docs.length) return;
+    closeDocUploadModal();
+    openReleaseDocs(rel, "docs");
+  };
   $("global-search-input").addEventListener("input", (e) => {
     const q = e.target.value;
     if (globalSearchTimer) clearTimeout(globalSearchTimer);
@@ -7741,6 +7885,8 @@
       openGlobalSearch();
     } else if (e.key === "Escape" && !$("global-search-modal").classList.contains("hidden")) {
       closeGlobalSearch();
+    } else if (e.key === "Escape" && !$("doc-upload-modal").classList.contains("hidden")) {
+      closeDocUploadModal();
     } else if (e.key === "Escape" && !$("release-docs-modal").classList.contains("hidden")) {
       closeReleaseDocs();
     }
@@ -8585,7 +8731,7 @@
   window.addEventListener("keydown", (e) => {
     if (state.page !== "gamelist" || !state.works.length) return;
     if (document.activeElement && ["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement.tagName)) return;
-    if (["fs-modal", "settings-modal", "prefs-modal", "lan-modal", "ss-config-modal", "raw-modal", "gf-modal", "scrape-work-modal", "platform-scrape-modal", "job-status-modal", "asset-upload-modal", "mix-studio-modal"].some((id) => !$(id)?.classList.contains("hidden"))) return;
+    if (["fs-modal", "settings-modal", "prefs-modal", "lan-modal", "ss-config-modal", "raw-modal", "gf-modal", "scrape-work-modal", "platform-scrape-modal", "job-status-modal", "asset-upload-modal", "doc-upload-modal", "mix-studio-modal"].some((id) => !$(id)?.classList.contains("hidden"))) return;
     const idx = state.works.findIndex((w) => w.work_key === state.selectedWork?.work_key);
     if (e.key === "ArrowDown") {
       e.preventDefault();

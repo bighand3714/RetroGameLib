@@ -2858,6 +2858,47 @@ class RetroServerTests(unittest.TestCase):
         self.assertEqual(region_base("asi2"), "asi")
         self.assertEqual(media_region_candidates("jp")[:3], ["jp", "asi", "asi2"])
 
+    def test_document_upload_stores_text_and_unique_names(self) -> None:
+        from server.app import _collect_release_documents, _store_release_document
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            paths = ServerPaths(roms_root=root / "roms", data_root=root / "RetroGameLib")
+            rom = paths.roms_root / "sfc" / "Game.zip"
+            rom.parent.mkdir(parents=True)
+            rom.write_bytes(b"rom")
+            rel = {"id": "rel1", "rel_path": "sfc/Game.zip", "file_name": "Game.zip"}
+
+            first = _store_release_document(
+                paths,
+                rel,
+                filename="汉化说明.txt",
+                raw="第一版汉化说明".encode("utf-8"),
+                mode="paste",
+            )
+            second = _store_release_document(
+                paths,
+                rel,
+                filename="汉化说明.txt",
+                raw="第二版汉化说明".encode("utf-8"),
+                mode="paste",
+            )
+            self.assertEqual(first["name"], "汉化说明.txt")
+            self.assertEqual(second["name"], "汉化说明_2.txt")
+            docs_dir = paths.docs_dir / "sfc" / "Game.zip"
+            self.assertTrue((docs_dir / "汉化说明.txt").is_file())
+            self.assertTrue((docs_dir / "汉化说明_2.txt").is_file())
+            collected = _collect_release_documents(paths, rel, store_kind="docs")
+            self.assertEqual([doc["name"] for doc in collected], ["汉化说明.txt", "汉化说明_2.txt"])
+            with self.assertRaises(ValueError):
+                _store_release_document(
+                    paths,
+                    rel,
+                    filename="说明.docx",
+                    raw=b"x",
+                    mode="upload",
+                )
+
     def test_miximage_three_tier_hierarchy_and_full_platform_samples(self) -> None:
         from server.miximage import (
             DEFAULT_MIXIMAGE_LAYOUT,

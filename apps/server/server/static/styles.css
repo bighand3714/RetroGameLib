@@ -3425,3 +3425,43 @@ html, body {
     height: min(86vh, 720px);
   }
 }
+
+.doc-upload-card {
+  width: min(760px, 100%);
+}
+.doc-upload-target {
+  margin-bottom: 12px;
+}
+.doc-upload-target .select {
+  width: 100%;
+}
+.doc-mode-tabs {
+  margin-bottom: 10px;
+}
+.doc-mode-btn {
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--text);
+  border: 1px solid var(--border);
+}
+.doc-mode-btn.active {
+  background: #2563eb;
+  border-color: #3b82f6;
+  color: #fff;
+}
+.doc-pane {
+  margin-top: 8px;
+}
+.doc-pane .input,
+.doc-upload-text {
+  width: 100%;
+  box-sizing: border-box;
+}
+.doc-upload-text {
+  min-height: 220px;
+  resize: vertical;
+  line-height: 1.65;
+  font-family: "Consolas", "Microsoft YaHei", monospace;
+}
+.doc-upload-bar {
+  margin-top: 8px;
+}

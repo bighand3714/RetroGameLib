@@ -370,6 +370,80 @@ def _enrich_work_documents(paths: ServerPaths, work: Dict[str, Any]) -> None:
         rel["guides"] = _collect_release_documents(paths, rel, store_kind="guides")
 
 
+def _store_release_document(
+    paths: ServerPaths,
+    rel: Dict[str, Any],
+    *,
+    filename: str,
+    raw: bytes,
+    mode: str = "upload",
+) -> Dict[str, Any]:
+    """把上传或粘贴的汉化说明写入该 ROM 对应的文档库目录。"""
+    if not raw:
+        raise ValueError("文档内容为空")
+    if len(raw) > _DOC_MAX_BYTES:
+        raise ValueError(f"文档超过 {_DOC_MAX_BYTES // 1024}KB 限制")
+    rel_path = str(rel.get("rel_path") or "").strip()
+    if not rel_path:
+        raise ValueError("ROM 文件路径为空")
+    try:
+        rom_root = paths.roms_root.resolve()
+        rom_abs = (paths.roms_root / rel_path).resolve()
+        rom_abs.relative_to(rom_root)
+    except (OSError, ValueError):
+        raise ValueError("ROM 文件路径无效")
+    if not rom_abs.is_file():
+        raise ValueError("ROM 文件不存在")
+
+    raw_name = Path(str(filename or "").replace("\\", "/")).name.strip()
+    if mode == "paste":
+        raw_name = raw_name or "汉化说明.txt"
+        if Path(raw_name).suffix.lower() not in _DOC_EXTS:
+            raw_name = f"{Path(raw_name).stem or '汉化说明'}.txt"
+    else:
+        if not raw_name or Path(raw_name).suffix.lower() not in _DOC_EXTS:
+            raise ValueError("仅支持上传 .txt / .md / .nfo 文档")
+
+    text = _decode_document_bytes(raw)
+    if not text.strip():
+        raise ValueError("无法读取文档内容")
+
+    docs_root = paths.docs_dir.resolve()
+    target_dir = (paths.docs_dir / rel_path).resolve()
+    try:
+        target_dir.relative_to(docs_root)
+    except ValueError:
+        raise ValueError("文档目标路径无效")
+    target_dir.mkdir(parents=True, exist_ok=True)
+
+    out_name = raw_name
+    if (target_dir / out_name).exists():
+        stem, suffix = Path(raw_name).stem, Path(raw_name).suffix
+        idx = 2
+        while (target_dir / f"{stem}_{idx}{suffix}").exists():
+            idx += 1
+        out_name = f"{stem}_{idx}{suffix}"
+    dst = target_dir / out_name
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{out_name}.", suffix=".tmp", dir=str(target_dir))
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(text.encode("utf-8"))
+        os.replace(tmp_name, dst)
+    except BaseException:
+        try:
+            os.unlink(tmp_name)
+        except OSError:
+            pass
+        raise
+
+    return {
+        "name": out_name,
+        "release_id": str(rel.get("id") or ""),
+        "relative_path": f"{rel.get('file_name') or Path(rel_path).name}/{out_name}",
+        "size": dst.stat().st_size,
+    }
+
+
 class RetroThreadingHTTPServer(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = True
@@ -3377,6 +3451,43 @@ def make_handler(ctx: ServerContext):
                 atomic_write_json(meta_path, meta)
                 backfill_work_metadata(ctx.paths, ctx.db, work["platform_id"], ss_id, work_key=work_key, download_missing=False)
                 return self._send_json({"ok": True, "region": region, "deleted_files": deleted_files})
+
+            if path.startswith("/api/v2/works/") and path.endswith("/documents/upload"):
+                if not self._check_auth(True):
+                    return
+                work_key = path[len("/api/v2/works/"):-len("/documents/upload")].strip("/")
+                work = ctx.db.get_work(work_key)
+                if not work:
+                    return self._send_error_json("Work not found", 404)
+                content_len = int(self.headers.get("Content-Length") or "-1")
+                if content_len <= 0 or content_len > _DOC_MAX_BYTES:
+                    return self._send_error_json(f"文档大小必须在 1B ~ {_DOC_MAX_BYTES // 1024}KB 之间", 400)
+                raw_bytes = self.rfile.read(content_len)
+                rel_id = (qs.get("release_id", [""])[0] or "").strip()
+                mode = (qs.get("mode", ["upload"])[0] or "upload").strip().lower()
+                fname = qs.get("filename", [""])[0] or urllib.parse.unquote(self.headers.get("X-File-Name", "")) or "汉化说明.txt"
+                rels = work.get("releases") or []
+                target_rel = next((r for r in rels if r.get("id") == rel_id), None) or (rels[0] if rels else None)
+                if not target_rel:
+                    return self._send_error_json("Work has no ROM releases", 400)
+                try:
+                    stored = _store_release_document(
+                        ctx.paths,
+                        target_rel,
+                        filename=fname,
+                        raw=raw_bytes,
+                        mode=mode,
+                    )
+                except ValueError as exc:
+                    return self._send_error_json(str(exc), 400)
+                docs = _collect_release_documents(ctx.paths, target_rel, store_kind="docs")
+                return self._send_json({
+                    "ok": True,
+                    "release_id": str(target_rel.get("id") or ""),
+                    "release_name": str(target_rel.get("file_name") or ""),
+                    "document": stored,
+                    "documents": docs,
+                }, status=201)
 
             if path.startswith("/api/v2/works/") and path.endswith("/saves/import"):
                 if not self._check_auth(True):

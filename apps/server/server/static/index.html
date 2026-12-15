@@ -648,6 +648,56 @@
     </div>
   </div>
 
+  <!-- 上传汉化说明弹窗 -->
+  <div id="doc-upload-modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-backdrop" id="doc-upload-backdrop"></div>
+    <div class="modal-card doc-upload-card">
+      <div class="modal-head">
+        <div>
+          <h3>上传汉化说明</h3>
+          <div class="muted" style="font-size:12px;">选择要关联的 ROM 文件，然后上传文档或直接手打/粘贴说明。</div>
+        </div>
+        <button id="btn-close-doc-upload" class="btn btn-ghost" type="button">关闭</button>
+      </div>
+      <div class="modal-body">
+        <div class="doc-upload-target">
+          <label class="field-col">选择 ROM 文件
+            <select id="doc-upload-release" class="select"></select>
+          </label>
+          <div id="doc-upload-existing" class="muted" style="font-size:12px;"></div>
+        </div>
+        <div class="asset-mode-tabs doc-mode-tabs">
+          <button class="btn btn-sm doc-mode-btn active" data-doc-mode="file" type="button">📄 上传文档</button>
+          <button class="btn btn-sm doc-mode-btn" data-doc-mode="text" type="button">✍ 手打 / 粘贴</button>
+          <button id="btn-doc-view-existing" class="btn btn-sm btn-ghost" type="button">👁 查看已有说明</button>
+        </div>
+        <div id="doc-pane-file" class="doc-pane">
+          <div class="form-grid">
+            <label>文档文件（.txt / .md / .nfo）
+              <input id="doc-upload-file" class="input" type="file" accept=".txt,.md,.nfo,text/plain,text/markdown" />
+            </label>
+            <label>文档名称（可选，不填用文件名）
+              <input id="doc-upload-name" class="input" type="text" placeholder="例如 汉化说明.txt" />
+            </label>
+          </div>
+          <div class="muted" style="font-size:11px;margin-top:6px;">支持纯文本说明，单文件最大 512KB；保存后会出现在对应 ROM 的“说明”按钮中。</div>
+        </div>
+        <div id="doc-pane-text" class="doc-pane hidden">
+          <label class="field-col">文档名称
+            <input id="doc-text-name" class="input" type="text" value="汉化说明.txt" placeholder="例如 汉化说明.txt" />
+          </label>
+          <label class="field-col" style="margin-top:8px;">说明内容
+            <textarea id="doc-text-content" class="textarea doc-upload-text" rows="14" placeholder="直接输入或粘贴汉化说明 / 翻译说明 / 补丁说明..."></textarea>
+          </label>
+        </div>
+        <div class="inline-row" style="margin-top:12px; gap:10px; flex-wrap:wrap;">
+          <button id="btn-doc-save" class="btn btn-blue" type="button">💾 保存汉化说明</button>
+          <span id="doc-upload-msg" class="muted" style="font-size:12px;"></span>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <div id="ss-config-modal" class="modal hidden" role="dialog" aria-modal="true">
     <div class="modal-backdrop" id="ss-config-modal-backdrop"></div>
     <div class="modal-card modal-wide">
