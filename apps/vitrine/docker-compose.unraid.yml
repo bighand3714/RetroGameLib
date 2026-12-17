@@ -1,0 +1,16 @@
+services:
+  retrogamelib-vitrine:
+    build:
+      context: ./apps/vitrine
+      dockerfile: Dockerfile
+    container_name: retrogamelib-vitrine
+    restart: unless-stopped
+    ports:
+      - "4173:4173"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    environment:
+      - VITRINE_SERVER_URL=http://host.docker.internal:8780
+    volumes:
+      # 静态构建产物直接热挂载：本地 build 后通过 SMB 同步 dist/ 即时生效，免重建镜像/免重启容器
+      - /mnt/user/UNRAID/RetroGameLib/_src/apps/vitrine/dist:/usr/share/nginx/html:ro

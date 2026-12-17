@@ -2,9 +2,11 @@ import React, { useEffect, useState } from 'react';
 import type { BackgroundMetaTier, ModelMode } from '@vitrine/core';
 import { useVitrine } from '../store/VitrineContext';
 import { SyncBadge } from './SyncBadge';
+import { RETRO_WASM_CORES } from './WebRetroPlayer';
 
 export const GameMenuModal: React.FC = () => {
   const {
+    backendOnline,
     games,
     gameMenu,
     closeGameMenu,
@@ -17,6 +19,7 @@ export const GameMenuModal: React.FC = () => {
     pullGamesToLocal,
     removeLocalCopy,
     scrapeGame,
+    saveServerMetadata,
   } = useVitrine();
 
   const gameRaw = gameMenu ? games.find((g) => g.id === gameMenu.gameId) : undefined;
@@ -32,6 +35,7 @@ export const GameMenuModal: React.FC = () => {
   const [dateInput, setDateInput] = useState('');
   const [genreInput, setGenreInput] = useState('');
   const [synInput, setSynInput] = useState('');
+  const [syncToServer, setSyncToServer] = useState(true);
 
   useEffect(() => {
     if (!gameMenu || !gameRaw) return;
@@ -67,7 +71,7 @@ export const GameMenuModal: React.FC = () => {
     closeGameMenu();
   };
 
-  const handleSaveConfig = () => {
+  const handleSaveConfig = async () => {
     if (!locked) {
       const nextOv = {
         ...(metaTier ? { metaTier: metaTier as BackgroundMetaTier } : {}),
@@ -84,6 +88,18 @@ export const GameMenuModal: React.FC = () => {
         firstLaunchChosen: Boolean(releaseId),
         overrides: nextOv,
       });
+      if (backendOnline && syncToServer && gameRaw.ssGameId) {
+        await saveServerMetadata(game.id, {
+          title_zh: titleInput.trim(),
+          developer: devInput.trim(),
+          release_date: dateInput.trim(),
+          genres: genreInput
+            .split('/')
+            .map((x) => x.trim())
+            .filter(Boolean),
+          synopsis: synInput.trim(),
+        });
+      }
     }
     closeGameMenu();
   };
@@ -263,9 +279,27 @@ export const GameMenuModal: React.FC = () => {
               </div>
 
               <div className="cfg-row">
-                <span>模拟器核心映射</span>
-                <span className="pill-badge">【暂搁置并标记】待后续阶段接入</span>
+                <span>模拟器核心 / 启动方式</span>
+                <span className="pill-badge">
+                  {game.platformId === 'famicom'
+                    ? '✅ FC 内置 jsnes 网页直玩'
+                    : RETRO_WASM_CORES[game.platformId]
+                      ? `✅ ${RETRO_WASM_CORES[game.platformId].label} (Wasm)`
+                      : '🔗 本机伴侣 / ROM 下载'}
+                </span>
               </div>
+
+              {backendOnline && (
+                <label className="cfg-row" style={{ fontSize: 12.5, cursor: 'pointer' }}>
+                  <span>同时将元数据编辑同步回写到服务端 metadata.json（需已绑定 SS）</span>
+                  <input
+                    type="checkbox"
+                    disabled={locked || !gameRaw.ssGameId}
+                    checked={Boolean(syncToServer && gameRaw.ssGameId)}
+                    onChange={(e) => setSyncToServer(e.target.checked)}
+                  />
+                </label>
+              )}
 
               <h4 style={{ fontSize: 13.5, marginTop: 4 }}>元数据编辑（收口至独立设置）</h4>
               <div className="form-grid-2">

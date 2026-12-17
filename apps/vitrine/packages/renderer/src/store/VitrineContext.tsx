@@ -5,6 +5,7 @@ import type {
   FrontendStatePayload,
   FrontendTheme,
   GameConfigEntry,
+  IconRadiusTier,
   IconSizeTier,
   LibraryGameItem,
   LibraryPlatformSummary,
@@ -12,16 +13,34 @@ import type {
   ModelMode,
   QueuePosition,
   SyncJobItem,
+  SyncState,
 } from '@vitrine/core';
-import { LaunchPrepareResponse, ScreenScraperSourceStatus, getApiBase, vitrineClient } from '../api/vitrineClient';
+import {
+  LaunchPrepareResponse,
+  ScreenScraperSourceStatus,
+  getApiBase,
+  vitrineClient,
+} from '../api/vitrineClient';
 import { sound } from '../utils/audioEngine';
 import { makeFallbackCover, makeFallbackFanart, makeFallbackScreenshot } from '../utils/coverArt';
+import { deleteCachedRom, listCachedRoms, putCachedRom } from '../utils/opfsCache';
+import type { ParsedCardBundle } from '../utils/cardBundle';
+import { RETRO_WASM_CORES } from '../components/WebRetroPlayer';
 
 export type AppRoute = 'launcher' | 'launcher-all' | 'library-platforms' | 'library-list' | 'game-detail';
+export const LAUNCHER_ALL_ID = '__ALL__';
 export type LauncherTab = 'games' | 'apps';
 export type SettingsTab = 'libraries' | 'global' | 'platforms' | 'custom' | 'screenscraper' | 'cleanup';
 
-const OFFLINE_STATE_STORAGE_KEY = 'vitrine_offline_state_v1';
+const STATE_STORAGE_KEY_V2 = 'vitrine_web_state_v2';
+const LEGACY_STATE_KEY_V1 = 'vitrine_offline_state_v1';
+
+const THEME_DEFAULT_ICON_SIZE: Record<FrontendTheme, IconSizeTier> = {
+  'ps5-3d': 'medium',
+  ns: 'large',
+  ps5: 'small',
+  ps4: 'medium',
+};
 
 const ANDROID_EMULATOR_PACKAGES: Record<string, string> = {
   '3ds': 'org.azahar_emu.azahar',
@@ -80,10 +99,10 @@ function makeOfflineGame(
         filename: `${titleEn}.rom`,
         relPath: `${platformId}/${titleEn}.rom`,
         absPath: '',
-        libraryId: 'android-standalone',
+        libraryId: 'web-offline-demo',
         libraryKind: 'local',
-        libraryName: '本机离线展陈库',
-        sizeBytes: 524288,
+        libraryName: '离线演示样本',
+        sizeBytes: 0,
         isLocal: true,
       },
     ],
@@ -91,7 +110,7 @@ function makeOfflineGame(
     hasNas: false,
     syncState: 'local_only',
     scraped: true,
-    sizeBytes: 524288,
+    sizeBytes: 0,
   };
 }
 
@@ -166,20 +185,6 @@ const OFFLINE_FALLBACK_GAMES: LibraryGameItem[] = [
     '阿鲁卡多探索正逆双城与海量武器装备系统，定义现代银河恶魔城范式。',
     '#1f2937'
   ),
-  makeOfflineGame(
-    'demo-psp-gow',
-    'psp',
-    'PlayStation Portable',
-    'PSP',
-    '#ec4899',
-    '战神：奥林匹斯之链',
-    'Chains of Olympus',
-    'Ready at Dawn',
-    '2008-03-04',
-    '动作冒险',
-    '奎托斯在太阳神被绑架后深入冥界拯救世界，掌机机能极限级动作大片。',
-    '#111827'
-  ),
 ];
 
 const OFFLINE_FALLBACK_PLATFORMS: LibraryPlatformSummary[] = [
@@ -188,7 +193,6 @@ const OFFLINE_FALLBACK_PLATFORMS: LibraryPlatformSummary[] = [
   { id: 'gba', name: 'Game Boy Advance', short: 'GBA', year: 2001, manufacturer: 'Nintendo', accent: '#6366f1', defaultModel: 'vc', count: 1, localCount: 1, nasCount: 0 },
   { id: 'sfc', name: 'Super Famicom', short: 'SFC', year: 1990, manufacturer: 'Nintendo', accent: '#f59e0b', defaultModel: 'box', count: 1, localCount: 1, nasCount: 0 },
   { id: 'psx', name: 'PlayStation', short: 'PS1', year: 1994, manufacturer: 'Sony', accent: '#38bdf8', defaultModel: 'box', count: 1, localCount: 1, nasCount: 0 },
-  { id: 'psp', name: 'PlayStation Portable', short: 'PSP', year: 2004, manufacturer: 'Sony', accent: '#ec4899', defaultModel: 'vc', count: 1, localCount: 1, nasCount: 0 },
 ];
 
 const DEFAULT_FRONTEND_STATE: FrontendStatePayload = {
@@ -196,17 +200,19 @@ const DEFAULT_FRONTEND_STATE: FrontendStatePayload = {
   global: {
     queuePos: 'bottom',
     iconSize: 'medium',
+    iconRadius: 'small',
     metaTier: '3',
     showText: true,
     launcherLimit: 10,
-    videoDelaySec: 5,
+    videoAutoPlay: false,
+    videoDelaySec: 15,
     writeNasMetadata: true,
     nsLight: false,
     spatialBackdrop: true,
     savedBeforeCenter: { iconSize: 'medium', showText: true },
   },
   platformDefaults: {
-    famicom: { modelMode: 'vc', note: 'FC 默认 VC CRT 电视展台' },
+    famicom: { modelMode: 'vc', note: 'FC 默认 VC CRT 电视展台（支持网页直玩）' },
     gb: { modelMode: 'vc', note: 'GB 默认 VC 掌机展台' },
     gbc: { modelMode: 'vc', note: 'GBC 默认 VC 掌机展台' },
     gba: { modelMode: 'vc', note: 'GBA 默认 VC 掌机展台' },
@@ -214,20 +220,14 @@ const DEFAULT_FRONTEND_STATE: FrontendStatePayload = {
     sfc: { modelMode: 'box', note: 'SFC 默认展示盒装' },
     psx: { modelMode: 'box', note: 'PS1 默认展示 Jewel 盒装' },
   },
-  gameConfigs: {
-    'demo-1278': { inLauncher: true, lastTouchAt: '2026-12-08 09:05:00', playMinutes: 45, firstLaunchChosen: true },
-    'demo-gb-links': { inLauncher: true, lastTouchAt: '2026-12-08 09:04:00', playMinutes: 30, firstLaunchChosen: true },
-    'demo-gba-zm': { inLauncher: true, lastTouchAt: '2026-12-08 09:03:00', playMinutes: 25, firstLaunchChosen: true },
-    'demo-sfc-smw': { inLauncher: true, lastTouchAt: '2026-12-08 09:02:00', playMinutes: 20, firstLaunchChosen: true },
-    'demo-psx-sotn': { inLauncher: true, lastTouchAt: '2026-12-08 09:01:00', playMinutes: 60, firstLaunchChosen: true },
-    'demo-psp-gow': { inLauncher: true, lastTouchAt: '2026-12-08 09:00:00', playMinutes: 15, firstLaunchChosen: true },
-  },
+  gameConfigs: {},
   apps: [
     {
       id: 'app-kodi',
       name: 'Kodi 影音中心',
-      subtitle: '家庭影院与媒体播放',
+      subtitle: '家庭影院与媒体播放（URL Scheme / 原生桥接）',
       packageName: 'org.xbmc.kodi',
+      launchUrl: 'kodi://',
       color: '#0284c7',
       glyph: 'KODI',
       preset: true,
@@ -235,12 +235,61 @@ const DEFAULT_FRONTEND_STATE: FrontendStatePayload = {
   ],
 };
 
+function loadLocalFrontendState(): FrontendStatePayload {
+  try {
+    const rawV2 = localStorage.getItem(STATE_STORAGE_KEY_V2);
+    if (rawV2) {
+      const parsed = JSON.parse(rawV2) as Partial<FrontendStatePayload>;
+      const g = { ...DEFAULT_FRONTEND_STATE.global, ...(parsed.global || {}) };
+      if (parsed.global?.videoAutoPlay === undefined) {
+        g.videoAutoPlay = false;
+        g.videoDelaySec = 15;
+      }
+      return {
+        ...DEFAULT_FRONTEND_STATE,
+        ...parsed,
+        global: g,
+        platformDefaults: { ...DEFAULT_FRONTEND_STATE.platformDefaults, ...(parsed.platformDefaults || {}) },
+        gameConfigs: parsed.gameConfigs || {},
+        apps: parsed.apps || DEFAULT_FRONTEND_STATE.apps,
+      };
+    }
+    // 从 v1 迁移：保留主题/全局设置/应用磁贴，但清除旧版自动预热进首页的空游玩记录
+    const rawV1 = localStorage.getItem(LEGACY_STATE_KEY_V1);
+    if (rawV1) {
+      const parsed = JSON.parse(rawV1) as Partial<FrontendStatePayload>;
+      const cleanedConfigs: Record<string, GameConfigEntry> = {};
+      Object.entries(parsed.gameConfigs || {}).forEach(([k, v]) => {
+        if ((v?.playMinutes || 0) > 0 || v?.hasCustomConfig || v?.configLocked) {
+          cleanedConfigs[k] = v;
+        }
+      });
+      const migrated: FrontendStatePayload = {
+        ...DEFAULT_FRONTEND_STATE,
+        ...parsed,
+        global: { ...DEFAULT_FRONTEND_STATE.global, ...(parsed.global || {}) },
+        platformDefaults: { ...DEFAULT_FRONTEND_STATE.platformDefaults, ...(parsed.platformDefaults || {}) },
+        gameConfigs: cleanedConfigs,
+        apps: parsed.apps || DEFAULT_FRONTEND_STATE.apps,
+      };
+      localStorage.setItem(STATE_STORAGE_KEY_V2, JSON.stringify(migrated));
+      return migrated;
+    }
+  } catch {
+    // ignore
+  }
+  return DEFAULT_FRONTEND_STATE;
+}
+
 interface EffectiveConfig {
   metaTier: BackgroundMetaTier;
   showText: boolean;
+  videoAutoPlay: boolean;
   videoDelaySec: number;
   modelMode: ModelMode;
 }
+
+export type LauncherVideoStatus = 'idle' | 'waiting' | 'playing' | 'paused_tail';
 
 interface LaunchOverlayState {
   open: boolean;
@@ -248,11 +297,14 @@ interface LaunchOverlayState {
   app?: AppTileItem;
   prep?: LaunchPrepareResponse;
   releaseId?: string;
+  bundledRomBytes?: Uint8Array;
+  bundledRomFilename?: string;
 }
 
 interface VitrineContextValue {
   loading: boolean;
   backendOnline: boolean;
+  backendError: string | null;
   toastText: string | null;
   showToast: (msg: string) => void;
 
@@ -274,6 +326,7 @@ interface VitrineContextValue {
   frontendState: FrontendStatePayload;
   jobs: SyncJobItem[];
   ssSource: ScreenScraperSourceStatus | null;
+  cachedReleaseIds: Set<string>;
 
   getGameConfig: (gameId: string) => GameConfigEntry;
   getEffectiveConfig: (game: LibraryGameItem) => EffectiveConfig;
@@ -289,6 +342,8 @@ interface VitrineContextValue {
   clearLauncherByRule: (rule: 'lt10' | 'after50' | 'all') => Promise<void>;
   addAppTile: (app: Omit<AppTileItem, 'id'>) => void;
   removeAppTile: (id: string) => void;
+  exportFrontendStateJson: () => string;
+  importFrontendStateJson: (jsonText: string) => void;
 
   // 弹窗与交互
   versionModal: { gameId: string; launchAfterPick: boolean } | null;
@@ -305,15 +360,35 @@ interface VitrineContextValue {
   closeSettings: () => void;
 
   launchOverlay: LaunchOverlayState | null;
+  launcherVideoStatus: LauncherVideoStatus;
+  launcherVideoCountdown: number;
+  setLauncherVideoStatus: React.Dispatch<React.SetStateAction<LauncherVideoStatus>>;
+  setLauncherVideoCountdown: React.Dispatch<React.SetStateAction<number>>;
+  launcherVideoPlayNonce: number;
+  triggerLauncherVideoPlay: () => void;
   launchGame: (gameId: string, overrideReleaseId?: string, forceCache?: boolean) => Promise<void>;
+  launchCardBundleRom: (bundle: ParsedCardBundle) => void;
   launchApp: (app: AppTileItem) => void;
+  finishWebPlaySession: (gameId: string, playedSeconds: number) => void;
   closeLaunchOverlay: () => void;
 
-  // 库扫描、NAS 拉取与刮削
+  // OPFS 缓存、服务端详情拉取、刮削与元数据回写
+  markReleaseCached: (releaseId: string) => void;
+  loadGameDetail: (workKey: string) => Promise<void>;
   refreshAll: (scanNow?: boolean) => Promise<void>;
   pullGamesToLocal: (payload: { gameKeys?: string[]; platformId?: string; targetLibraryId?: string; includeVideo?: boolean }) => Promise<void>;
   removeLocalCopy: (gameKey: string) => Promise<void>;
   scrapeGame: (gameKey: string) => Promise<void>;
+  saveServerMetadata: (
+    workKey: string,
+    overrides: {
+      title_zh?: string;
+      developer?: string;
+      release_date?: string;
+      genres?: string[];
+      synopsis?: string;
+    }
+  ) => Promise<boolean>;
   refreshScreenScraper: () => Promise<void>;
 }
 
@@ -322,60 +397,130 @@ const VitrineContext = createContext<VitrineContextValue | null>(null);
 export const VitrineProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [loading, setLoading] = useState(true);
   const [backendOnline, setBackendOnline] = useState(false);
+  const [backendError, setBackendError] = useState<string | null>(null);
   const [toastText, setToastText] = useState<string | null>(null);
   const toastTimerRef = useRef<number | null>(null);
 
-  const [route, setRoute] = useState<AppRoute>('launcher');
+  const [route, setRouteState] = useState<AppRoute>('launcher');
   const [launcherTab, setLauncherTab] = useState<LauncherTab>('games');
   const [selectedPlatformId, setSelectedPlatformId] = useState<string>('famicom');
   const [selectedGameId, setSelectedGameId] = useState<string>('');
   const [detailBackRoute, setDetailBackRoute] = useState<AppRoute>('launcher');
 
   const [platforms, setPlatforms] = useState<LibraryPlatformSummary[]>([]);
-  const [games, setGames] = useState<LibraryGameItem[]>([]);
+  const [rawGames, setRawGames] = useState<LibraryGameItem[]>([]);
   const [libraries, setLibraries] = useState<LibrarySource[]>([]);
-  const [frontendState, setFrontendState] = useState<FrontendStatePayload>(DEFAULT_FRONTEND_STATE);
+  const [frontendState, setFrontendState] = useState<FrontendStatePayload>(() => loadLocalFrontendState());
   const [jobs, setJobs] = useState<SyncJobItem[]>([]);
+  const [localJobs, setLocalJobs] = useState<SyncJobItem[]>([]);
   const [ssSource, setSsSource] = useState<ScreenScraperSourceStatus | null>(null);
+  const [cachedReleaseIds, setCachedReleaseIds] = useState<Set<string>>(
+    () => new Set(listCachedRoms().map((c) => c.releaseId))
+  );
 
   const [versionModal, setVersionModal] = useState<{ gameId: string; launchAfterPick: boolean } | null>(null);
   const [gameMenu, setGameMenu] = useState<{ gameId: string; tab: 'menu' | 'config' } | null>(null);
   const [settingsModal, setSettingsModal] = useState<{ open: boolean; tab: SettingsTab }>({ open: false, tab: 'libraries' });
   const [launchOverlay, setLaunchOverlay] = useState<LaunchOverlayState | null>(null);
+  const [launcherVideoStatus, setLauncherVideoStatus] = useState<LauncherVideoStatus>('idle');
+  const [launcherVideoCountdown, setLauncherVideoCountdown] = useState<number>(15);
+  const [launcherVideoPlayNonce, setLauncherVideoPlayNonce] = useState<number>(0);
+
+  const triggerLauncherVideoPlay = useCallback(() => {
+    setLauncherVideoStatus('playing');
+    setLauncherVideoPlayNonce((n) => n + 1);
+  }, []);
+
+  // 将 OPFS 缓存状态实时合成到 games
+  const games = useMemo(() => {
+    return rawGames.map((g) => {
+      const nextRels = g.releases.map((r) => {
+        const cached = cachedReleaseIds.has(r.id);
+        return cached ? { ...r, isLocal: true } : r;
+      });
+      const anyLocal = nextRels.some((r) => r.isLocal) || g.hasLocal;
+      const syncState: SyncState =
+        anyLocal && g.hasNas ? 'synced' : anyLocal ? 'local_only' : 'nas_only';
+      return {
+        ...g,
+        releases: nextRels,
+        hasLocal: anyLocal,
+        syncState,
+      };
+    });
+  }, [rawGames, cachedReleaseIds]);
+
+  const markReleaseCached = useCallback((releaseId: string) => {
+    setCachedReleaseIds((prev) => {
+      const next = new Set(prev);
+      next.add(releaseId);
+      return next;
+    });
+  }, []);
+
+  // 同步浏览器 History API
+  const setRoute = useCallback((next: AppRoute) => {
+    setRouteState((prev) => {
+      if (prev !== next) {
+        try {
+          window.history.pushState({ vitrineRoute: next }, '');
+        } catch {
+          // ignore
+        }
+      }
+      return next;
+    });
+  }, []);
+
+  useEffect(() => {
+    try {
+      window.history.replaceState({ vitrineRoute: 'launcher' }, '');
+    } catch {
+      // ignore
+    }
+    const onPopState = (ev: PopStateEvent) => {
+      const target = ev.state?.vitrineRoute as AppRoute | undefined;
+      setRouteState(target || 'launcher');
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
 
   const showToast = useCallback((msg: string) => {
     setToastText(msg);
     if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
-    toastTimerRef.current = window.setTimeout(() => setToastText(null), 2600);
+    toastTimerRef.current = window.setTimeout(() => setToastText(null), 3000);
   }, []);
 
-  const persistFrontendState = useCallback(
-    async (nextState: FrontendStatePayload) => {
-      setFrontendState(nextState);
-      try {
-        localStorage.setItem(OFFLINE_STATE_STORAGE_KEY, JSON.stringify(nextState));
-      } catch {
-        // ignore
-      }
-      if (!backendOnline) return;
-      try {
-        await vitrineClient.saveFrontendState(nextState);
-      } catch (err: unknown) {
-        showToast(`保存配置失败: ${(err as Error).message}`);
-      }
-    },
-    [backendOnline, showToast]
-  );
+  const persistFrontendState = useCallback((nextState: FrontendStatePayload) => {
+    setFrontendState(nextState);
+    try {
+      localStorage.setItem(STATE_STORAGE_KEY_V2, JSON.stringify(nextState));
+    } catch {
+      // ignore
+    }
+  }, []);
 
-  // 同步 body 方案预设 class
+  // 同步 body 方案预设与圆角 class
   useEffect(() => {
-    document.body.classList.remove('preset-ps5-3d', 'preset-ns', 'preset-ps5', 'preset-ps4', 'ns-light');
+    document.body.classList.remove(
+      'preset-ps5-3d',
+      'preset-ns',
+      'preset-ps5',
+      'preset-ps4',
+      'ns-light',
+      'radius-none',
+      'radius-small',
+      'radius-large'
+    );
     const preset = frontendState.theme || 'ps5-3d';
     document.body.classList.add(`preset-${preset}`);
     if (preset === 'ns' && frontendState.global.nsLight) {
       document.body.classList.add('ns-light');
     }
-  }, [frontendState.theme, frontendState.global.nsLight]);
+    const rad: IconRadiusTier = frontendState.global.iconRadius || 'small';
+    document.body.classList.add(`radius-${rad}`);
+  }, [frontendState.theme, frontendState.global.nsLight, frontendState.global.iconRadius]);
 
   const refreshScreenScraper = useCallback(async () => {
     try {
@@ -386,189 +531,158 @@ export const VitrineProvider: React.FC<{ children: React.ReactNode }> = ({ child
     }
   }, []);
 
-  const refreshAll = useCallback(async (scanNow = false) => {
-    try {
-      const [cat, libRes, stateRes, jobsRes] = await Promise.all([
-        vitrineClient.getCatalog(scanNow),
-        vitrineClient.getLibraries(),
-        vitrineClient.getFrontendState(),
-        vitrineClient.getJobs(),
-      ]);
-      const base = getApiBase();
-      const resolvedGames = !base
-        ? cat.games || []
-        : (cat.games || []).map((g) => {
-            const media = { ...(g.media || {}) } as Record<string, string | undefined>;
-            Object.keys(media).forEach((k) => {
-              const v = media[k];
-              if (v && v.startsWith('/')) media[k] = `${base}${v}`;
-            });
-            return { ...g, media: media as LibraryGameItem['media'] };
-          });
-      setBackendOnline(true);
-      setPlatforms(cat.platforms || []);
-      setGames(resolvedGames);
-      setLibraries(libRes.libraries || []);
+  const initialBootRef = useRef(false);
 
-      // 如果启动页尚无任何条目，自动预热挑选最多 6 款带媒体的游戏入队（用户可清空）
-      const st = stateRes.state;
-      const hasAnyInLauncher = Object.values(st.gameConfigs || {}).some((c) => c?.inLauncher);
-      if (!hasAnyInLauncher && (cat.games || []).length > 0) {
-        const sortedSeed = [...cat.games].sort((a, b) => Number(b.scraped) - Number(a.scraped)).slice(0, 6);
-        const nowStr = new Date().toISOString().replace('T', ' ').slice(0, 19);
-        const nextConfigs = { ...(st.gameConfigs || {}) };
-        sortedSeed.forEach((g, idx) => {
-          nextConfigs[g.id] = {
-            ...(nextConfigs[g.id] || {}),
-            inLauncher: true,
-            lastTouchAt: nowStr.slice(0, 17) + String(50 - idx).padStart(2, '0'),
-            playMinutes: nextConfigs[g.id]?.playMinutes ?? (g.scraped ? 15 : 0),
-          };
+  const refreshAll = useCallback(
+    async (scanNow = false) => {
+      try {
+        if (scanNow) {
+          await vitrineClient.triggerScan().catch(() => {});
+        }
+        const cat = await vitrineClient.getCatalog(scanNow);
+        const [libRes, jobsRes] = await Promise.all([
+          vitrineClient.getLibraries(cat.health),
+          vitrineClient.getJobs().catch(() => ({ ok: true, jobs: [] as SyncJobItem[] })),
+        ]);
+
+        setBackendOnline(true);
+        setBackendError(null);
+        setPlatforms(cat.platforms || []);
+        setRawGames(cat.games || []);
+        setLibraries(libRes.libraries || []);
+        setJobs(jobsRes.jobs || []);
+
+        const st = loadLocalFrontendState();
+        setFrontendState(st);
+
+        const loadedIds = new Set((cat.games || []).map((g) => g.id));
+        setSelectedPlatformId((prev) => {
+          if (cat.platforms?.some((p) => p.id === prev && p.count > 0)) return prev;
+          return cat.platforms?.find((p) => p.count > 0)?.id || cat.platforms?.[0]?.id || 'famicom';
         });
-        st.gameConfigs = nextConfigs;
-        vitrineClient.saveFrontendState({ gameConfigs: nextConfigs }).catch(() => {});
-      }
 
-      setFrontendState(st);
-      setJobs(jobsRes.jobs || []);
-      if (cat.platforms?.length && !cat.platforms.some((p) => p.id === selectedPlatformId)) {
-        setSelectedPlatformId(cat.platforms[0].id);
-      }
-      if (cat.games?.length && !selectedGameId) {
-        const inLauncherSorted = cat.games
-          .filter((g) => st.gameConfigs?.[g.id]?.inLauncher)
-          .sort((a, b) =>
-            String(st.gameConfigs?.[b.id]?.lastTouchAt || '').localeCompare(
-              String(st.gameConfigs?.[a.id]?.lastTouchAt || '')
-            )
-          );
-        const firstPick = inLauncherSorted[0] || cat.games.find((g) => g.scraped) || cat.games[0];
-        setSelectedGameId(firstPick.id);
-      }
-      refreshScreenScraper();
-    } catch {
-      setBackendOnline(false);
+        setSelectedGameId((prev) => {
+          if (prev && loadedIds.has(prev)) return prev;
+          const inLauncherSorted = (cat.games || [])
+            .filter((g) => st.gameConfigs?.[g.id]?.inLauncher)
+            .sort((a, b) =>
+              String(st.gameConfigs?.[b.id]?.lastTouchAt || '').localeCompare(
+                String(st.gameConfigs?.[a.id]?.lastTouchAt || '')
+              )
+            );
+          if (inLauncherSorted[0]) return inLauncherSorted[0].id;
+          return cat.games?.find((g) => g.platformId === 'famicom')?.id || cat.games?.[0]?.id || '';
+        });
 
-      // 读取本地保存的配置状态（独立离线持久化）
-      let restoredState = DEFAULT_FRONTEND_STATE;
-      try {
-        const rawSaved = localStorage.getItem(OFFLINE_STATE_STORAGE_KEY);
-        if (rawSaved) {
-          const parsed = JSON.parse(rawSaved) as Partial<FrontendStatePayload>;
-          restoredState = {
-            ...DEFAULT_FRONTEND_STATE,
-            ...parsed,
-            global: { ...DEFAULT_FRONTEND_STATE.global, ...(parsed.global || {}) },
-            platformDefaults: { ...DEFAULT_FRONTEND_STATE.platformDefaults, ...(parsed.platformDefaults || {}) },
-            gameConfigs: { ...DEFAULT_FRONTEND_STATE.gameConfigs, ...(parsed.gameConfigs || {}) },
-            apps: parsed.apps || DEFAULT_FRONTEND_STATE.apps,
-          };
-        }
-      } catch {
-        // ignore
-      }
+        refreshScreenScraper();
+      } catch (err: unknown) {
+        setBackendOnline(false);
+        setBackendError((err as Error).message || '无法连接服务端');
+        const restoredState = loadLocalFrontendState();
 
-      // 若处于 Android 原生宿主内，尝试直接扫描本机存储 ROM 与媒体
-      let activeGames: LibraryGameItem[] = [];
-      let activePlatforms: LibraryPlatformSummary[] = [];
-      try {
-        const rawLocal = window.VitrineAndroidBridge?.scanLocalGames?.();
-        if (rawLocal) {
-          const parsedLocal = JSON.parse(rawLocal) as {
-            games?: LibraryGameItem[];
-            platforms?: LibraryPlatformSummary[];
-            romRoots?: string[];
-          };
-          if (Array.isArray(parsedLocal.games) && parsedLocal.games.length > 0) {
-            activeGames = parsedLocal.games;
-            activePlatforms = parsedLocal.platforms || [];
-          }
-        }
-      } catch {
-        // ignore
-      }
-
-      if (activeGames.length === 0) {
-        activeGames = OFFLINE_FALLBACK_GAMES;
-        activePlatforms = OFFLINE_FALLBACK_PLATFORMS;
-      } else {
-        // 自动将本机扫描到的前 10 款游戏预热加入启动页（若尚未配置）
-        const hasAny = activeGames.some((g) => restoredState.gameConfigs?.[g.id]?.inLauncher);
-        if (!hasAny) {
-          const nowStr = new Date().toISOString().replace('T', ' ').slice(0, 19);
-          const nextGcfgs = { ...(restoredState.gameConfigs || {}) };
-          activeGames.slice(0, 10).forEach((g, i) => {
-            nextGcfgs[g.id] = {
-              ...(nextGcfgs[g.id] || {}),
-              inLauncher: true,
-              lastTouchAt: nowStr.slice(0, 17) + String(50 - i).padStart(2, '0'),
-              playMinutes: nextGcfgs[g.id]?.playMinutes ?? 0,
+        let activeGames: LibraryGameItem[] = [];
+        let activePlatforms: LibraryPlatformSummary[] = [];
+        try {
+          const rawLocal = window.VitrineAndroidBridge?.scanLocalGames?.();
+          if (rawLocal) {
+            const parsedLocal = JSON.parse(rawLocal) as {
+              games?: LibraryGameItem[];
+              platforms?: LibraryPlatformSummary[];
             };
-          });
-          restoredState = { ...restoredState, gameConfigs: nextGcfgs };
+            if (Array.isArray(parsedLocal.games) && parsedLocal.games.length > 0) {
+              activeGames = parsedLocal.games;
+              activePlatforms = parsedLocal.platforms || [];
+            }
+          }
+        } catch {
+          // ignore
         }
-      }
 
-      setFrontendState(restoredState);
-      setGames(activeGames);
-      setPlatforms(activePlatforms);
-      setLibraries([
-        {
-          id: 'android-local',
-          name: '本机存储 (/sdcard/ROMs)',
-          kind: 'local',
-          path: '/storage/emulated/0/ROMs',
-          enabled: true,
-          writable: false,
-          isDefaultLocal: true,
-          status: {
-            online: true,
-            gamesCount: activeGames.length,
-            message: activeGames === OFFLINE_FALLBACK_GAMES ? '内置离线展陈样例库（未发现本机 ROM）' : '已加载本机 ROM 扫描结果',
+        if (activeGames.length === 0) {
+          activeGames = OFFLINE_FALLBACK_GAMES;
+          activePlatforms = OFFLINE_FALLBACK_PLATFORMS;
+        }
+
+        setFrontendState(restoredState);
+        setRawGames(activeGames);
+        setPlatforms(activePlatforms);
+        setLibraries([
+          {
+            id: 'web-offline-demo',
+            name: '离线演示样本库',
+            kind: 'local',
+            url: getApiBase() || 'http://127.0.0.1:8780',
+            enabled: true,
+            writable: false,
+            status: {
+              online: false,
+              gamesCount: activeGames.length,
+              message: '未连接服务端；可在游戏库浏览演示样本或选择本机 ROM 试玩',
+            },
           },
-        },
-      ]);
-      setSelectedPlatformId((prev) =>
-        activePlatforms.some((p) => p.id === prev) ? prev : activePlatforms[0]?.id || 'famicom'
-      );
-      setSelectedGameId((prev) =>
-        activeGames.some((g) => g.id === prev) ? prev : activeGames[0]?.id || ''
-      );
-    } finally {
-      setLoading(false);
-    }
-  }, [refreshScreenScraper, selectedGameId, selectedPlatformId]);
+        ]);
+        setSelectedPlatformId((prev) =>
+          activePlatforms.some((p) => p.id === prev) ? prev : activePlatforms[0]?.id || 'famicom'
+        );
+        setSelectedGameId((prev) =>
+          activeGames.some((g) => g.id === prev) ? prev : activeGames[0]?.id || ''
+        );
+      } finally {
+        setLoading(false);
+      }
+    },
+    [refreshScreenScraper]
+  );
 
   useEffect(() => {
+    if (initialBootRef.current) return;
+    initialBootRef.current = true;
     refreshAll(false);
   }, [refreshAll]);
 
-  // 轮询进行中的异步任务（NAS 拉取 / 刮削）
-  const hasActiveJobs = useMemo(
+  const combinedJobs = useMemo(() => [...localJobs, ...jobs], [localJobs, jobs]);
+  const hasActiveServerJobs = useMemo(
     () => jobs.some((j) => j.state === 'queued' || j.state === 'running'),
     [jobs]
   );
 
   useEffect(() => {
-    if (!backendOnline || !hasActiveJobs) return;
+    if (!backendOnline || !hasActiveServerJobs) return;
     const timer = window.setInterval(async () => {
       try {
         const res = await vitrineClient.getJobs();
         const nextJobs = res.jobs || [];
         setJobs(nextJobs);
-        const stillRunning = nextJobs.some((j) => j.state === 'queued' || j.state === 'running');
-        if (!stillRunning) {
-          const cat = await vitrineClient.getCatalog(false);
-          setPlatforms(cat.platforms || []);
-          setGames(cat.games || []);
-          showToast('后台同步 / 刮削任务已完成');
+        if (!nextJobs.some((j) => j.state === 'queued' || j.state === 'running')) {
+          await refreshAll(false);
+          showToast('服务端后台任务已完成');
         }
       } catch {
         // ignore
       }
-    }, 1000);
+    }, 1500);
     return () => window.clearInterval(timer);
-  }, [backendOnline, hasActiveJobs, showToast]);
+  }, [backendOnline, hasActiveServerJobs, refreshAll, showToast]);
+
+  const platformsRef = useRef(platforms);
+  platformsRef.current = platforms;
+  const rawGamesRef = useRef(rawGames);
+  rawGamesRef.current = rawGames;
+
+  const loadGameDetail = useCallback(
+    async (workKey: string) => {
+      if (!backendOnline || !workKey) return;
+      try {
+        const platId = rawGamesRef.current.find((g) => g.id === workKey)?.platformId;
+        const plat = platformsRef.current.find((p) => p.id === platId);
+        const detailed = await vitrineClient.getWorkDetail(workKey, plat);
+        setRawGames((prev) => prev.map((g) => (g.id === workKey ? { ...g, ...detailed } : g)));
+      } catch {
+        // ignore
+      }
+    },
+    [backendOnline]
+  );
 
   const getGameConfig = useCallback(
     (gameId: string): GameConfigEntry => frontendState.gameConfigs?.[gameId] || {},
@@ -601,7 +715,8 @@ export const VitrineProvider: React.FC<{ children: React.ReactNode }> = ({ child
       return {
         metaTier: ov.metaTier || pDef.metaTier || g.metaTier || '3',
         showText: isCenter ? false : typeof ov.showText === 'boolean' ? ov.showText : g.showText,
-        videoDelaySec: Number(ov.videoDelaySec || g.videoDelaySec || 5),
+        videoAutoPlay: Boolean(g.videoAutoPlay),
+        videoDelaySec: Number(ov.videoDelaySec || g.videoDelaySec || 15),
         modelMode: ov.modelMode || pDef.modelMode || pMeta?.defaultModel || 'box',
       };
     },
@@ -641,10 +756,20 @@ export const VitrineProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const updateGlobalSettings = useCallback(
     (patch: Partial<FrontendStatePayload['global']>, theme?: FrontendTheme) => {
-      const nextGlobal = { ...frontendState.global, ...patch };
+      const nextTheme = theme || frontendState.theme;
+      const themeChanged = Boolean(theme && theme !== frontendState.theme);
+      const isCenter = (patch.queuePos || frontendState.global.queuePos) === 'center';
+      const nextIconSize =
+        patch.iconSize ||
+        (themeChanged && !isCenter ? THEME_DEFAULT_ICON_SIZE[nextTheme] : frontendState.global.iconSize);
+      const nextGlobal = {
+        ...frontendState.global,
+        ...patch,
+        iconSize: nextIconSize,
+      };
       persistFrontendState({
         ...frontendState,
-        theme: theme || frontendState.theme,
+        theme: nextTheme,
         global: nextGlobal,
       });
     },
@@ -697,39 +822,33 @@ export const VitrineProvider: React.FC<{ children: React.ReactNode }> = ({ child
   );
 
   const clearUnlockedConfigs = useCallback(async () => {
-    if (backendOnline) {
-      const res = await vitrineClient.clearUnlockedConfigs();
-      setFrontendState(res.state);
-      showToast(`已清空 ${res.cleared} 项未锁定独立配置`);
-    } else {
-      const next = { ...frontendState.gameConfigs };
-      Object.keys(next).forEach((k) => {
-        if (!next[k]?.configLocked) {
-          next[k] = { ...next[k], overrides: {}, hasCustomConfig: false };
-        }
-      });
-      persistFrontendState({ ...frontendState, gameConfigs: next });
-    }
-  }, [backendOnline, frontendState, persistFrontendState, showToast]);
+    const next = { ...frontendState.gameConfigs };
+    let cleared = 0;
+    Object.keys(next).forEach((k) => {
+      if (!next[k]?.configLocked && next[k]?.hasCustomConfig) {
+        next[k] = { ...next[k], overrides: {}, hasCustomConfig: false };
+        cleared++;
+      }
+    });
+    persistFrontendState({ ...frontendState, gameConfigs: next });
+    showToast(`已清空 ${cleared} 项未锁定独立配置`);
+  }, [frontendState, persistFrontendState, showToast]);
 
   const clearLauncherByRule = useCallback(
     async (rule: 'lt10' | 'after50' | 'all') => {
-      if (backendOnline) {
-        const res = await vitrineClient.clearLauncher(rule);
-        setFrontendState(res.state);
-        showToast(`已从启动页移除 ${res.removed} 款游戏`);
-      } else {
-        const next = { ...frontendState.gameConfigs };
-        launcherGames.forEach((g, idx) => {
-          const mins = next[g.id]?.playMinutes || 0;
-          if (rule === 'all' || (rule === 'lt10' && mins < 10) || (rule === 'after50' && idx >= 50)) {
-            next[g.id] = { ...(next[g.id] || {}), inLauncher: false };
-          }
-        });
-        persistFrontendState({ ...frontendState, gameConfigs: next });
-      }
+      const next = { ...frontendState.gameConfigs };
+      let removed = 0;
+      launcherGames.forEach((g, idx) => {
+        const mins = next[g.id]?.playMinutes || 0;
+        if (rule === 'all' || (rule === 'lt10' && mins < 10) || (rule === 'after50' && idx >= 50)) {
+          next[g.id] = { ...(next[g.id] || {}), inLauncher: false };
+          removed++;
+        }
+      });
+      persistFrontendState({ ...frontendState, gameConfigs: next });
+      showToast(`已从启动页移除 ${removed} 款游戏`);
     },
-    [backendOnline, frontendState, launcherGames, persistFrontendState, showToast]
+    [frontendState, launcherGames, persistFrontendState, showToast]
   );
 
   const addAppTile = useCallback(
@@ -751,6 +870,25 @@ export const VitrineProvider: React.FC<{ children: React.ReactNode }> = ({ child
     [frontendState, persistFrontendState]
   );
 
+  const exportFrontendStateJson = useCallback(() => JSON.stringify(frontendState, null, 2), [frontendState]);
+
+  const importFrontendStateJson = useCallback(
+    (jsonText: string) => {
+      const parsed = JSON.parse(jsonText) as Partial<FrontendStatePayload>;
+      const merged: FrontendStatePayload = {
+        ...DEFAULT_FRONTEND_STATE,
+        ...parsed,
+        global: { ...DEFAULT_FRONTEND_STATE.global, ...(parsed.global || {}) },
+        platformDefaults: { ...DEFAULT_FRONTEND_STATE.platformDefaults, ...(parsed.platformDefaults || {}) },
+        gameConfigs: parsed.gameConfigs || {},
+        apps: Array.isArray(parsed.apps) ? parsed.apps : DEFAULT_FRONTEND_STATE.apps,
+      };
+      persistFrontendState(merged);
+      showToast('已导入网页端应用配置');
+    },
+    [persistFrontendState, showToast]
+  );
+
   const openGameDetail = useCallback(
     (gameId: string, fromRoute?: AppRoute) => {
       sound.playSelect();
@@ -758,7 +896,7 @@ export const VitrineProvider: React.FC<{ children: React.ReactNode }> = ({ child
       setDetailBackRoute(fromRoute || route);
       setRoute('game-detail');
     },
-    [route]
+    [route, setRoute]
   );
 
   const openVersionModal = useCallback((gameId: string, launchAfterPick = false) => {
@@ -782,66 +920,143 @@ export const VitrineProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const closeSettings = useCallback(() => setSettingsModal((s) => ({ ...s, open: false })), []);
 
   const launchGame = useCallback(
-    async (gameId: string, overrideReleaseId?: string, forceCache = false) => {
+    async (gameId: string, overrideReleaseId?: string) => {
       const game = games.find((g) => g.id === gameId);
       if (!game) return;
       const cfg = getGameConfig(gameId);
       const chosenId = overrideReleaseId || cfg.selectedReleaseId;
 
-      // 首次启动且存在多个版本时弹窗选择
       if (!overrideReleaseId && game.releases.length > 1 && !cfg.firstLaunchChosen) {
         setVersionModal({ gameId, launchAfterPick: true });
         return;
       }
 
       sound.playCartridgeSnap();
-      if (backendOnline) {
-        try {
-          const prep = await vitrineClient.prepareLaunch(gameId, chosenId, forceCache);
-          setLaunchOverlay({ open: true, game, prep, releaseId: chosenId });
-          // 同步本地状态时间戳
-          const stateRes = await vitrineClient.getFrontendState();
-          setFrontendState(stateRes.state);
-        } catch (err: unknown) {
-          showToast(`启动准备失败: ${(err as Error).message}`);
-        }
-      } else {
-        const nowStr = new Date().toISOString().replace('T', ' ').slice(0, 19);
-        const targetRel = game.releases.find((r) => r.id === chosenId) || game.releases[0];
-        updateGameConfig(gameId, {
-          inLauncher: true,
-          lastTouchAt: nowStr,
-          playMinutes: (cfg.playMinutes || 0) + 5,
-          firstLaunchChosen: true,
-          selectedReleaseId: targetRel?.id,
-        });
+      const nowStr = new Date().toISOString().replace('T', ' ').slice(0, 19);
+      const targetRel = game.releases.find((r) => r.id === chosenId) || game.releases[0];
+      updateGameConfig(gameId, {
+        inLauncher: true,
+        lastTouchAt: nowStr,
+        firstLaunchChosen: true,
+        selectedReleaseId: targetRel?.id,
+      });
 
-        const romAbs = targetRel?.absPath || '';
-        const pkg = ANDROID_EMULATOR_PACKAGES[game.platformId] || '';
-        if (romAbs && window.VitrineAndroidBridge?.launchExternalEmulator) {
-          const launched = window.VitrineAndroidBridge.launchExternalEmulator(pkg, romAbs);
-          if (launched) {
-            showToast(`已拉起模拟器运行 ${game.title}`);
-            return;
-          }
+      const romAbs = targetRel?.absPath || '';
+      const pkg = ANDROID_EMULATOR_PACKAGES[game.platformId] || '';
+      if (romAbs && window.VitrineAndroidBridge?.launchExternalEmulator) {
+        const launched = window.VitrineAndroidBridge.launchExternalEmulator(pkg, romAbs);
+        if (launched) {
+          showToast(`已拉起模拟器运行 ${game.title}`);
+          return;
         }
+      }
 
+      if (game.platformId === 'famicom') {
         setLaunchOverlay({
           open: true,
           game,
+          releaseId: targetRel?.id,
           prep: {
             ok: true,
-            mode: 'local_direct',
-            launchPath: romAbs || targetRel?.relPath || '',
-            note: romAbs
-              ? '未检测到对应模拟器，请在 RP Duo 上安装 RetroArch / Azahar / PPSSPP 等模拟器。'
-              : '内置离线展陈样本（将游戏放入 /sdcard/ROMs/<平台>/ 后点扫描本机目录即可直启）',
+            mode: 'web_fc_wasm',
+            launchPath: targetRel?.relPath || targetRel?.filename || '',
+            note: 'FC 网页端内嵌模拟器已就绪',
           },
-          releaseId: chosenId,
         });
+        return;
+      }
+
+      if (RETRO_WASM_CORES[game.platformId]) {
+        setLaunchOverlay({
+          open: true,
+          game,
+          releaseId: targetRel?.id,
+          prep: {
+            ok: true,
+            mode: 'web_retro_wasm' as LaunchPrepareResponse['mode'],
+            launchPath: targetRel?.relPath || targetRel?.filename || '',
+            note: `已匹配 RetroArch Wasm 核心 (${RETRO_WASM_CORES[game.platformId].label})`,
+          },
+        });
+        return;
+      }
+
+      setLaunchOverlay({
+        open: true,
+        game,
+        releaseId: targetRel?.id,
+        prep: {
+          ok: true,
+          mode: 'pending_impl',
+          launchPath: targetRel?.relPath || targetRel?.filename || '—',
+          sizeBytes: targetRel?.sizeBytes,
+          note: '重型主机/PC 平台支持通过本机伴侣服务 (http://127.0.0.1:8781)、vitrine:// 协议或直接下载 ROM 运行。',
+        },
+      });
+    },
+    [games, getGameConfig, showToast, updateGameConfig]
+  );
+
+  const launchCardBundleRom = useCallback(
+    (bundle: ParsedCardBundle) => {
+      if (!bundle.romBytes) return;
+      const pid = bundle.metadata.platformId || 'famicom';
+      const fakeGame: LibraryGameItem = {
+        id: bundle.metadata.workKey || `card-${Date.now()}`,
+        platformId: pid,
+        platformName: bundle.metadata.platformShort || pid,
+        platformShort: bundle.metadata.platformShort || pid.toUpperCase(),
+        accent: '#38bdf8',
+        title: bundle.metadata.title,
+        titleEn: bundle.metadata.titleEn || bundle.metadata.title,
+        developer: bundle.metadata.developer || '',
+        publisher: '',
+        releaseDate: bundle.metadata.releaseDate || '',
+        genre: '',
+        players: '1 人',
+        synopsis: bundle.metadata.synopsis || '',
+        media: { cover: bundle.coverDataUrl },
+        releases: [],
+        hasLocal: true,
+        hasNas: false,
+        syncState: 'local_only',
+        scraped: true,
+        sizeBytes: bundle.romBytes.byteLength,
+      };
+      setLaunchOverlay({
+        open: true,
+        game: fakeGame,
+        bundledRomBytes: bundle.romBytes,
+        bundledRomFilename: bundle.romFilename || bundle.metadata.romFilename || 'card.rom',
+        prep: {
+          ok: true,
+          mode:
+            pid === 'famicom'
+              ? 'web_fc_wasm'
+              : RETRO_WASM_CORES[pid]
+                ? ('web_retro_wasm' as LaunchPrepareResponse['mode'])
+                : 'pending_impl',
+        },
+      });
+    },
+    []
+  );
+
+  const finishWebPlaySession = useCallback(
+    (gameId: string, playedSeconds: number) => {
+      const cfg = getGameConfig(gameId);
+      const addMins = playedSeconds >= 10 ? Math.max(1, Math.round(playedSeconds / 60)) : 0;
+      updateGameConfig(gameId, {
+        inLauncher: true,
+        lastTouchAt: new Date().toISOString().replace('T', ' ').slice(0, 19),
+        playMinutes: (cfg.playMinutes || 0) + addMins,
+      });
+      setLaunchOverlay(null);
+      if (addMins > 0) {
+        showToast(`已退出游戏并返回展柜（本次记录 ${addMins} 分钟）`);
       }
     },
-    [backendOnline, games, getGameConfig, showToast, updateGameConfig]
+    [getGameConfig, showToast, updateGameConfig]
   );
 
   const selectGameRelease = useCallback(
@@ -855,75 +1070,153 @@ export const VitrineProvider: React.FC<{ children: React.ReactNode }> = ({ child
     [launchGame, updateGameConfig]
   );
 
-  const launchApp = useCallback((app: AppTileItem) => {
-    sound.playSelect();
-    if (app.packageName && window.VitrineAndroidBridge?.launchExternalEmulator) {
-      const ok = window.VitrineAndroidBridge.launchExternalEmulator(app.packageName, '');
-      if (ok) {
-        showToast(`正在打开 ${app.name}`);
+  const launchApp = useCallback(
+    (app: AppTileItem) => {
+      sound.playSelect();
+      if (app.packageName && window.VitrineAndroidBridge?.launchExternalEmulator) {
+        const ok = window.VitrineAndroidBridge.launchExternalEmulator(app.packageName, '');
+        if (ok) {
+          showToast(`正在打开 ${app.name}`);
+          return;
+        }
+      }
+      const targetUrl = (app.launchUrl || app.packageName || '').trim();
+      if (/^https?:\/\//i.test(targetUrl)) {
+        window.open(targetUrl, '_blank', 'noopener,noreferrer');
+        showToast(`已在新标签页打开 ${app.name}`);
         return;
       }
-    }
-    setLaunchOverlay({ open: true, app });
-  }, [showToast]);
+      if (/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(targetUrl)) {
+        window.location.href = targetUrl;
+        showToast(`已尝试唤起协议 ${targetUrl}`);
+        return;
+      }
+      setLaunchOverlay({ open: true, app });
+    },
+    [showToast]
+  );
 
-  const closeLaunchOverlay = useCallback(() => {
-    setLaunchOverlay(null);
-  }, []);
+  const closeLaunchOverlay = useCallback(() => setLaunchOverlay(null), []);
 
   const pullGamesToLocal = useCallback(
-    async (payload: { gameKeys?: string[]; platformId?: string; targetLibraryId?: string; includeVideo?: boolean }) => {
+    async (payload: { gameKeys?: string[]; platformId?: string }) => {
       if (!backendOnline) {
-        showToast('需要连接本地后端服务才能执行 NAS 拉取');
+        showToast('需要连接服务端才能缓存 ROM 到浏览器本地');
         return;
       }
-      try {
-        await vitrineClient.startNasPull(payload);
-        const jobsRes = await vitrineClient.getJobs();
-        setJobs(jobsRes.jobs || []);
-        showToast('已开始从 NAS 拉取到本地库');
-      } catch (err: unknown) {
-        showToast(`发起拉取失败: ${(err as Error).message}`);
+      const targets = payload.gameKeys?.length
+        ? games.filter((g) => payload.gameKeys!.includes(g.id))
+        : payload.platformId
+          ? games.filter((g) => g.platformId === payload.platformId).slice(0, 30)
+          : [];
+      if (targets.length === 0) return;
+
+      const jobId = `opfs-${Date.now()}`;
+      setLocalJobs((prev) => [
+        ...prev,
+        {
+          jobId,
+          type: 'nas_pull',
+          title: `缓存 ROM 到浏览器 (${targets.length})`,
+          state: 'running',
+          total: targets.length,
+          completed: 0,
+          failed: 0,
+          message: '准备拉取...',
+        },
+      ]);
+
+      let done = 0;
+      let failed = 0;
+      for (const g of targets) {
+        const rel = g.releases[0];
+        if (!rel || rel.sizeBytes === 0) {
+          failed++;
+        } else {
+          try {
+            const bytes = await vitrineClient.fetchRomBytes(rel.id);
+            await putCachedRom(rel.id, rel.filename, bytes);
+            markReleaseCached(rel.id);
+            done++;
+          } catch {
+            failed++;
+          }
+        }
+        setLocalJobs((prev) =>
+          prev.map((j) =>
+            j.jobId === jobId
+              ? { ...j, completed: done + failed, failed, currentFile: rel?.filename || g.title }
+              : j
+          )
+        );
       }
+
+      setLocalJobs((prev) => prev.filter((j) => j.jobId !== jobId));
+      showToast(`浏览器本地缓存完成：成功 ${done} 个${failed ? `，跳过/失败 ${failed} 个` : ''}`);
     },
-    [backendOnline, showToast]
+    [backendOnline, games, markReleaseCached, showToast]
   );
 
   const removeLocalCopy = useCallback(
     async (gameKey: string) => {
-      if (!backendOnline) return;
-      try {
-        await vitrineClient.removeLocalCopy(gameKey);
-        showToast('已安全清理本地副本（保留 NAS 源）');
-        await refreshAll(false);
-      } catch (err: unknown) {
-        showToast((err as Error).message);
+      const target = games.find((g) => g.id === gameKey);
+      if (!target) return;
+      for (const rel of target.releases) {
+        await deleteCachedRom(rel.id);
       }
+      setCachedReleaseIds(new Set(listCachedRoms().map((c) => c.releaseId)));
+      showToast(`已清理「${target.title}」的浏览器本地 ROM 缓存`);
     },
-    [backendOnline, refreshAll, showToast]
+    [games, showToast]
   );
 
   const scrapeGame = useCallback(
     async (gameKey: string) => {
       if (!backendOnline) {
-        showToast('离线演示模式无法调用 ScreenScraper');
+        showToast('需要连接服务端才能调用 ScreenScraper 刮削');
         return;
       }
       try {
         await vitrineClient.scrapeGame(gameKey);
         const jobsRes = await vitrineClient.getJobs();
         setJobs(jobsRes.jobs || []);
-        showToast('已加入 ScreenScraper 刮削队列');
+        showToast('已触发服务端 ScreenScraper 刮削任务');
       } catch (err: unknown) {
-        showToast((err as Error).message);
+        showToast(`刮削请求失败: ${(err as Error).message}`);
       }
     },
     [backendOnline, showToast]
   );
 
+  const saveServerMetadata = useCallback(
+    async (
+      workKey: string,
+      overrides: {
+        title_zh?: string;
+        developer?: string;
+        release_date?: string;
+        genres?: string[];
+        synopsis?: string;
+      }
+    ): Promise<boolean> => {
+      if (!backendOnline) return false;
+      try {
+        await vitrineClient.saveWorkMetadata(workKey, overrides);
+        await loadGameDetail(workKey);
+        showToast('已同步元数据覆写到服务端');
+        return true;
+      } catch (err: unknown) {
+        showToast(`服务端同步未写入（已保留本地覆写）: ${(err as Error).message}`);
+        return false;
+      }
+    },
+    [backendOnline, loadGameDetail, showToast]
+  );
+
   const value: VitrineContextValue = {
     loading,
     backendOnline,
+    backendError,
     toastText,
     showToast,
     route,
@@ -941,8 +1234,9 @@ export const VitrineProvider: React.FC<{ children: React.ReactNode }> = ({ child
     launcherGames,
     libraries,
     frontendState,
-    jobs,
+    jobs: combinedJobs,
     ssSource,
+    cachedReleaseIds,
     getGameConfig,
     getEffectiveConfig,
     getMergedGameDisplay,
@@ -955,6 +1249,8 @@ export const VitrineProvider: React.FC<{ children: React.ReactNode }> = ({ child
     clearLauncherByRule,
     addAppTile,
     removeAppTile,
+    exportFrontendStateJson,
+    importFrontendStateJson,
     versionModal,
     openVersionModal,
     closeVersionModal,
@@ -966,13 +1262,24 @@ export const VitrineProvider: React.FC<{ children: React.ReactNode }> = ({ child
     openSettings,
     closeSettings,
     launchOverlay,
+    launcherVideoStatus,
+    launcherVideoCountdown,
+    setLauncherVideoStatus,
+    setLauncherVideoCountdown,
+    launcherVideoPlayNonce,
+    triggerLauncherVideoPlay,
     launchGame,
+    launchCardBundleRom,
     launchApp,
+    finishWebPlaySession,
     closeLaunchOverlay,
+    markReleaseCached,
+    loadGameDetail,
     refreshAll,
     pullGamesToLocal,
     removeLocalCopy,
     scrapeGame,
+    saveServerMetadata,
     refreshScreenScraper,
   };
 

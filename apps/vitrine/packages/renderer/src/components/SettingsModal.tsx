@@ -1,7 +1,18 @@
 import React, { useState } from 'react';
-import type { FrontendTheme, LibraryKind, ModelMode, QueuePosition } from '@vitrine/core';
-import { getApiBase, setApiBase, vitrineClient } from '../api/vitrineClient';
-import { SettingsTab, useVitrine } from '../store/VitrineContext';
+import type { FrontendTheme, IconRadiusTier, ModelMode, QueuePosition } from '@vitrine/core';
+import {
+  getApiBase,
+  getApiToken,
+  getSavedAdminUrl,
+  resolveAdminConsoleUrl,
+  setAdminUrl,
+  setApiBase,
+  setApiToken,
+  vitrineClient,
+} from '../api/vitrineClient';
+import { useVitrine, SettingsTab } from '../store/VitrineContext';
+import { clearAllCachedRoms, getCacheBackendKind, listCachedRoms } from '../utils/opfsCache';
+import { CardBundleModal } from './CardBundleModal';
 
 export const SettingsModal: React.FC = () => {
   const {
@@ -14,6 +25,7 @@ export const SettingsModal: React.FC = () => {
     frontendState,
     ssSource,
     backendOnline,
+    backendError,
     showToast,
     setQueuePos,
     updateGlobalSettings,
@@ -22,36 +34,28 @@ export const SettingsModal: React.FC = () => {
     clearGameOverride,
     clearUnlockedConfigs,
     clearLauncherByRule,
+    exportFrontendStateJson,
+    importFrontendStateJson,
     openGameMenu,
     refreshAll,
-    refreshScreenScraper,
+    launchCardBundleRom,
   } = useVitrine();
 
-  // 添加库表单状态
-  const [newKind, setNewKind] = useState<LibraryKind>('nas_mount');
-  const [newName, setNewName] = useState('');
-  const [newPath, setNewPath] = useState('');
-  const [newUrl, setNewUrl] = useState('');
-  const [newUser, setNewUser] = useState('');
-  const [newPwd, setNewPwd] = useState('');
-  const [newWritable, setNewWritable] = useState(true);
-  const [newDefaultLocal, setNewDefaultLocal] = useState(false);
-  const [probeMsg, setProbeMsg] = useState('');
-
-  // 远端 API Base（方便 Android 设备直连 Unraid / PC 服务）
+  // 远端 API Base、管理台地址与鉴权 Token（对接 apps/server:8780 / UU远程端口映射）
   const [apiBaseInput, setApiBaseInput] = useState(() => getApiBase());
-
-  // ScreenScraper 账号表单
-  const [ssid, setSsid] = useState('');
-  const [sspwd, setSspwd] = useState('');
-  const [devid, setDevid] = useState('');
-  const [devpwd, setDevpwd] = useState('');
+  const [adminUrlInput, setAdminUrlInput] = useState(() => getSavedAdminUrl());
+  const [apiTokenInput, setApiTokenInput] = useState(() => getApiToken());
+  const [probeMsg, setProbeMsg] = useState('');
   const [ssStatusMsg, setSsStatusMsg] = useState('');
+  const [cardImportOpen, setCardImportOpen] = useState(false);
+
+  const cachedList = listCachedRoms();
+  const cachedTotalBytes = cachedList.reduce((acc, c) => acc + c.sizeBytes, 0);
 
   if (!settingsModal.open) return null;
 
   const tabs: { id: SettingsTab; label: string }[] = [
-    { id: 'libraries', label: '📂 游戏库与 NAS' },
+    { id: 'libraries', label: '🌐 服务连接与状态' },
     { id: 'global', label: '🎛 全局默认' },
     { id: 'platforms', label: '🎮 平台默认' },
     { id: 'custom', label: '🔒 独立配置列表' },
@@ -65,48 +69,39 @@ export const SettingsModal: React.FC = () => {
     return c?.hasCustomConfig || c?.configLocked;
   });
 
-  const handleTestNewLib = async () => {
-    setProbeMsg('测试连接中...');
+  const handleTestConnection = async () => {
+    setApiBase(apiBaseInput);
+    setAdminUrl(adminUrlInput);
+    setApiToken(apiTokenInput);
+    setProbeMsg('正在探测 /api/v2/health ...');
     try {
-      const res = await vitrineClient.testLibrary({
-        kind: newKind,
-        path: newPath,
-        url: newUrl,
-        username: newUser,
-        password: newPwd,
-        token: newPwd,
-        writable: newWritable,
-      });
-      setProbeMsg(res.ok ? `✅ ${res.message}` : `❌ ${res.message}`);
+      const h = await vitrineClient.getHealth();
+      const rttTxt = h.rttMs ? ` · RTT ${h.rttMs}ms` : '';
+      setProbeMsg(`✅ 已连接 (${h.mode}${rttTxt}) · 作品数 ${h.gamesCount} · ROM根 ${h.roms_root || '—'}`);
+      await refreshAll(false);
     } catch (err: unknown) {
-      setProbeMsg(`❌ ${(err as Error).message}`);
+      setProbeMsg(`❌ 连接失败: ${(err as Error).message}`);
     }
   };
 
-  const handleAddLibrary = async () => {
+  const handleExportConfig = () => {
+    const blob = new Blob([exportFrontendStateJson()], { type: 'application/json;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `vitrine-web-config-${new Date().toISOString().slice(0, 10)}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+    showToast('已导出网页端配置文件');
+  };
+
+  const handleImportConfig = async (file: File | undefined) => {
+    if (!file) return;
     try {
-      await vitrineClient.saveLibrary({
-        name: newName,
-        kind: newKind,
-        path: newPath,
-        url: newUrl,
-        username: newUser,
-        password: newPwd,
-        token: newPwd,
-        writable: newWritable,
-        isDefaultLocal: newKind === 'local' ? newDefaultLocal : false,
-        enabled: true,
-      });
-      setNewName('');
-      setNewPath('');
-      setNewUrl('');
-      setNewUser('');
-      setNewPwd('');
-      setProbeMsg('');
-      await refreshAll(false);
-      showToast('已添加游戏库并完成扫描');
+      const txt = await file.text();
+      importFrontendStateJson(txt);
     } catch (err: unknown) {
-      showToast(`添加失败: ${(err as Error).message}`);
+      showToast(`导入失败: ${(err as Error).message}`);
     }
   };
 
@@ -149,24 +144,134 @@ export const SettingsModal: React.FC = () => {
         </div>
 
         <div className="modal-body">
-          {/* 1. 游戏库路径与 NAS 管理 */}
+          {/* 1. 服务端连接与能力边界 */}
           {settingsModal.tab === 'libraries' && (
             <>
               <div className="cfg-row">
                 <div>
-                  <strong>允许向 NAS 写入刮削元数据（`.vitrine/`）</strong>
-                  <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
-                    开启后，NAS 库刮削结果直接存入 NAS 的 `.vitrine/` 目录（实现多端共享）；关闭则只写本机侧挂影子目录。
+                  <strong>服务端连接状态（apps/server · 8780）</strong>
+                  <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                    {backendOnline
+                      ? `✅ 已在线 · 共 ${games.length} 部作品 / ${platforms.filter((p) => p.count > 0).length} 个有游戏平台`
+                      : `○ 离线演示模式（${backendError || '未检测到本地/远端服务端'}）`}
+                  </div>
+                  <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginTop: 2 }}>
+                    当前网页入口: <code>{window.location.origin}</code> · 接口模式:{' '}
+                    <code>{apiBaseInput.trim() ? `直连 ${apiBaseInput.trim()}` : '同源代理（单端口映射推荐）'}</code>
                   </div>
                 </div>
-                <input
-                  type="checkbox"
-                  checked={frontendState.global.writeNasMetadata}
-                  onChange={(e) => updateGlobalSettings({ writeNasMetadata: e.target.checked })}
-                />
+                <a
+                  className="btn-secondary btn-sm"
+                  style={{ textDecoration: 'none' }}
+                  href={resolveAdminConsoleUrl()}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  🛠 打开管理台 ↗
+                </a>
               </div>
 
-              <h4 style={{ fontSize: 13.5 }}>已挂载游戏库 ({libraries.length})</h4>
+              <div className="cfg-row">
+                <div>
+                  <strong>双屏协同展示模式（快捷键 F10）</strong>
+                  <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                    在独立辅助屏或分屏视图中展示 3D 盒卡模型与说明书同步控制台
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className="btn-secondary btn-sm"
+                  onClick={() => {
+                    closeSettings();
+                    window.dispatchEvent(new CustomEvent('vitrine:enter-dual-screen'));
+                  }}
+                >
+                  📱 开启双屏 (F10)
+                </button>
+              </div>
+
+              <div
+                style={{
+                  padding: '10px 14px',
+                  borderRadius: 12,
+                  border: '1px solid rgba(56, 189, 248, 0.3)',
+                  background: 'rgba(56, 189, 248, 0.08)',
+                  fontSize: 12,
+                  lineHeight: 1.6,
+                  color: '#e0f2fe',
+                }}
+              >
+                <strong style={{ color: '#7dd3fc' }}>UU远程端口映射测试指引（推荐单端口模式）：</strong>
+                <div>
+                  1. <strong>单端口映射（最简，推荐）</strong>：被控端运行{' '}
+                  <code>apps/vitrine/scripts/start-web-remote.ps1</code>（或 <code>pnpm --dir apps/vitrine preview:renderer</code>），在 UU远程 仅映射本机 <code>4173</code>（预览极速模式）或 <code>5173</code>（开发模式）。下方「服务端地址」<strong>保持留空</strong>，所有 API、封面、视频、ROM 下载均走同源代理直通本机 <code>8780</code>。
+                </div>
+                <div>
+                  2. <strong>双端口映射（如需远端同时打开原版管理台）</strong>：在 UU远程 额外映射本机 <code>8780</code>，并在下方填入远端映射后的地址（例如 <code>http://127.0.0.1:18780</code>）。
+                </div>
+              </div>
+
+              <div className="form-grid-2">
+                <label>
+                  服务端 API 地址（UU远程单端口模式请留空）
+                  <input
+                    className="input-field"
+                    value={apiBaseInput}
+                    onChange={(e) => setApiBaseInput(e.target.value)}
+                    placeholder="留空 = 同源代理 → 8780（双端口直连可填 http://127.0.0.1:18780）"
+                  />
+                </label>
+                <label>
+                  原版管理台地址（可选，仅双端口映射时需要）
+                  <input
+                    className="input-field"
+                    value={adminUrlInput}
+                    onChange={(e) => setAdminUrlInput(e.target.value)}
+                    placeholder="留空 = 自动推导 :8780"
+                  />
+                </label>
+                <label style={{ gridColumn: '1 / -1' }}>
+                  访问 Token（仅走 Authorization 请求头，不进 URL）
+                  <input
+                    type="password"
+                    className="input-field"
+                    value={apiTokenInput}
+                    onChange={(e) => setApiTokenInput(e.target.value)}
+                    placeholder="服务端未设 Token 可留空"
+                  />
+                </label>
+              </div>
+
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
+                <button className="btn-primary btn-sm" onClick={handleTestConnection}>
+                  保存地址并测试连接
+                </button>
+                <button className="btn-secondary btn-sm" onClick={() => refreshAll(false)}>
+                  🔄 重新拉取目录
+                </button>
+                {backendOnline && (
+                  <button className="btn-secondary btn-sm" onClick={() => refreshAll(true)}>
+                    ⚡ 触发服务端全库重扫
+                  </button>
+                )}
+                <button className="btn-ghost btn-sm" onClick={() => setCardImportOpen(true)}>
+                  🃏 导入 .vitrine.jpg 卡牌包
+                </button>
+                <button className="btn-ghost btn-sm" onClick={handleExportConfig}>
+                  ⬇ 导出本地配置 JSON
+                </button>
+                <label className="btn-ghost btn-sm" style={{ cursor: 'pointer' }}>
+                  ⬆ 导入配置 JSON
+                  <input
+                    type="file"
+                    accept="application/json"
+                    style={{ display: 'none' }}
+                    onChange={(e) => handleImportConfig(e.target.files?.[0])}
+                  />
+                </label>
+              </div>
+              {probeMsg && <div style={{ fontSize: 12.5, color: 'var(--accent)' }}>{probeMsg}</div>}
+
               {libraries.map((lib) => (
                 <div
                   key={lib.id}
@@ -175,191 +280,56 @@ export const SettingsModal: React.FC = () => {
                     borderRadius: 12,
                     border: '1px solid var(--border)',
                     background: 'rgba(255,255,255,0.03)',
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                    alignItems: 'center',
-                    gap: 10,
-                    flexWrap: 'wrap',
                   }}
                 >
-                  <div style={{ minWidth: 0 }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                      <strong>{lib.name}</strong>
-                      <span className="pill-badge">{lib.kind}</span>
-                      {lib.isDefaultLocal && <span className="pill-badge synced">默认本地落盘库</span>}
-                      <span className={`pill-badge ${lib.status?.online ? 'local' : ''}`}>
-                        {lib.status?.online ? `在线 · ${lib.status.gamesCount} 项` : lib.status?.message || '离线'}
-                      </span>
-                    </div>
-                    <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 4, wordBreak: 'break-all' }}>
-                      {lib.path || lib.url}
-                    </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                    <strong>{lib.name}</strong>
+                    <span className="pill-badge">{lib.kind}</span>
+                    <span className={`pill-badge ${lib.status?.online ? 'local' : ''}`}>
+                      {lib.status?.online ? `在线 · ${lib.status.gamesCount} 项` : '离线'}
+                    </span>
                   </div>
-                  <div style={{ display: 'flex', gap: 6 }}>
-                    {lib.kind === 'local' && !lib.isDefaultLocal && (
-                      <button
-                        className="btn-ghost btn-sm"
-                        onClick={async () => {
-                          await vitrineClient.setDefaultLocalLibrary(lib.id);
-                          await refreshAll(false);
-                          showToast('已更新默认本地落盘目标');
-                        }}
-                      >
-                        设为默认本地库
-                      </button>
-                    )}
-                    <button
-                      className="btn-ghost btn-sm"
-                      onClick={async () => {
-                        const r = await vitrineClient.testLibrary({ id: lib.id });
-                        showToast(r.message);
-                      }}
-                    >
-                      测速/检测
-                    </button>
-                    <button
-                      className="btn-danger btn-sm"
-                      onClick={async () => {
-                        if (!window.confirm(`确认移除库「${lib.name}」吗？（不会删除磁盘上的文件）`)) return;
-                        await vitrineClient.deleteLibrary(lib.id);
-                        await refreshAll(false);
-                      }}
-                    >
-                      移除
-                    </button>
+                  <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 4 }}>
+                    {lib.status?.message || lib.url}
                   </div>
                 </div>
               ))}
 
-              <h4 style={{ fontSize: 13.5, marginTop: 6 }}>➕ 添加本地路径 / Unraid NAS 路径</h4>
-              <div className="form-grid-2">
-                <label>
-                  接入方式
-                  <select
-                    className="select-field"
-                    value={newKind}
-                    onChange={(e) => setNewKind(e.target.value as LibraryKind)}
-                  >
-                    <option value="local">本地路径 (Local Folder)</option>
-                    <option value="nas_mount">NAS 挂载路径 (Windows UNC \\NAS\... / 盘符)</option>
-                    <option value="nas_webdav">WebDAV 直连 (兼容 Android)</option>
-                    <option value="vitrine_server">Unraid VITRINE 服务端 (http://ip:8765)</option>
-                  </select>
-                </label>
-
-                <label>
-                  库显示名称
-                  <input
-                    className="input-field"
-                    value={newName}
-                    onChange={(e) => setNewName(e.target.value)}
-                    placeholder="如 Unraid 客厅全集 / 本地掌机精选"
-                  />
-                </label>
-
-                {(newKind === 'local' || newKind === 'nas_mount') ? (
-                  <label style={{ gridColumn: '1 / -1' }}>
-                    文件夹路径
-                    <input
-                      className="input-field"
-                      value={newPath}
-                      onChange={(e) => setNewPath(e.target.value)}
-                      placeholder={newKind === 'local' ? '如 D:\\RetroGames' : '如 \\\\192.168.1.10\\games\\roms'}
-                    />
-                  </label>
-                ) : (
-                  <>
-                    <label style={{ gridColumn: '1 / -1' }}>
-                      服务地址 URL
-                      <input
-                        className="input-field"
-                        value={newUrl}
-                        onChange={(e) => setNewUrl(e.target.value)}
-                        placeholder={
-                          newKind === 'nas_webdav'
-                            ? '如 https://192.168.1.10:5006/roms'
-                            : '如 http://192.168.1.10:8765'
-                        }
-                      />
-                    </label>
-                    {newKind === 'nas_webdav' && (
-                      <label>
-                        用户名
-                        <input
-                          className="input-field"
-                          value={newUser}
-                          onChange={(e) => setNewUser(e.target.value)}
-                        />
-                      </label>
-                    )}
-                    <label>
-                      {newKind === 'nas_webdav' ? '密码（仅存本机）' : '访问 Token（可选）'}
-                      <input
-                        type="password"
-                        className="input-field"
-                        value={newPwd}
-                        onChange={(e) => setNewPwd(e.target.value)}
-                      />
-                    </label>
-                  </>
-                )}
-              </div>
-
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'center' }}>
-                <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13 }}>
-                  <input
-                    type="checkbox"
-                    checked={newWritable}
-                    onChange={(e) => setNewWritable(e.target.checked)}
-                  />
-                  允许写入 `.vitrine/` 元数据
-                </label>
-                {newKind === 'local' && (
-                  <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13 }}>
-                    <input
-                      type="checkbox"
-                      checked={newDefaultLocal}
-                      onChange={(e) => setNewDefaultLocal(e.target.checked)}
-                    />
-                    设为 NAS 拉取默认本地目标库
-                  </label>
-                )}
-                <div style={{ flex: 1 }} />
-                <button className="btn-secondary btn-sm" disabled={!backendOnline} onClick={handleTestNewLib}>
-                  测试连通性
-                </button>
-                <button className="btn-primary btn-sm" disabled={!backendOnline} onClick={handleAddLibrary}>
-                  保存并扫描
-                </button>
-              </div>
-              {probeMsg && <div style={{ fontSize: 12.5, color: 'var(--accent)' }}>{probeMsg}</div>}
-
-              <div className="cfg-row" style={{ marginTop: 8 }}>
-                <div style={{ flex: 1 }}>
-                  <div style={{ fontWeight: 600, fontSize: 13 }}>前端直连后端地址（可选，供 Android 浏览器直连 Unraid）</div>
-                  <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
-                    留空表示使用同源 / Vite 代理；若从手机浏览器访问可填 `http://192.168.1.10:8765`
+              <div className="cfg-row">
+                <div>
+                  <strong>浏览器本地 ROM 离线缓存 ({getCacheBackendKind()})</strong>
+                  <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                    已缓存 {cachedList.length} 个 ROM · 占用 {(cachedTotalBytes / (1024 * 1024)).toFixed(2)} MB
                   </div>
                 </div>
-                <div style={{ display: 'flex', gap: 6 }}>
-                  <input
-                    className="input-field"
-                    style={{ width: 220 }}
-                    value={apiBaseInput}
-                    onChange={(e) => setApiBaseInput(e.target.value)}
-                    placeholder="留空 = 本机默认"
-                  />
-                  <button
-                    className="btn-secondary btn-sm"
-                    onClick={() => {
-                      setApiBase(apiBaseInput);
-                      refreshAll(false);
-                      showToast('后端地址已更新并重连');
-                    }}
-                  >
-                    应用
-                  </button>
-                </div>
+                <button
+                  className="btn-danger btn-sm"
+                  disabled={cachedList.length === 0}
+                  onClick={async () => {
+                    const n = await clearAllCachedRoms();
+                    showToast(`已清空 ${n} 个浏览器本地 ROM 缓存`);
+                    await refreshAll(false);
+                  }}
+                >
+                  清空本地缓存
+                </button>
+              </div>
+
+              <div
+                style={{
+                  padding: '12px 14px',
+                  borderRadius: 12,
+                  border: '1px solid rgba(56, 189, 248, 0.3)',
+                  background: 'rgba(56, 189, 248, 0.06)',
+                  fontSize: 12,
+                  lineHeight: 1.65,
+                  color: '#e2e8f0',
+                }}
+              >
+                <strong style={{ color: '#7dd3fc' }}>当前浏览器应用端能力与服务端边界说明：</strong>
+                <div>• 网页直玩：FC 使用内置 jsnes；SFC/GB/GBC/GBA/MD/PCE/PS1/N64/街机 使用 RetroArch Wasm (Nostalgist)；PS2/3DS/Switch 等支持伴侣/vitrine:// 与 ROM 下载。</div>
+                <div>• 前端已实装：OPFS/IndexedDB 离线缓存、pdf.js 说明书翻页、.vitrine.jpg 卡牌包导入导出、云存档上传/下载、单作刮削与元数据同步。</div>
+                <div>• 仍受服务端边界限制项（未修改 apps/server）：多端客户端配置云同步接口 (`/api/v2/client/frontend-state`)、服务端安全 fail-closed 与大库分页。</div>
               </div>
             </>
           )}
@@ -373,8 +343,8 @@ export const SettingsModal: React.FC = () => {
                   {[
                     {
                       id: 'ps5-3d' as FrontendTheme,
-                      title: '4. PS5 × 无框 3D 展柜（默认）',
-                      desc: '无框大背景 + 悬空 3D 盒卡模型 + 底部中号方块队列',
+                      title: '4. PS5 × 无框展柜（默认）',
+                      desc: '左下方 Wheel Logo 与作品信息 + 阴影后靠右 4:3 CRT 演示视频 + 底部平滑队列',
                     },
                     {
                       id: 'ns' as FrontendTheme,
@@ -440,7 +410,7 @@ export const SettingsModal: React.FC = () => {
               </div>
 
               <div className="cfg-row">
-                <span>方块图标大小（居中时锁定，默认中号）</span>
+                <span>方块图标大小（居中时锁定）</span>
                 <select
                   className="select-field"
                   style={{ width: 210 }}
@@ -448,9 +418,23 @@ export const SettingsModal: React.FC = () => {
                   value={frontendState.global.iconSize}
                   onChange={(e) => updateGlobalSettings({ iconSize: e.target.value as 'large' | 'medium' | 'small' })}
                 >
-                  <option value="large">大 (NS 模式)</option>
-                  <option value="medium">中 (第四套方案默认)</option>
-                  <option value="small">小 (PS5 模式)</option>
+                  <option value="large">大 (NS 模式 · ~18.5% 屏宽)</option>
+                  <option value="medium">中 (PS4 / 默认 · ~11.2% 屏宽)</option>
+                  <option value="small">小 (PS5 模式 · ~5.8% 屏宽)</option>
+                </select>
+              </div>
+
+              <div className="cfg-row">
+                <span>方块图标圆角（PS4 无 / NS 小 / PS5 大）</span>
+                <select
+                  className="select-field"
+                  style={{ width: 210 }}
+                  value={frontendState.global.iconRadius || 'small'}
+                  onChange={(e) => updateGlobalSettings({ iconRadius: e.target.value as IconRadiusTier })}
+                >
+                  <option value="none">无圆角 (PS4 直角)</option>
+                  <option value="small">小圆角 (NS 默认)</option>
+                  <option value="large">大圆角 (PS5 22%)</option>
                 </select>
               </div>
 
@@ -474,6 +458,20 @@ export const SettingsModal: React.FC = () => {
               </div>
 
               <div className="cfg-row">
+                <span>双屏协同展示模式（快捷键 F10）</span>
+                <button
+                  type="button"
+                  className="btn-secondary btn-sm"
+                  onClick={() => {
+                    closeSettings();
+                    window.dispatchEvent(new CustomEvent('vitrine:enter-dual-screen'));
+                  }}
+                >
+                  📱 开启双屏 (F10)
+                </button>
+              </div>
+
+              <div className="cfg-row">
                 <span>背景元数据展示档位（默认档位 3）</span>
                 <select
                   className="select-field"
@@ -482,8 +480,8 @@ export const SettingsModal: React.FC = () => {
                   onChange={(e) => updateGlobalSettings({ metaTier: e.target.value as '1' | '2' | '3' })}
                 >
                   <option value="1">1 · 仅背景图</option>
-                  <option value="2">2 · 背景图 + 3D 封面卡带</option>
-                  <option value="3">3 · 背景图 + 3D 盒卡 + 视频演示</option>
+                  <option value="2">2 · 背景图 + 作品信息</option>
+                  <option value="3">3 · 背景图 + 作品信息 + 演示视频</option>
                 </select>
               </div>
 
@@ -503,7 +501,16 @@ export const SettingsModal: React.FC = () => {
               </div>
 
               <div className="cfg-row">
-                <span>视频演示延迟（5 ~ 60 秒）</span>
+                <span>启动页背景视频自动播放（默认关闭）</span>
+                <input
+                  type="checkbox"
+                  checked={Boolean(frontendState.global.videoAutoPlay)}
+                  onChange={(e) => updateGlobalSettings({ videoAutoPlay: e.target.checked })}
+                />
+              </div>
+
+              <div className="cfg-row">
+                <span>视频自动播放等待时间（5 ~ 60 秒，默认 15 秒）</span>
                 <input
                   type="number"
                   min={5}
@@ -512,7 +519,7 @@ export const SettingsModal: React.FC = () => {
                   style={{ width: 120 }}
                   value={frontendState.global.videoDelaySec}
                   onChange={(e) =>
-                    updateGlobalSettings({ videoDelaySec: Math.max(5, Math.min(60, Number(e.target.value) || 5)) })
+                    updateGlobalSettings({ videoDelaySec: Math.max(5, Math.min(60, Number(e.target.value) || 15)) })
                   }
                 />
               </div>
@@ -607,7 +614,7 @@ export const SettingsModal: React.FC = () => {
             </>
           )}
 
-          {/* 5. ScreenScraper 账号（只填用户账号，开发者凭据在服务端保护） */}
+          {/* 5. ScreenScraper 账号（只读查验，修改凭据请前往服务管理台） */}
           {settingsModal.tab === 'screenscraper' && (
             <>
               <div className="cfg-row">
@@ -622,73 +629,24 @@ export const SettingsModal: React.FC = () => {
                 </span>
               </div>
 
-              <div className="form-grid-2">
-                <label>
-                  ScreenScraper 用户名 (ssid)
-                  <input
-                    className="input-field"
-                    value={ssid}
-                    onChange={(e) => setSsid(e.target.value)}
-                    placeholder={ssSource?.ssid || '输入你的 ScreenScraper 用户名'}
-                  />
-                </label>
-                <label>
-                  密码 (sspassword · 留空保持原值)
-                  <input
-                    type="password"
-                    className="input-field"
-                    value={sspwd}
-                    onChange={(e) => setSspwd(e.target.value)}
-                    placeholder={ssSource?.has_sspassword ? '•••••••• (已保存)' : '输入密码'}
-                  />
-                </label>
+              <div
+                style={{
+                  padding: '10px 14px',
+                  borderRadius: 10,
+                  border: '1px solid var(--border)',
+                  background: 'rgba(255,255,255,0.03)',
+                  fontSize: 12.5,
+                  color: 'var(--text-muted)',
+                  lineHeight: 1.6,
+                }}
+              >
+                修改 ScreenScraper 凭据与触发批量刮削：待实现（实现方式：待服务端完成管理鉴权收口后按角色开放；当前可点击顶栏「🛠 管理台 ↗」配置）。
               </div>
-
-              <details style={{ padding: '10px 12px', borderRadius: 10, background: 'rgba(255,255,255,0.03)' }}>
-                <summary style={{ cursor: 'pointer', fontSize: 13, fontWeight: 600 }}>
-                  高级：覆盖服务端开发者凭据 (devid / devpassword，永不回传浏览器)
-                </summary>
-                <div className="form-grid-2" style={{ marginTop: 10 }}>
-                  <label>
-                    devid
-                    <input
-                      className="input-field"
-                      value={devid}
-                      onChange={(e) => setDevid(e.target.value)}
-                      placeholder={ssSource?.devid || '留空使用服务端内置'}
-                    />
-                  </label>
-                  <label>
-                    devpassword
-                    <input
-                      type="password"
-                      className="input-field"
-                      value={devpwd}
-                      onChange={(e) => setDevpwd(e.target.value)}
-                      placeholder="留空保持原值"
-                    />
-                  </label>
-                </div>
-              </details>
 
               <div style={{ display: 'flex', gap: 10 }}>
                 <button
-                  className="btn-primary"
-                  onClick={async () => {
-                    await vitrineClient.saveScreenScraperSource({
-                      ...(ssid ? { ssid } : {}),
-                      ...(sspwd ? { sspassword: sspwd } : {}),
-                      ...(devid ? { devid } : {}),
-                      ...(devpwd ? { devpassword: devpwd } : {}),
-                    });
-                    await refreshScreenScraper();
-                    setSsStatusMsg('✅ 账号凭据已安全保存至服务端');
-                  }}
-                >
-                  保存凭据
-                </button>
-                <button
                   className="btn-secondary"
+                  disabled={!backendOnline}
                   onClick={async () => {
                     setSsStatusMsg('测试连接中...');
                     try {
@@ -756,6 +714,17 @@ export const SettingsModal: React.FC = () => {
           )}
         </div>
       </div>
+      {cardImportOpen && (
+        <CardBundleModal
+          backendOnline={backendOnline}
+          onPlayParsedRom={(bundle) => {
+            setCardImportOpen(false);
+            closeSettings();
+            launchCardBundleRom(bundle);
+          }}
+          onClose={() => setCardImportOpen(false)}
+        />
+      )}
     </div>
   );
 };

@@ -1,10 +1,15 @@
+import { zipSync } from 'fflate';
 import type {
   FrontendStatePayload,
   LibraryGameItem,
   LibraryPlatformSummary,
+  LibraryReleaseItem,
   LibrarySource,
   LibraryStatus,
+  ModelMode,
   SyncJobItem,
+  WorkDocumentItem,
+  WorkSaveSummary,
 } from '@vitrine/core';
 
 export interface CatalogResponse {
@@ -18,12 +23,13 @@ export interface CatalogResponse {
 
 export interface LaunchPrepareResponse {
   ok: boolean;
-  mode?: 'local_direct' | 'nas_unc' | 'nas_cached' | 'nas_large_prompt';
+  mode?: 'web_fc_wasm' | 'local_direct' | 'nas_unc' | 'nas_cached' | 'nas_large_prompt' | 'pending_impl';
   requiresConfirm?: boolean;
   launchPath?: string;
   sizeBytes?: number;
   note?: string;
   error?: string;
+  pendingReason?: string;
 }
 
 export interface ScreenScraperSourceStatus {
@@ -36,7 +42,217 @@ export interface ScreenScraperSourceStatus {
   devMode: 'builtin' | 'custom';
 }
 
+export interface ServerHealthPayload {
+  ok: boolean;
+  mode: string;
+  version?: string;
+  roms_root?: string;
+  roms_root_exists?: boolean;
+  data_root?: string;
+  ss_configured?: boolean;
+  gamesCount: number;
+  rttMs?: number;
+  stats?: {
+    works: number;
+    releases: number;
+    bound_works: number;
+    saves: number;
+  };
+}
+
+export interface SaveResolvePayload {
+  ok: boolean;
+  save: {
+    save_key: string;
+    platform_id: string;
+    has_archive?: boolean;
+    meta?: {
+      version?: number;
+      rom_rel_path?: string;
+      rom_crc32?: string;
+      last_device_id?: string;
+      play_seconds?: number;
+      last_played_at?: string;
+      updated_at?: string;
+      size_bytes?: number;
+    };
+    history?: Array<{
+      name: string;
+      size: number;
+      mtime: number;
+    }>;
+  } | null;
+}
+
+interface RawServerPlatform {
+  id: string;
+  name?: string;
+  short?: string;
+  year?: number;
+  manufacturer?: string;
+  ss_id?: number;
+  work_count?: number;
+  release_count?: number;
+  save_count?: number;
+  total_bytes?: number;
+}
+
+interface RawServerRelease {
+  id: string;
+  work_key?: string;
+  platform_id?: string;
+  rel_path?: string;
+  file_name?: string;
+  file_size?: number;
+  is_zip?: boolean;
+  inner_name?: string;
+  crc32?: string;
+  sha1?: string;
+  region?: string;
+  title_en?: string;
+  title_zh?: string;
+  edition_tags?: string[];
+  companion_files?: string[];
+}
+
+interface RawServerWork {
+  work_key: string;
+  platform_id: string;
+  ss_game_id?: string;
+  gamefaqs_key?: string;
+  title_zh?: string;
+  title_en?: string;
+  title_jp?: string;
+  sort_title?: string;
+  pinyin_initial?: string;
+  year?: number;
+  release_date?: string;
+  developer?: string;
+  publisher?: string;
+  genres?: string[];
+  players?: string;
+  rating_ss?: string;
+  rating_gf?: number | null;
+  metascore?: number | null;
+  synopsis?: string;
+  default_region?: string;
+  regions?: string[];
+  media_summary?: Record<string, string>;
+  bind_status?: string;
+  has_save?: boolean;
+  play_seconds?: number;
+  last_played_at?: string;
+  releases?: RawServerRelease[];
+  documents?: WorkDocumentItem[];
+  saves?: WorkSaveSummary[];
+}
+
 const STORAGE_KEY_API_BASE = 'vitrine_api_base';
+const STORAGE_KEY_API_TOKEN = 'vitrine_api_token';
+const STORAGE_KEY_ADMIN_URL = 'vitrine_admin_url';
+
+// 支持通过 ?api=... 或 ?admin=... 快速注入端口映射后的服务地址（仅保留 http/https，安全清理地址栏）
+(function initConnectionOverridesFromUrl() {
+  if (typeof window === 'undefined') return;
+  try {
+    const url = new URL(window.location.href);
+    let touched = false;
+    const apiParam = url.searchParams.get('api');
+    if (apiParam !== null) {
+      touched = true;
+      const clean = apiParam.trim().replace(/\/+$/, '');
+      if (!clean || clean === 'same' || clean === 'reset') {
+        localStorage.removeItem(STORAGE_KEY_API_BASE);
+      } else if (/^https?:\/\//i.test(clean)) {
+        localStorage.setItem(STORAGE_KEY_API_BASE, clean);
+      }
+      url.searchParams.delete('api');
+    }
+    const adminParam = url.searchParams.get('admin');
+    if (adminParam !== null) {
+      touched = true;
+      const clean = adminParam.trim().replace(/\/+$/, '');
+      if (!clean || clean === 'reset') {
+        localStorage.removeItem(STORAGE_KEY_ADMIN_URL);
+      } else if (/^https?:\/\//i.test(clean)) {
+        localStorage.setItem(STORAGE_KEY_ADMIN_URL, clean);
+      }
+      url.searchParams.delete('admin');
+    }
+    if (touched) {
+      window.history.replaceState(window.history.state, '', url.pathname + url.search + url.hash);
+    }
+  } catch {
+    // ignore
+  }
+})();
+
+const PLATFORM_ACCENTS: Record<string, string> = {
+  famicom: '#E04F44',
+  sfc: '#f59e0b',
+  n64: '#10b981',
+  gc: '#8b5cf6',
+  wii: '#38bdf8',
+  wiiu: '#0ea5e9',
+  switch: '#ef4444',
+  gb: '#84cc16',
+  gbc: '#a855f7',
+  gba: '#6366f1',
+  nds: '#94a3b8',
+  n3ds: '#f43f5e',
+  megadrive: '#3b82f6',
+  saturn: '#60a5fa',
+  dreamcast: '#fb923c',
+  psx: '#38bdf8',
+  ps2: '#2563eb',
+  ps3: '#64748b',
+  psp: '#ec4899',
+  psvita: '#06b6d4',
+  arcade: '#eab308',
+  neogeo: '#f97316',
+};
+
+const VC_DEFAULT_PLATFORMS = new Set([
+  'famicom',
+  'gb',
+  'gbc',
+  'gba',
+  'gamegear',
+  'wonderswancolor',
+  'pokemini',
+  'psp',
+  'psvita',
+]);
+
+function inferPlatformDefaultModel(pid: string): ModelMode {
+  return VC_DEFAULT_PLATFORMS.has(pid) ? 'vc' : 'box';
+}
+
+function getPlatformAccent(pid: string): string {
+  return PLATFORM_ACCENTS[pid] || '#38bdf8';
+}
+
+function toFullUrl(base: string, rel?: string): string | undefined {
+  if (!rel) return undefined;
+  if (/^https?:\/\//i.test(rel) || rel.startsWith('data:')) return rel;
+  const cleanRel = rel.startsWith('/') ? rel : `/${rel}`;
+  return base ? `${base}${cleanRel}` : cleanRel;
+}
+
+export function decodeHtmlEntities(input?: string): string {
+  if (!input) return '';
+  if (!input.includes('&')) return input;
+  return input
+    .replace(/&quot;/g, '"')
+    .replace(/&#0*39;|&apos;/g, "'")
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&#(\d+);/g, (_m, dec) => {
+      const code = Number(dec);
+      return Number.isFinite(code) ? String.fromCharCode(code) : _m;
+    });
+}
 
 export function isAndroidStandaloneOrigin(): boolean {
   try {
@@ -50,10 +266,10 @@ export function getApiBase(): string {
   try {
     const bridged = (window as unknown as { VitrineAndroidBridge?: { getServerUrl?: () => string } })
       .VitrineAndroidBridge?.getServerUrl?.();
-    if (typeof bridged === 'string') {
+    if (typeof bridged === 'string' && bridged.trim()) {
       return bridged.trim().replace(/\/+$/, '');
     }
-    return localStorage.getItem(STORAGE_KEY_API_BASE) || '';
+    return (localStorage.getItem(STORAGE_KEY_API_BASE) || '').trim().replace(/\/+$/, '');
   } catch {
     return '';
   }
@@ -62,7 +278,11 @@ export function getApiBase(): string {
 export function setApiBase(url: string): void {
   const clean = url.trim().replace(/\/+$/, '');
   try {
-    localStorage.setItem(STORAGE_KEY_API_BASE, clean);
+    if (clean) {
+      localStorage.setItem(STORAGE_KEY_API_BASE, clean);
+    } else {
+      localStorage.removeItem(STORAGE_KEY_API_BASE);
+    }
   } catch {
     // ignore
   }
@@ -74,124 +294,548 @@ export function setApiBase(url: string): void {
   }
 }
 
-async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
+export function getApiToken(): string {
+  try {
+    return (localStorage.getItem(STORAGE_KEY_API_TOKEN) || '').trim();
+  } catch {
+    return '';
+  }
+}
+
+export function setApiToken(token: string): void {
+  const clean = token.trim();
+  try {
+    if (clean) {
+      localStorage.setItem(STORAGE_KEY_API_TOKEN, clean);
+    } else {
+      localStorage.removeItem(STORAGE_KEY_API_TOKEN);
+    }
+  } catch {
+    // ignore
+  }
+}
+
+export function getSavedAdminUrl(): string {
+  try {
+    return (localStorage.getItem(STORAGE_KEY_ADMIN_URL) || '').trim().replace(/\/+$/, '');
+  } catch {
+    return '';
+  }
+}
+
+export function setAdminUrl(url: string): void {
+  const clean = url.trim().replace(/\/+$/, '');
+  try {
+    if (clean) {
+      localStorage.setItem(STORAGE_KEY_ADMIN_URL, clean);
+    } else {
+      localStorage.removeItem(STORAGE_KEY_ADMIN_URL);
+    }
+  } catch {
+    // ignore
+  }
+}
+
+export function resolveAdminConsoleUrl(): string {
+  const explicit = getSavedAdminUrl();
+  if (explicit) return explicit;
+  const base = getApiBase();
+  if (base) return base;
+  try {
+    const proto = window.location.protocol === 'https:' ? 'https:' : 'http:';
+    const host = window.location.hostname || '127.0.0.1';
+    return `${proto}//${host}:8780`;
+  } catch {
+    return 'http://127.0.0.1:8780';
+  }
+}
+
+async function requestJson<T>(path: string, init?: RequestInit, timeoutMs = 15000): Promise<T> {
   const base = getApiBase();
   if (isAndroidStandaloneOrigin() && !base) {
     throw new Error('ANDROID_STANDALONE_OFFLINE');
   }
-  const res = await fetch(`${base}${path}`, {
-    ...init,
-    headers: {
-      'Content-Type': 'application/json',
-      ...(init?.headers || {}),
-    },
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    throw new Error(data?.message || data?.error || `HTTP ${res.status}`);
+  const token = getApiToken();
+  const headers: Record<string, string> = {
+    ...(init?.body ? { 'Content-Type': 'application/json' } : {}),
+    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    ...((init?.headers as Record<string, string>) || {}),
+  };
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(`${base}${path}`, {
+      ...init,
+      headers,
+      signal: init?.signal || controller.signal,
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(data?.message || data?.error || `HTTP ${res.status}`);
+    }
+    return data as T;
+  } catch (err: unknown) {
+    if ((err as Error)?.name === 'AbortError') {
+      throw new Error(`请求超时 (${Math.round(timeoutMs / 1000)}s)，请检查远端服务或端口映射连通性`);
+    }
+    throw err;
+  } finally {
+    window.clearTimeout(timer);
   }
-  return data as T;
+}
+
+function mapServerPlatform(p: RawServerPlatform): LibraryPlatformSummary {
+  const count = Number(p.work_count || 0);
+  return {
+    id: p.id,
+    name: p.name || p.id,
+    short: p.short || p.id.toUpperCase(),
+    year: Number(p.year || 1990),
+    manufacturer: p.manufacturer || 'Unknown',
+    accent: getPlatformAccent(p.id),
+    defaultModel: inferPlatformDefaultModel(p.id),
+    count,
+    localCount: 0,
+    nasCount: count,
+  };
+}
+
+export function mapServerWorkToGame(
+  w: RawServerWork,
+  plat?: LibraryPlatformSummary,
+  base = getApiBase()
+): LibraryGameItem {
+  const pid = w.platform_id;
+  const pShort = plat?.short || pid.toUpperCase();
+  const pName = plat?.name || pid;
+  const accent = plat?.accent || getPlatformAccent(pid);
+  const ms = w.media_summary || {};
+  const releases: LibraryReleaseItem[] = (w.releases || []).map((r) => {
+    const reg = (r.region || w.default_region || 'wor').toUpperCase();
+    const tags = r.edition_tags?.length ? ` [${r.edition_tags.join(' ')}]` : '';
+    return {
+      id: r.id,
+      label: `[${reg}] ${r.file_name || r.rel_path || r.id}${tags}`,
+      region: reg,
+      filename: r.file_name || r.rel_path || '',
+      relPath: r.rel_path || '',
+      absPath: '',
+      libraryId: 'apps-server-8780',
+      libraryKind: 'vitrine_server',
+      libraryName: 'RetroGameLib 服务端',
+      sizeBytes: Number(r.file_size || 0),
+      isLocal: false,
+      crc32: r.crc32 || undefined,
+      sha1: r.sha1 || undefined,
+      isZip: Boolean(r.is_zip),
+      innerName: r.inner_name || undefined,
+      editionTags: r.edition_tags || [],
+      companionFiles: r.companion_files || [],
+    };
+  });
+
+  const totalSize = releases.reduce((acc, r) => acc + (r.sizeBytes || 0), 0);
+  const title = decodeHtmlEntities(w.title_zh || w.title_en || w.title_jp || w.sort_title || w.work_key);
+  const titleEn = decodeHtmlEntities(w.title_en || w.title_jp || title);
+  const releaseDate = w.release_date || (w.year ? String(w.year) : '');
+
+  return {
+    id: w.work_key,
+    ssGameId: w.ss_game_id || undefined,
+    gamefaqsKey: w.gamefaqs_key || undefined,
+    platformId: pid,
+    platformName: pName,
+    platformShort: pShort,
+    accent,
+    title,
+    titleEn,
+    titleJp: decodeHtmlEntities(w.title_jp) || undefined,
+    sortTitle: w.sort_title || undefined,
+    pinyinInitial: w.pinyin_initial || '#',
+    year: w.year || undefined,
+    developer: decodeHtmlEntities(w.developer),
+    publisher: decodeHtmlEntities(w.publisher),
+    releaseDate,
+    genre: Array.isArray(w.genres) ? w.genres.map((x) => decodeHtmlEntities(x)).join(' / ') : '',
+    players: decodeHtmlEntities(w.players) || '1 人',
+    synopsis: decodeHtmlEntities(w.synopsis),
+    ratingSs: w.rating_ss || undefined,
+    ratingGf: w.rating_gf ?? undefined,
+    metascore: w.metascore ?? undefined,
+    bindStatus: w.bind_status || 'unbound',
+    defaultRegion: w.default_region || 'wor',
+    regions: w.regions || [],
+    hasSave: Boolean(w.has_save),
+    playSeconds: Number(w.play_seconds || 0),
+    lastPlayedAt: w.last_played_at || undefined,
+    media: {
+      miximage: toFullUrl(base, ms.miximage),
+      cover: toFullUrl(base, ms.box2dfront || ms.miximage || ms.box3d),
+      backCover: toFullUrl(base, ms.box2dback),
+      spine: toFullUrl(base, ms.box2dside),
+      box3d: toFullUrl(base, ms.box3d),
+      cart: toFullUrl(base, ms.support),
+      fanart: toFullUrl(base, ms.fanart || ms.screenshot),
+      screenshot: toFullUrl(base, ms.screenshot),
+      wheel: toFullUrl(base, ms.wheel),
+      video: toFullUrl(base, ms.video),
+      manual: toFullUrl(base, ms.manual),
+    },
+    releases,
+    documents: w.documents,
+    saves: w.saves,
+    hasLocal: false,
+    hasNas: true,
+    syncState: 'nas_only',
+    scraped: w.bind_status === 'bound' || Boolean(w.ss_game_id),
+    sizeBytes: totalSize,
+  };
+}
+
+async function runWithConcurrency<T, R>(items: T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
+  const results: R[] = new Array(items.length);
+  let idx = 0;
+  const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (idx < items.length) {
+      const cur = idx++;
+      results[cur] = await fn(items[cur]);
+    }
+  });
+  await Promise.all(workers);
+  return results;
 }
 
 export const vitrineClient = {
-  getHealth: () => requestJson<{ ok: boolean; version: string; mode: string; gamesCount: number }>('/api/v2/health'),
+  getHealth: async (): Promise<ServerHealthPayload> => {
+    const t0 = performance.now();
+    const raw = await requestJson<Record<string, unknown>>('/api/v2/health', undefined, 10000);
+    const rttMs = Math.max(1, Math.round(performance.now() - t0));
+    const stats = (raw.stats as ServerHealthPayload['stats']) || undefined;
+    return {
+      ok: Boolean(raw.ok),
+      mode: String(raw.mode || 'apps-server'),
+      version: typeof raw.version === 'string' ? raw.version : 'server-v2',
+      roms_root: typeof raw.roms_root === 'string' ? raw.roms_root : undefined,
+      roms_root_exists: Boolean(raw.roms_root_exists),
+      data_root: typeof raw.data_root === 'string' ? raw.data_root : undefined,
+      ss_configured: Boolean(raw.ss_configured),
+      gamesCount: Number(raw.gamesCount ?? stats?.works ?? 0),
+      rttMs,
+      stats,
+    };
+  },
 
-  getCatalog: (forceScan = false) =>
-    requestJson<CatalogResponse>(`/api/v2/library/catalog?scan=${forceScan ? '1' : '0'}`),
+  /** 对接 apps/server (8780)：分平台拉取作品汇总为应用端目录 */
+  getCatalog: async (_forceScan = false): Promise<CatalogResponse & { health: ServerHealthPayload }> => {
+    const base = getApiBase();
+    const health = await vitrineClient.getHealth();
+    const platRes = await requestJson<{ ok: boolean; platforms: RawServerPlatform[] }>('/api/v2/platforms', undefined, 20000);
+    const platforms = (platRes.platforms || []).map(mapServerPlatform);
+    const nonEmpty = platforms.filter((p) => p.count > 0);
+    const perPlatWorks = await runWithConcurrency(nonEmpty, 4, async (plat) => {
+      const res = await requestJson<{ ok: boolean; works: RawServerWork[] }>(
+        `/api/v2/platforms/${encodeURIComponent(plat.id)}/works`,
+        undefined,
+        30000
+      );
+      return (res.works || []).map((w) => mapServerWorkToGame(w, plat, base));
+    });
+    const games = perPlatWorks.flat();
 
-  getLibraries: () =>
-    requestJson<{ ok: boolean; libraries: LibrarySource[]; scannedAt: string }>('/api/v2/libraries'),
+    return {
+      ok: true,
+      scannedAt: new Date().toISOString(),
+      health,
+      libraryStatuses: {
+        'apps-server-8780': {
+          online: health.ok,
+          message: `已连接服务端 (${health.mode}${health.rttMs ? ` · ${health.rttMs}ms` : ''})`,
+          gamesCount: games.length,
+        },
+      },
+      platforms,
+      games,
+    };
+  },
 
-  saveLibrary: (payload: Partial<LibrarySource> & { password?: string; token?: string }) =>
-    requestJson<{ ok: boolean; library: LibrarySource; catalog: CatalogResponse }>('/api/v2/libraries', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    }),
+  getWorkDetail: async (workKey: string, plat?: LibraryPlatformSummary): Promise<LibraryGameItem> => {
+    const base = getApiBase();
+    const res = await requestJson<{ ok: boolean; work: RawServerWork }>(
+      `/api/v2/works/${encodeURIComponent(workKey)}`
+    );
+    return mapServerWorkToGame(res.work, plat, base);
+  },
 
-  deleteLibrary: (id: string) =>
-    requestJson<{ ok: boolean; catalog: CatalogResponse }>(`/api/v2/libraries/${encodeURIComponent(id)}`, {
-      method: 'DELETE',
-    }),
+  searchWorks: async (q: string, limit = 60) => {
+    return requestJson<{
+      ok: boolean;
+      total: number;
+      works: Array<{
+        work_key: string;
+        platform_id: string;
+        platform_name: string;
+        platform_short: string;
+        title_zh?: string;
+        title_en?: string;
+        title_jp?: string;
+        year?: number;
+        release_date?: string;
+        developer?: string;
+        publisher?: string;
+        bind_status?: string;
+        media_summary?: Record<string, string>;
+      }>;
+    }>(`/api/v2/search?q=${encodeURIComponent(q)}&limit=${limit}`);
+  },
 
-  testLibrary: (payload: Partial<LibrarySource> & { password?: string; token?: string }) =>
-    requestJson<{ ok: boolean; online: boolean; writable: boolean; message: string }>('/api/v2/libraries/test', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    }),
+  resolveSave: async (platformId: string, romRelPath = '', romCrc32 = ''): Promise<SaveResolvePayload> => {
+    const q = new URLSearchParams({ platform: platformId });
+    if (romRelPath) q.set('rom_rel_path', romRelPath);
+    if (romCrc32) q.set('rom_crc32', romCrc32);
+    return requestJson<SaveResolvePayload>(`/api/v2/saves/resolve?${q.toString()}`);
+  },
 
-  scanLibraries: () =>
-    requestJson<CatalogResponse>('/api/v2/libraries/scan', { method: 'POST', body: '{}' }),
+  getRomDownloadUrl: (releaseId: string, archive = false): string => {
+    const base = getApiBase();
+    return `${base}/api/v2/roms/${encodeURIComponent(releaseId)}/download${archive ? '?archive=1' : ''}`;
+  },
 
-  setDefaultLocalLibrary: (id: string) =>
-    requestJson<{ ok: boolean }>('/api/v2/libraries/default-local', {
-      method: 'POST',
-      body: JSON.stringify({ id }),
-    }),
+  getSaveDownloadUrl: (saveKey: string, historyName?: string): string => {
+    const base = getApiBase();
+    const q = historyName ? `?history=${encodeURIComponent(historyName)}` : '';
+    return `${base}/api/v2/saves/${encodeURIComponent(saveKey)}/download${q}`;
+  },
 
-  getFrontendState: () =>
-    requestJson<{ ok: boolean; state: FrontendStatePayload }>('/api/v2/frontend-state'),
+  fetchRomBytes: async (releaseId: string): Promise<Uint8Array> => {
+    const url = vitrineClient.getRomDownloadUrl(releaseId, false);
+    const token = getApiToken();
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), 120000);
+    try {
+      const res = await fetch(url, {
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+        signal: controller.signal,
+      });
+      if (!res.ok) {
+        throw new Error(`下载 ROM 失败 (HTTP ${res.status})`);
+      }
+      const buf = await res.arrayBuffer();
+      return new Uint8Array(buf);
+    } catch (err: unknown) {
+      if ((err as Error)?.name === 'AbortError') {
+        throw new Error('下载 ROM 超时（120s），请检查远端隧道网络');
+      }
+      throw err;
+    } finally {
+      window.clearTimeout(timer);
+    }
+  },
 
-  saveFrontendState: (patch: Partial<FrontendStatePayload>) =>
-    requestJson<{ ok: boolean; state: FrontendStatePayload }>('/api/v2/frontend-state', {
-      method: 'PUT',
-      body: JSON.stringify(patch),
-    }),
+  getLibraries: async (cachedHealth?: ServerHealthPayload): Promise<{ ok: boolean; libraries: LibrarySource[]; scannedAt: string }> => {
+    const health = cachedHealth || (await vitrineClient.getHealth());
+    const base = getApiBase();
+    return {
+      ok: true,
+      scannedAt: new Date().toISOString(),
+      libraries: [
+        {
+          id: 'apps-server-8780',
+          name: 'RetroGameLib 服务端游戏库',
+          kind: 'vitrine_server',
+          url: base || `${window.location.origin} (同源代理 → 8780)`,
+          enabled: true,
+          writable: false,
+          status: {
+            online: health.ok,
+            gamesCount: health.gamesCount,
+            message: `${health.roms_root ? `ROMS_ROOT: ${health.roms_root}` : '已连接现役服务端'}${health.rttMs ? ` · 延迟 ${health.rttMs}ms` : ''}`,
+          },
+        },
+      ],
+    };
+  },
 
-  clearLauncher: (rule: 'lt10' | 'after50' | 'all') =>
-    requestJson<{ ok: boolean; removed: number; state: FrontendStatePayload }>('/api/v2/frontend-state/clear-launcher', {
-      method: 'POST',
-      body: JSON.stringify({ rule }),
-    }),
+  getJobs: async (): Promise<{ ok: boolean; jobs: SyncJobItem[] }> => {
+    const raw = await requestJson<{
+      ok: boolean;
+      jobs: Array<{
+        job_id: string;
+        type?: string;
+        title?: string;
+        state?: string;
+        phase?: string;
+        total?: number;
+        completed?: number;
+        failed?: number;
+        current_file?: string;
+        message?: string;
+      }>;
+    }>('/api/v2/jobs');
+    return {
+      ok: true,
+      jobs: (raw.jobs || []).map((j) => ({
+        jobId: j.job_id,
+        type: j.type === 'nas_pull' ? 'nas_pull' : 'scrape',
+        title: j.title || j.type || '服务端任务',
+        state: (j.state as SyncJobItem['state']) || 'running',
+        phase: j.phase,
+        total: Number(j.total || 0),
+        completed: Number(j.completed || 0),
+        failed: Number(j.failed || 0),
+        currentFile: j.current_file,
+        message: j.message || '',
+      })),
+    };
+  },
 
-  clearUnlockedConfigs: () =>
-    requestJson<{ ok: boolean; cleared: number; state: FrontendStatePayload }>(
-      '/api/v2/frontend-state/clear-unlocked-configs',
-      { method: 'POST', body: '{}' }
-    ),
+  getScreenScraperSource: async (): Promise<{ ok: boolean; screenscraper: ScreenScraperSourceStatus }> => {
+    const raw = await requestJson<{
+      ok: boolean;
+      credentials?: {
+        ssid?: string;
+        devid?: string;
+        softname?: string;
+        has_sspassword?: boolean;
+        has_devpassword?: boolean;
+      };
+    }>('/api/v2/ss/credentials');
+    const c = raw.credentials || {};
+    return {
+      ok: true,
+      screenscraper: {
+        ssid: c.ssid || '',
+        devid: c.devid || '',
+        softname: c.softname || 'RetroGameLib',
+        has_sspassword: Boolean(c.has_sspassword),
+        has_devpassword: Boolean(c.has_devpassword),
+        configured: Boolean(c.ssid && c.has_sspassword),
+        devMode: c.devid ? 'custom' : 'builtin',
+      },
+    };
+  },
 
-  prepareLaunch: (gameKey: string, releaseId?: string, forceCache = false) =>
-    requestJson<LaunchPrepareResponse>('/api/v2/launch/prepare', {
-      method: 'POST',
-      body: JSON.stringify({ gameKey, releaseId, forceCache }),
-    }),
+  // --- 对接现役服务端 (8780) 的实际读写接口 ---
+  uploadSave: async (params: {
+    platformId: string;
+    workKey: string;
+    releaseKey?: string;
+    romRelPath: string;
+    romCrc32?: string;
+    deviceId?: string;
+    baseVersion?: number;
+    files: Record<string, Uint8Array>;
+    playSeconds?: number;
+    force?: boolean;
+  }) => {
+    const zipBytes = zipSync(params.files);
+    let bin = '';
+    const chunk = 0x8000;
+    for (let i = 0; i < zipBytes.length; i += chunk) {
+      bin += String.fromCharCode(...zipBytes.subarray(i, i + chunk));
+    }
+    const b64 = btoa(bin);
+    return requestJson<{ ok: boolean; save: Record<string, unknown> }>(
+      '/api/v2/saves/upload',
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          platform_id: params.platformId,
+          work_key: params.workKey,
+          release_key: params.releaseKey || '',
+          rom_rel_path: params.romRelPath,
+          rom_crc32: params.romCrc32 || '',
+          device_id: params.deviceId || 'vitrine-web',
+          base_version: params.baseVersion || 0,
+          archive_base64: b64,
+          play_seconds: params.playSeconds || 0,
+          force: Boolean(params.force),
+        }),
+      },
+      30000
+    );
+  },
 
-  startNasPull: (payload: { gameKeys?: string[]; platformId?: string; targetLibraryId?: string; includeVideo?: boolean }) =>
-    requestJson<{ ok: boolean; jobId: string }>('/api/v2/sync/pull', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    }),
+  scrapeGame: async (workKey: string) => {
+    return requestJson<{ ok: boolean; job?: { job_id?: string }; job_id?: string }>(
+      `/api/v2/works/${encodeURIComponent(workKey)}/scrape`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ async: true }),
+      },
+      20000
+    );
+  },
 
-  removeLocalCopy: (gameKey: string) =>
-    requestJson<{ ok: boolean; removed: number }>(`/api/v2/games/${encodeURIComponent(gameKey)}/local-copy`, {
-      method: 'DELETE',
-    }),
+  saveWorkMetadata: async (
+    workKey: string,
+    overrides: {
+      title_zh?: string;
+      developer?: string;
+      release_date?: string;
+      genres?: string[];
+      synopsis?: string;
+    }
+  ) => {
+    return requestJson<{ ok: boolean; work?: RawServerWork }>(
+      `/api/v2/works/${encodeURIComponent(workKey)}/metadata`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify(overrides),
+      },
+      20000
+    );
+  },
 
-  scrapeGame: (gameKey: string) =>
-    requestJson<{ ok: boolean; jobId: string }>('/api/v2/scrape/game', {
-      method: 'POST',
-      body: JSON.stringify({ gameKey }),
-    }),
+  triggerScan: async (platformId?: string) => {
+    return requestJson<{ ok: boolean; job?: { job_id?: string } }>(
+      '/api/v2/scan',
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          platform_id: platformId || '',
+          async: true,
+        }),
+      },
+      20000
+    );
+  },
 
-  getJobs: () => requestJson<{ ok: boolean; jobs: SyncJobItem[] }>('/api/v2/jobs'),
+  getBiosList: async () => {
+    return requestJson<{ ok: boolean; files: Array<{ rel_path: string; size: number }> }>('/api/v2/bios', undefined, 15000);
+  },
 
-  getScreenScraperSource: () =>
-    requestJson<{ ok: boolean; screenscraper: ScreenScraperSourceStatus }>('/api/v2/sources/screenscraper'),
+  saveLibrary: async (_payload: Partial<LibrarySource>) => {
+    throw new Error('当前服务端为单库挂载模式，请在管理台或 Unraid Compose 配置 ROMS_ROOT');
+  },
+  deleteLibrary: async (_id: string) => {
+    throw new Error('服务端多库管理接口暂未开放，请在管理台操作');
+  },
+  testLibrary: async (_payload: Partial<LibrarySource>) => {
+    const h = await vitrineClient.getHealth();
+    return { ok: h.ok, online: h.ok, writable: false, message: `服务端在线，共 ${h.gamesCount} 部作品` };
+  },
+  scanLibraries: async () => vitrineClient.getCatalog(false),
+  setDefaultLocalLibrary: async (_id: string) => ({ ok: true }),
 
-  saveScreenScraperSource: (payload: {
-    ssid?: string;
-    sspassword?: string;
-    devid?: string;
-    devpassword?: string;
-    softname?: string;
-  }) =>
-    requestJson<{ ok: boolean; screenscraper: ScreenScraperSourceStatus }>('/api/v2/sources/screenscraper', {
-      method: 'PUT',
-      body: JSON.stringify(payload),
-    }),
+  getFrontendState: async (): Promise<{ ok: boolean; state: FrontendStatePayload } | null> => null,
+  saveFrontendState: async (_patch: Partial<FrontendStatePayload>) => null,
+  clearLauncher: async (_rule: 'lt10' | 'after50' | 'all') => null,
+  clearUnlockedConfigs: async () => null,
 
-  testScreenScraperSource: () =>
-    requestJson<{ ok: boolean; user: Record<string, unknown> }>('/api/v2/sources/screenscraper/test', {
-      method: 'POST',
-      body: '{}',
-    }),
+  prepareLaunch: async (gameKey: string, releaseId?: string): Promise<LaunchPrepareResponse> => ({
+    ok: true,
+    mode: 'pending_impl',
+    launchPath: releaseId || gameKey,
+    note: '请直接使用网页端内置核心或本机伴侣启动',
+  }),
+
+  startNasPull: async () => ({ ok: true, jobId: 'opfs-local' }),
+  removeLocalCopy: async () => ({ ok: true, removed: 1 }),
+  saveScreenScraperSource: async () => {
+    throw new Error('凭据修改请前往服务管理台操作');
+  },
+  testScreenScraperSource: async () => {
+    const raw = await requestJson<{ ok: boolean; user?: Record<string, unknown> }>('/api/v2/ss/quota');
+    return { ok: Boolean(raw.ok), user: raw.user || {} };
+  },
 };

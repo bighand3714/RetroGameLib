@@ -1,0 +1,70 @@
+server {
+    listen 4173;
+    server_name _;
+
+    root /usr/share/nginx/html;
+    index index.html;
+
+    gzip on;
+    gzip_vary on;
+    gzip_min_length 1024;
+    gzip_types text/plain text/css application/javascript application/json image/svg+xml;
+
+    # HTML 禁止缓存，确保快速更新后浏览器刷新立即加载最新构建产物
+    location = /index.html {
+        add_header Cache-Control "no-store, no-cache, must-revalidate";
+        try_files $uri =404;
+    }
+
+    # 带 hash 的静态资源长期缓存
+    location /assets/ {
+        expires 1y;
+        add_header Cache-Control "public, immutable";
+        try_files $uri =404;
+    }
+
+    # 同源反向代理到 RetroGameLib 服务端（默认 8780）
+    location /api/ {
+        proxy_pass ${VITRINE_SERVER_URL};
+        proxy_http_version 1.1;
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_connect_timeout 30s;
+        proxy_read_timeout 600s;
+        proxy_send_timeout 600s;
+        proxy_buffering off;
+        proxy_request_buffering off;
+        client_max_body_size 512m;
+    }
+
+    location /media/ {
+        proxy_pass ${VITRINE_SERVER_URL};
+        proxy_http_version 1.1;
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_connect_timeout 30s;
+        proxy_read_timeout 600s;
+        proxy_buffering off;
+    }
+
+    location /gamefaqs-cover/ {
+        proxy_pass ${VITRINE_SERVER_URL};
+        proxy_http_version 1.1;
+        proxy_set_header Host $http_host;
+        proxy_read_timeout 120s;
+    }
+
+    location /also-playing-covers/ {
+        proxy_pass ${VITRINE_SERVER_URL};
+        proxy_http_version 1.1;
+        proxy_set_header Host $http_host;
+        proxy_read_timeout 120s;
+    }
+
+    location / {
+        add_header Cache-Control "no-store, no-cache, must-revalidate";
+        try_files $uri $uri/ /index.html;
+    }
+}

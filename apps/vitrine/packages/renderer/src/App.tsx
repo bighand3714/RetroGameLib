@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import type { ModelMode } from '@vitrine/core';
-import { VitrineProvider, useVitrine } from './store/VitrineContext';
+import { LAUNCHER_ALL_ID, VitrineProvider, useVitrine } from './store/VitrineContext';
+import { vitrineClient } from './api/vitrineClient';
 import { LauncherView } from './components/LauncherView';
 import { LauncherAllView } from './components/LauncherAllView';
 import { LibraryView } from './components/LibraryView';
@@ -11,6 +12,7 @@ import { LaunchOverlay, TaskTray, VersionModal } from './components/VersionAndLa
 import { DualScreenView } from './components/DualScreenView';
 import { makeFallbackFanart } from './utils/coverArt';
 import { sound } from './utils/audioEngine';
+import { INPUT_HINTS, useInputModality, useInputModalityDetector } from './utils/inputModality';
 import {
   DualScreenBus,
   DualScreenRole,
@@ -73,6 +75,70 @@ const PS4WavesBackground: React.FC = () => {
   return <canvas id="ps4-waves-canvas" ref={canvasRef} />;
 };
 
+interface BackdropVideoProps {
+  videoUrl?: string;
+  playNonce: number;
+  onPauseTail: () => void;
+}
+
+const BackdropVideo: React.FC<BackdropVideoProps> = ({ videoUrl, playNonce, onPauseTail }) => {
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const pausedByTailRef = useRef<boolean>(false);
+
+  useEffect(() => {
+    pausedByTailRef.current = false;
+    const el = videoRef.current;
+    if (!el || !videoUrl) return;
+    el.currentTime = 0;
+    const promise = el.play();
+    if (promise && typeof promise.catch === 'function') {
+      promise.catch(() => {
+        // Ignore autoplay rejection if browser blocks unmuted/early play
+      });
+    }
+  }, [videoUrl, playNonce]);
+
+  if (!videoUrl) return null;
+
+  return (
+    <div className="backdrop-video-anchor" aria-hidden="true">
+      <div className="backdrop-video-stage">
+        <video
+          ref={videoRef}
+          key={videoUrl}
+          className="backdrop-video-el"
+          src={videoUrl}
+          muted
+          playsInline
+          autoPlay
+          preload="metadata"
+          onTimeUpdate={(e) => {
+            const v = e.currentTarget;
+            if (
+              !pausedByTailRef.current &&
+              Number.isFinite(v.duration) &&
+              v.duration > 3.5 &&
+              v.currentTime >= v.duration - 3
+            ) {
+              pausedByTailRef.current = true;
+              v.pause();
+              onPauseTail();
+            }
+          }}
+          onEnded={() => {
+            if (!pausedByTailRef.current) {
+              pausedByTailRef.current = true;
+              onPauseTail();
+            }
+          }}
+        />
+        <div className="backdrop-video-edge-blur" />
+        <div className="backdrop-video-scanlines" />
+      </div>
+    </div>
+  );
+};
+
 const VitrineShell: React.FC = () => {
   const {
     loading,
@@ -98,18 +164,81 @@ const VitrineShell: React.FC = () => {
     gameMenu,
     settingsModal,
     launchOverlay,
+    launcherVideoStatus,
+    setLauncherVideoStatus,
+    launcherVideoPlayNonce,
     closeVersionModal,
     closeGameMenu,
     closeSettings,
     closeLaunchOverlay,
   } = useVitrine();
 
+  // 按键提示随最近使用的输入设备在键盘（Q / E / Enter…）与手柄（L1 / L2 / A…）之间自动切换
+  const inputModality = useInputModality();
+  const inputHints = INPUT_HINTS[inputModality];
+  useInputModalityDetector();
+
   // 双屏状态：支持单屏、F10 虚拟分屏、Android 物理双屏 (?screen=primary / ?screen=auxiliary)
   const [dualRole, setDualRole] = useState<DualScreenRole>(() => detectInitialScreenRole());
   const [dualModelMode, setDualModelMode] = useState<ModelMode>('cart');
   const [manualPage, setManualPage] = useState<number>(1);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchQ, setSearchQ] = useState('');
+  const [searchBusy, setSearchBusy] = useState(false);
+  const [searchHits, setSearchHits] = useState<
+    Array<{ id: string; title: string; titleEn: string; platformShort: string; year?: number; developer?: string }>
+  >([]);
   const busRef = useRef<DualScreenBus | null>(null);
   const autoAttachedRef = useRef<boolean>(false);
+
+  // 全局搜索防抖（在线走 /api/v2/search，离线走本地内存检索）
+  useEffect(() => {
+    if (!searchOpen) return;
+    const q = searchQ.trim();
+    if (!q) {
+      setSearchHits([]);
+      setSearchBusy(false);
+      return;
+    }
+    const timer = window.setTimeout(async () => {
+      if (backendOnline) {
+        setSearchBusy(true);
+        try {
+          const res = await vitrineClient.searchWorks(q, 40);
+          setSearchHits(
+            (res.works || []).map((w) => ({
+              id: w.work_key,
+              title: w.title_zh || w.title_en || w.title_jp || w.work_key,
+              titleEn: w.title_en || w.title_jp || '',
+              platformShort: w.platform_short || w.platform_id.toUpperCase(),
+              year: w.year,
+              developer: w.developer,
+            }))
+          );
+          return;
+        } catch {
+          // fallback to local filter below
+        } finally {
+          setSearchBusy(false);
+        }
+      }
+      const ql = q.toLowerCase();
+      setSearchHits(
+        games
+          .filter((g) => `${g.title} ${g.titleEn} ${g.developer} ${g.platformShort}`.toLowerCase().includes(ql))
+          .slice(0, 40)
+          .map((g) => ({
+            id: g.id,
+            title: g.title,
+            titleEn: g.titleEn,
+            platformShort: g.platformShort,
+            year: g.year,
+            developer: g.developer,
+          }))
+      );
+    }, 220);
+    return () => window.clearTimeout(timer);
+  }, [searchOpen, searchQ, backendOnline, games]);
 
   useEffect(() => {
     const bus = new DualScreenBus(dualRole !== 'single');
@@ -164,6 +293,12 @@ const VitrineShell: React.FC = () => {
       // ignore
     }
   }, []);
+
+  useEffect(() => {
+    const onEnterDual = () => enterDualScreen();
+    window.addEventListener('vitrine:enter-dual-screen', onEnterDual);
+    return () => window.removeEventListener('vitrine:enter-dual-screen', onEnterDual);
+  }, [enterDualScreen]);
 
   const handleDualSelectGame = useCallback(
     (gid: string) => {
@@ -230,20 +365,32 @@ const VitrineShell: React.FC = () => {
 
   const visibleLauncherGames = launcherGames.slice(0, frontendState.global.launcherLimit || 10);
   const lastNavTickRef = useRef<number>(0);
+  const lastRealGameIdRef = useRef<string>('');
+
+  useEffect(() => {
+    if (selectedGameId && selectedGameId !== LAUNCHER_ALL_ID) {
+      lastRealGameIdRef.current = selectedGameId;
+    }
+  }, [selectedGameId]);
 
   const stepFocus = useCallback(
     (delta: 1 | -1) => {
-      const list = route === 'launcher' ? visibleLauncherGames : games;
-      if (list.length === 0) return;
+      const ids: string[] =
+        route === 'launcher'
+          ? visibleLauncherGames.length > 0
+            ? [...visibleLauncherGames.map((g) => g.id), LAUNCHER_ALL_ID]
+            : []
+          : games.map((g) => g.id);
+      if (ids.length === 0) return;
       const now = performance.now();
       if (now - lastNavTickRef.current < 45) return;
       lastNavTickRef.current = now;
 
-      const idx = list.findIndex((g) => g.id === selectedGameId);
+      const idx = ids.indexOf(selectedGameId);
       const cur = idx >= 0 ? idx : 0;
-      const next = (cur + delta + list.length) % list.length;
+      const next = (cur + delta + ids.length) % ids.length;
       sound.playSelect();
-      setSelectedGameId(list[next].id);
+      setSelectedGameId(ids[next]);
     },
     [route, visibleLauncherGames, games, selectedGameId, setSelectedGameId]
   );
@@ -266,6 +413,7 @@ const VitrineShell: React.FC = () => {
       }
 
       if (e.key === 'Escape' || e.key === 'Backspace') {
+        if (searchOpen) return setSearchOpen(false);
         if (launchOverlay?.open) return closeLaunchOverlay();
         if (gameMenu) return closeGameMenu();
         if (versionModal) return closeVersionModal();
@@ -277,7 +425,13 @@ const VitrineShell: React.FC = () => {
         return;
       }
 
-      if (dualRole !== 'single' || launchOverlay?.open || gameMenu || versionModal || settingsModal.open) return;
+      if (e.key === '/' && !launchOverlay?.open && !gameMenu && !versionModal && !settingsModal.open) {
+        e.preventDefault();
+        setSearchOpen(true);
+        return;
+      }
+
+      if (dualRole !== 'single' || searchOpen || launchOverlay?.open || gameMenu || versionModal || settingsModal.open) return;
 
       if (e.key === 'q' || e.key === 'Q') {
         e.preventDefault();
@@ -293,7 +447,7 @@ const VitrineShell: React.FC = () => {
       }
 
       if (e.key === 'p' || e.key === 'P' || e.key === '+' || e.key === '=') {
-        if (selectedGameId) {
+        if (selectedGameId && selectedGameId !== LAUNCHER_ALL_ID) {
           e.preventDefault();
           openGameMenu(selectedGameId, 'menu');
         }
@@ -301,7 +455,7 @@ const VitrineShell: React.FC = () => {
       }
 
       if (e.key === 'i' || e.key === 'I' || e.key === 'y' || e.key === 'Y') {
-        if (selectedGameId && route !== 'game-detail') {
+        if (selectedGameId && selectedGameId !== LAUNCHER_ALL_ID && route !== 'game-detail') {
           e.preventDefault();
           openGameDetail(selectedGameId);
         }
@@ -316,7 +470,11 @@ const VitrineShell: React.FC = () => {
         }
         if (e.key === 'Enter' && selectedGameId) {
           e.preventDefault();
-          launchGame(selectedGameId);
+          if (selectedGameId === LAUNCHER_ALL_ID) {
+            setRoute('launcher-all');
+          } else {
+            launchGame(selectedGameId);
+          }
         }
       }
     };
@@ -330,6 +488,7 @@ const VitrineShell: React.FC = () => {
     visibleLauncherGames,
     selectedGameId,
     detailBackRoute,
+    searchOpen,
     launchOverlay,
     gameMenu,
     versionModal,
@@ -371,13 +530,17 @@ const VitrineShell: React.FC = () => {
           if (edge(4)) {
             setRoute('launcher');
             setLauncherTab(launcherTab === 'games' ? 'apps' : 'games');
-          } else if (edge(5)) {
-            setRoute(route === 'launcher' ? 'library-platforms' : 'launcher');
-          } else if (edge(9) && selectedGameId) {
+          } else if (edge(6)) {
+            setRoute(route === 'launcher' || route === 'launcher-all' ? 'library-platforms' : 'launcher');
+          } else if (edge(9) && selectedGameId && selectedGameId !== LAUNCHER_ALL_ID) {
             openGameMenu(selectedGameId, 'menu');
           } else if (edge(0) && selectedGameId) {
-            launchGame(selectedGameId);
-          } else if (edge(3) && selectedGameId) {
+            if (selectedGameId === LAUNCHER_ALL_ID) {
+              setRoute('launcher-all');
+            } else {
+              launchGame(selectedGameId);
+            }
+          } else if (edge(3) && selectedGameId && selectedGameId !== LAUNCHER_ALL_ID) {
             openGameDetail(selectedGameId);
           } else if (curDir !== 0) {
             const now = performance.now();
@@ -432,17 +595,24 @@ const VitrineShell: React.FC = () => {
   ]);
 
   const preset = frontendState.theme || 'ps5-3d';
-  const activeGame = games.find((g) => g.id === selectedGameId) || launcherGames[0] || games[0];
+  const effectiveSelectedId =
+    selectedGameId === LAUNCHER_ALL_ID ? lastRealGameIdRef.current : selectedGameId;
+  const activeGame = games.find((g) => g.id === effectiveSelectedId) || launcherGames[0] || games[0];
+  const isLibrary = route === 'library-platforms' || route === 'library-list';
+  const isDetail = route === 'game-detail';
+  const isLauncher = route === 'launcher' || route === 'launcher-all';
+  const isLauncherGames = route === 'launcher' && launcherTab === 'games';
+  const bgVideoUrl = isLauncherGames && selectedGameId !== LAUNCHER_ALL_ID ? activeGame?.media?.video : undefined;
+  const showBgVideo = Boolean(
+    bgVideoUrl && (launcherVideoStatus === 'playing' || launcherVideoStatus === 'paused_tail')
+  );
+  const blurBackdrop = isLibrary || isDetail || showBgVideo;
   const backdropUrl = activeGame
     ? activeGame.media?.fanart ||
       activeGame.media?.screenshot ||
+      activeGame.media?.miximage ||
       makeFallbackFanart(activeGame.title, activeGame.platformShort, activeGame.accent)
     : '';
-
-  const isLauncher = route === 'launcher' || route === 'launcher-all';
-  const isLibrary = route === 'library-platforms' || route === 'library-list';
-  const presetLabel =
-    preset === 'ps5-3d' ? 'PS5 × 无框 3D' : preset === 'ns' ? 'Switch Horizon' : preset === 'ps5' ? 'PS5 Home' : 'PS4 Flow';
 
   // 如果是双屏模式（simulated / primary / auxiliary），直接呈现双屏职责视图
   if (dualRole !== 'single' && activeGame) {
@@ -476,64 +646,123 @@ const VitrineShell: React.FC = () => {
 
   return (
     <div className="vitrine-shell">
-      {preset === 'ps4' ? (
+      {preset === 'ps4' && !showBgVideo ? (
         <PS4WavesBackground />
-      ) : preset !== 'ns' ? (
+      ) : preset !== 'ns' || blurBackdrop ? (
         <>
-          <div className="global-backdrop" style={backdropUrl ? { backgroundImage: `url("${backdropUrl}")` } : undefined} />
-          <div className="global-scrim" />
+          <div
+            className={`global-backdrop ${blurBackdrop ? 'is-blurred' : ''}`}
+            style={backdropUrl ? { backgroundImage: `url("${backdropUrl}")` } : undefined}
+          />
+          <BackdropVideo
+            videoUrl={showBgVideo ? bgVideoUrl : undefined}
+            playNonce={launcherVideoPlayNonce}
+            onPauseTail={() => setLauncherVideoStatus('paused_tail')}
+          />
+          <div className={`global-scrim ${showBgVideo ? 'has-video' : ''}`} />
         </>
       ) : null}
 
       <header className="top-nav">
         <div className="nav-left">
           <span className="nav-brand">VITRINE</span>
-          <button
-            className={`nav-tab ${isLauncher && launcherTab === 'games' ? 'is-active' : ''}`}
-            onClick={() => {
-              setRoute('launcher');
-              setLauncherTab('games');
-            }}
-          >
-            游戏
-          </button>
-          <button
-            className={`nav-tab ${isLauncher && launcherTab === 'apps' ? 'is-active' : ''}`}
-            onClick={() => {
-              setRoute('launcher');
-              setLauncherTab('apps');
-            }}
-          >
-            应用 <span className="key-cap">L1</span>
-          </button>
+          <div className="nav-mode-group">
+            <div
+              className={`nav-mode-switch ${launcherTab === 'apps' ? 'is-apps' : 'is-games'}`}
+              role="tablist"
+              aria-label="主视图模式切换"
+            >
+              <span className="nav-mode-thumb" aria-hidden="true" />
+              <button
+                type="button"
+                role="tab"
+                aria-selected={isLauncher && launcherTab === 'games'}
+                className={`nav-mode-option ${isLauncher && launcherTab === 'games' ? 'is-active' : ''}`}
+                onClick={() => {
+                  setRoute('launcher');
+                  setLauncherTab('games');
+                }}
+              >
+                游戏
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={isLauncher && launcherTab === 'apps'}
+                className={`nav-mode-option ${isLauncher && launcherTab === 'apps' ? 'is-active' : ''}`}
+                onClick={() => {
+                  setRoute('launcher');
+                  setLauncherTab('apps');
+                }}
+              >
+                应用
+              </button>
+            </div>
+            <span
+              className="key-cap nav-mode-key"
+              title={
+                inputModality === 'gamepad'
+                  ? '手柄 L1：切换游戏 / 应用'
+                  : '键盘 Q：切换游戏 / 应用'
+              }
+            >
+              {inputHints.switchLauncherTab}
+            </span>
+          </div>
           <button
             className={`nav-tab ${isLibrary ? 'is-active' : ''}`}
             onClick={() => setRoute('library-platforms')}
           >
-            游戏库 <span className="key-cap">R1</span>
+            游戏库{' '}
+            <span
+              className="key-cap"
+              title={
+                inputModality === 'gamepad'
+                  ? '手柄 L2：启动页 ↔ 游戏库'
+                  : '键盘 E：启动页 ↔ 游戏库'
+              }
+            >
+              {inputHints.toggleLibrary}
+            </span>
           </button>
         </div>
 
         <div className="nav-right">
           <button
             className="nav-pill-btn"
-            onClick={enterDualScreen}
-            title="开启安卓双屏 / RP Duo 模式 (快捷键 F10)"
+            onClick={() => setSearchOpen(true)}
+            title="全局搜索游戏 (快捷键 /)"
           >
-            📱 双屏 <span className="key-cap">F10</span>
-          </button>
-          <button className="nav-pill-btn" onClick={() => openSettings('global')} title="点击切换界面方案预设">
-            🎨 {presetLabel}
+            🔍 搜索
           </button>
           <button
             className="nav-pill-btn"
-            onClick={() => openSettings('libraries')}
-            title={backendOnline ? '已连接本地/NAS 服务' : '离线预览模式'}
+            onClick={() => openSettings('global')}
+            title="打开设置、主题方案、双屏与服务管理"
           >
-            {backendOnline ? '🗄️ 服务在线' : '○ 离线预览'}
-          </button>
-          <button className="nav-pill-btn" onClick={() => openSettings('global')}>
             ⚙ 设置
+          </button>
+          <button
+            type="button"
+            className="nav-avatar-btn"
+            onClick={() => showToast('账户功能待实现（后续支持本地/NAS 个人存档与收藏同步）')}
+            title="账户中心（待实现）"
+            aria-label="账户头像（待实现）"
+          >
+            <svg
+              viewBox="0 0 24 24"
+              width="18"
+              height="18"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.9"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" />
+              <circle cx="12" cy="7" r="4" />
+            </svg>
           </button>
         </div>
       </header>
@@ -554,12 +783,12 @@ const VitrineShell: React.FC = () => {
       </main>
 
       <footer className="bottom-legend">
-        <span><b>L1 / Q</b> 游戏 ↔ 应用</span>
-        <span><b>R1 / E</b> 启动页 ↔ 游戏库</span>
-        <span><b>A / Enter</b> 启动</span>
-        <span><b>Y / I</b> 详情页</span>
-        <span><b>+ / P</b> 独立设置与移除</span>
-        <span><b>F10</b> 双屏模式</span>
+        <span><b>{inputHints.switchLauncherTab}</b> 游戏 ↔ 应用</span>
+        <span><b>{inputHints.toggleLibrary}</b> 启动页 ↔ 游戏库</span>
+        <span><b>{inputHints.launch}</b> 启动</span>
+        <span><b>{inputHints.detail}</b> 详情页</span>
+        <span><b>{inputHints.menu}</b> 独立设置与移除</span>
+        {inputHints.dualScreen && <span><b>{inputHints.dualScreen}</b> 双屏模式</span>}
       </footer>
 
       <VersionModal />
@@ -567,6 +796,60 @@ const VitrineShell: React.FC = () => {
       <SettingsModal />
       <LaunchOverlay />
       <TaskTray />
+
+      {searchOpen && (
+        <div className="modal-backdrop" onClick={() => setSearchOpen(false)}>
+          <div className="modal-panel" style={{ maxWidth: 640 }} onClick={(e) => e.stopPropagation()}>
+            <div className="modal-head">
+              <div>
+                <div style={{ fontSize: 11.5, color: 'var(--accent)', fontWeight: 700 }}>
+                  GLOBAL SEARCH · {backendOnline ? '服务端 /api/v2/search' : '离线目录检索'}
+                </div>
+                <h3>全局搜索游戏</h3>
+              </div>
+              <button className="btn-ghost btn-sm" onClick={() => setSearchOpen(false)}>
+                关闭 (Esc)
+              </button>
+            </div>
+            <div className="modal-body">
+              <input
+                autoFocus
+                className="input-field"
+                value={searchQ}
+                onChange={(e) => setSearchQ(e.target.value)}
+                placeholder="输入中文名、英文名、开发商或平台..."
+              />
+              {searchBusy && <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>检索中...</div>}
+              {!searchBusy && searchQ.trim() && searchHits.length === 0 && (
+                <div style={{ fontSize: 13, color: 'var(--text-muted)', padding: '12px 0' }}>
+                  未找到匹配作品（服务端 FTS5 索引待实现，当前为子串匹配）。
+                </div>
+              )}
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6, maxHeight: 360, overflowY: 'auto' }}>
+                {searchHits.map((hit) => (
+                  <button
+                    key={hit.id}
+                    className="release-row"
+                    style={{ cursor: 'pointer', textAlign: 'left', color: 'var(--text)' }}
+                    onClick={() => {
+                      setSearchOpen(false);
+                      openGameDetail(hit.id, route);
+                    }}
+                  >
+                    <div style={{ minWidth: 0 }}>
+                      <div style={{ fontWeight: 700, fontSize: 13.5 }}>{hit.title}</div>
+                      <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
+                        {hit.titleEn} {hit.developer ? `· ${hit.developer}` : ''} {hit.year ? `· ${hit.year}` : ''}
+                      </div>
+                    </div>
+                    <span className="pill-badge">{hit.platformShort}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {toastText && (
         <div

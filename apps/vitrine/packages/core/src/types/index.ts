@@ -122,6 +122,7 @@ export type LibraryKind = 'local' | 'nas_mount' | 'nas_webdav' | 'vitrine_server
 export type SyncState = 'local_only' | 'nas_only' | 'synced';
 export type QueuePosition = 'top' | 'center' | 'bottom';
 export type IconSizeTier = 'large' | 'medium' | 'small';
+export type IconRadiusTier = 'none' | 'small' | 'large';
 export type BackgroundMetaTier = '1' | '2' | '3';
 export type ModelMode = 'box' | 'cart' | 'vc';
 export type FrontendTheme = 'ps5-3d' | 'ns' | 'ps5' | 'ps4';
@@ -172,28 +173,75 @@ export interface LibraryReleaseItem {
   libraryName: string;
   sizeBytes: number;
   isLocal: boolean;
+  crc32?: string;
+  sha1?: string;
+  isZip?: boolean;
+  innerName?: string;
+  editionTags?: string[];
+  companionFiles?: string[];
+}
+
+export interface WorkDocumentItem {
+  name: string;
+  kind?: string;
+  store?: string;
+  rel_path?: string;
+  size?: number;
+  url?: string;
+}
+
+export interface WorkSaveSummary {
+  save_key: string;
+  platform_id: string;
+  work_key?: string;
+  release_key?: string;
+  rom_rel_path?: string;
+  rom_crc32?: string;
+  version: number;
+  last_device_id?: string;
+  play_seconds?: number;
+  last_played_at?: string;
+  updated_at?: string;
+  size_bytes?: number;
+  has_archive?: boolean;
 }
 
 export interface LibraryGameItem {
   id: string;
   ssGameId?: string;
+  gamefaqsKey?: string;
   platformId: string;
   platformName: string;
   platformShort: string;
   accent: string;
   title: string;
   titleEn: string;
+  titleJp?: string;
+  sortTitle?: string;
+  pinyinInitial?: string;
+  year?: number;
   developer: string;
   publisher: string;
   releaseDate: string;
   genre: string;
   players: string;
   synopsis: string;
+  ratingSs?: string;
+  ratingGf?: number | null;
+  metascore?: number | null;
+  bindStatus?: string;
+  defaultRegion?: string;
+  regions?: string[];
+  hasSave?: boolean;
+  playSeconds?: number;
+  lastPlayedAt?: string;
   shellColor?: string;
   media: {
+    miximage?: string;
     cover?: string;
     backCover?: string;
     spine?: string;
+    box3d?: string;
     cart?: string;
     cartLabel?: string;
     cartBackLabel?: string;
@@ -205,6 +253,8 @@ export interface LibraryGameItem {
     modelGlb?: string;
   };
   releases: LibraryReleaseItem[];
+  documents?: WorkDocumentItem[];
+  saves?: WorkSaveSummary[];
   hasLocal: boolean;
   hasNas: boolean;
   syncState: SyncState;
@@ -239,6 +289,7 @@ export interface AppTileItem {
   name: string;
   subtitle?: string;
   packageName: string;
+  launchUrl?: string;
   color: string;
   glyph: string;
   preset?: boolean;
@@ -249,9 +300,11 @@ export interface FrontendStatePayload {
   global: {
     queuePos: QueuePosition;
     iconSize: IconSizeTier;
+    iconRadius?: IconRadiusTier;
     metaTier: BackgroundMetaTier;
     showText: boolean;
     launcherLimit: number;
+    videoAutoPlay?: boolean;
     videoDelaySec: number;
     writeNasMetadata: boolean;
     nsLight?: boolean;

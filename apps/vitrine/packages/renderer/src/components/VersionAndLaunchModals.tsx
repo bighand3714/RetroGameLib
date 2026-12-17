@@ -1,5 +1,8 @@
-import React from 'react';
+import React, { useState } from 'react';
+import { vitrineClient } from '../api/vitrineClient';
 import { useVitrine } from '../store/VitrineContext';
+import { WebNesPlayer } from './WebNesPlayer';
+import { RETRO_WASM_CORES, WebRetroPlayer } from './WebRetroPlayer';
 
 export const VersionModal: React.FC = () => {
   const { games, versionModal, closeVersionModal, getGameConfig, selectGameRelease } = useVitrine();
@@ -43,7 +46,7 @@ export const VersionModal: React.FC = () => {
                   <div style={{ minWidth: 0 }}>
                     <div style={{ fontWeight: 700, fontSize: 13 }}>{r.label}</div>
                     <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
-                      {r.libraryName} ({r.isLocal ? '本地' : 'NAS'})
+                      {r.libraryName} ({r.isLocal ? '已缓存' : '服务端'})
                     </div>
                   </div>
                   {active && <span className="pill-badge synced">当前默认</span>}
@@ -58,78 +61,168 @@ export const VersionModal: React.FC = () => {
 };
 
 export const LaunchOverlay: React.FC = () => {
-  const { launchOverlay, closeLaunchOverlay, launchGame, pullGamesToLocal } = useVitrine();
+  const {
+    backendOnline,
+    launchOverlay,
+    closeLaunchOverlay,
+    finishWebPlaySession,
+    markReleaseCached,
+    openGameDetail,
+    showToast,
+  } = useVitrine();
+  const [companionMsg, setCompanionMsg] = useState('');
+
   if (!launchOverlay || !launchOverlay.open) return null;
 
-  const { game, app, prep, releaseId } = launchOverlay;
+  const { game, app, prep, releaseId, bundledRomBytes, bundledRomFilename } = launchOverlay;
+  const activeRelease = game
+    ? game.releases.find((r) => r.id === releaseId) || game.releases[0]
+    : undefined;
+
+  if (game && prep?.mode === 'web_fc_wasm') {
+    return (
+      <WebNesPlayer
+        game={game}
+        release={activeRelease}
+        backendOnline={backendOnline}
+        initialRomBytes={bundledRomBytes}
+        initialRomFilename={bundledRomFilename}
+        onCached={markReleaseCached}
+        onExit={(playedSeconds) => finishWebPlaySession(game.id, playedSeconds)}
+      />
+    );
+  }
+
+  if (game && (prep?.mode as string) === 'web_retro_wasm' && RETRO_WASM_CORES[game.platformId]) {
+    return (
+      <WebRetroPlayer
+        game={game}
+        release={activeRelease}
+        backendOnline={backendOnline}
+        initialRomBytes={bundledRomBytes}
+        initialRomFilename={bundledRomFilename}
+        onCached={markReleaseCached}
+        onExit={(playedSeconds) => finishWebPlaySession(game.id, playedSeconds)}
+      />
+    );
+  }
+
+  const downloadUrl =
+    backendOnline && activeRelease
+      ? vitrineClient.getRomDownloadUrl(activeRelease.id, Boolean(activeRelease.companionFiles?.length))
+      : '';
+
+  const handleTryCompanion = async () => {
+    if (!game) return;
+    setCompanionMsg('正在探测本机伴侣服务 http://127.0.0.1:8781 ...');
+    try {
+      const resp = await fetch('http://127.0.0.1:8781/launch', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          platformId: game.platformId,
+          workKey: game.id,
+          releaseId: activeRelease?.id || '',
+          downloadUrl,
+        }),
+      });
+      if (resp.ok) {
+        setCompanionMsg('✅ 已交由本机伴侣拉起本地模拟器');
+        return;
+      }
+    } catch {
+      // fallback to custom URI scheme
+    }
+    const uri = `vitrine://launch?platform=${encodeURIComponent(game.platformId)}&work=${encodeURIComponent(game.id)}&release=${encodeURIComponent(activeRelease?.id || '')}`;
+    window.location.href = uri;
+    setCompanionMsg(`未检测到本地伴侣 HTTP (8781)，已尝试拉起协议 ${uri}`);
+    showToast('已触发 vitrine:// 协议唤起');
+  };
 
   return (
-    <div className="modal-backdrop">
-      <div className="modal-panel" style={{ maxWidth: 560 }}>
+    <div className="modal-backdrop" onClick={closeLaunchOverlay}>
+      <div className="modal-panel" style={{ maxWidth: 580 }} onClick={(e) => e.stopPropagation()}>
         <div className="modal-head">
           <div>
             <div style={{ fontSize: 11.5, color: 'var(--accent)', fontWeight: 700 }}>
-              {app ? '应用拉起' : prep?.requiresConfirm ? 'NAS 大镜像启动确认' : 'ES-DE 前后台挂起状态'}
+              {app ? '应用拉起 · 浏览器宿主边界' : '本地模拟器伴侣 / ROM 下载'}
             </div>
-            <h3>{app ? app.name : game?.title}</h3>
+            <h3>{app ? app.name : `${game?.title} (${game?.platformShort})`}</h3>
           </div>
+          <button className="btn-ghost btn-sm" onClick={closeLaunchOverlay}>
+            ✕
+          </button>
         </div>
 
         <div className="modal-body">
           {app ? (
             <>
               <p style={{ fontSize: 13 }}>
-                正在打开应用：<strong>{app.name}</strong>
+                目标应用：<strong>{app.name}</strong>
               </p>
               <code style={{ fontSize: 12, padding: 8, background: 'rgba(0,0,0,0.4)', borderRadius: 8 }}>
-                {app.packageName}
+                {app.launchUrl || app.packageName}
               </code>
-              <p style={{ fontSize: 12.5, color: 'var(--text-muted)' }}>
-                Android 端拉起本地 Intent / Windows 端执行路径（当前演示模拟返回）。
+              <p style={{ fontSize: 12.5, color: 'var(--text-muted)', lineHeight: 1.55 }}>
+                浏览器无法直接拉起本地 .exe 或 Android Package。你可以在应用磁贴配置 <code>https://</code> 网页或 <code>kodi://</code> 等 URL Scheme。
               </p>
-            </>
-          ) : prep?.requiresConfirm && game ? (
-            <>
-              <p style={{ fontSize: 13.5 }}>{prep.note}</p>
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10 }}>
-                <button
-                  className="btn-primary"
-                  onClick={() => launchGame(game.id, releaseId, true)}
-                >
-                  确认临时缓存并立即启动
-                </button>
-                <button
-                  className="btn-secondary"
-                  onClick={() => {
-                    closeLaunchOverlay();
-                    pullGamesToLocal({ gameKeys: [game.id] });
-                  }}
-                >
-                  📥 转为拉取到本地永久收藏
-                </button>
-              </div>
             </>
           ) : (
             <>
               <div className="cfg-row">
-                <span style={{ color: 'var(--text-muted)' }}>启动模式</span>
-                <strong>{prep?.mode || 'local_direct'}</strong>
+                <span style={{ color: 'var(--text-muted)' }}>当前平台</span>
+                <strong>{game?.platformName} ({game?.platformShort})</strong>
               </div>
               <div className="cfg-row">
-                <span style={{ color: 'var(--text-muted)' }}>目标路径</span>
-                <code style={{ fontSize: 11.5, wordBreak: 'break-all' }}>{prep?.launchPath || '—'}</code>
+                <span style={{ color: 'var(--text-muted)' }}>选中版本</span>
+                <code style={{ fontSize: 11.5, wordBreak: 'break-all' }}>
+                  {activeRelease?.filename || prep?.launchPath || '—'}
+                </code>
               </div>
-              <p style={{ fontSize: 12.5, color: 'var(--text-muted)', lineHeight: 1.55 }}>
-                {prep?.note || '前端已进入 ES-DE 式挂起（停止背景视频与 3D 渲染、静音）；模拟器映射目前标记为【暂搁置】。点击下方按钮模拟退出游戏返回并更新游玩队列。'}
-              </p>
+              <div
+                style={{
+                  padding: '12px 14px',
+                  borderRadius: 12,
+                  border: '1px solid rgba(56, 189, 248, 0.3)',
+                  background: 'rgba(56, 189, 248, 0.08)',
+                  fontSize: 12.5,
+                  color: '#e0f2fe',
+                  lineHeight: 1.6,
+                }}
+              >
+                {prep?.note || '该机种暂不支持在纯浏览器内运行，可通过本机伴侣服务（127.0.0.1:8781 / vitrine://）唤起本机模拟器，或直接下载 ROM。'}
+              </div>
+              {companionMsg && <div style={{ fontSize: 12, color: '#67e8f9' }}>{companionMsg}</div>}
             </>
           )}
         </div>
 
         <div className="modal-foot">
-          <div />
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            {game && (
+              <button className="btn-secondary btn-sm" onClick={handleTryCompanion}>
+                🔗 伴侣 / vitrine:// 启动
+              </button>
+            )}
+            {downloadUrl && (
+              <a className="btn-secondary btn-sm" style={{ textDecoration: 'none' }} href={downloadUrl} download>
+                ⬇ 下载 ROM ({activeRelease?.companionFiles?.length ? '多文件打包 ZIP' : '原文件'})
+              </a>
+            )}
+            {game && (
+              <button
+                className="btn-ghost btn-sm"
+                onClick={() => {
+                  closeLaunchOverlay();
+                  openGameDetail(game.id);
+                }}
+              >
+                📖 打开详情页
+              </button>
+            )}
+          </div>
           <button className="btn-primary" onClick={closeLaunchOverlay}>
-            {prep?.requiresConfirm ? '取消' : '返回 VITRINE 前端'}
+            返回展柜
           </button>
         </div>
       </div>

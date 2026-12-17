@@ -6,9 +6,12 @@
   "scripts": {
     "dev": "concurrently -k -p \"[{name}]\" -n \"RENDERER,ELECTRON\" -c \"cyan,magenta\" \"pnpm dev:renderer\" \"pnpm dev:desktop\"",
     "dev:renderer": "pnpm --filter @vitrine/renderer dev",
+    "preview:renderer": "pnpm --filter @vitrine/renderer preview",
     "dev:desktop": "pnpm --filter @vitrine/desktop dev",
     "build": "pnpm -r build",
-    "start": "pnpm --filter @vitrine/desktop start"
+    "start": "pnpm --filter @vitrine/desktop start",
+    "deploy:unraid": "powershell -ExecutionPolicy Bypass -File ./scripts/deploy_unraid.ps1",
+    "deploy:watch": "powershell -ExecutionPolicy Bypass -File ./scripts/deploy_unraid.ps1 -Watch"
   },
   "packageManager": "pnpm@12.16.1",
   "devDependencies": {
