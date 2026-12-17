@@ -23,6 +23,11 @@ __pycache__/
 *.pyc
 *.egg-info/
 .env
+.venv/
+venv/
+
+# 本地封面拆分工具运行时输出样本（脚本入库，样本输出忽略）
+tools/cover_splitter/out/
 
 # Runtime data & temp
 *.log

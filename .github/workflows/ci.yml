@@ -22,3 +22,18 @@ jobs:
         run: |
           cd apps/server
           python -m unittest server.tests.test_server -v
+
+  vitrine-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "pnpm"
+          cache-dependency-path: apps/vitrine/pnpm-lock.yaml
+      - name: Install and build Vitrine
+        run: |
+          pnpm --dir apps/vitrine install --frozen-lockfile
+          pnpm --dir apps/vitrine -r build
