@@ -2851,12 +2851,70 @@ class RetroServerTests(unittest.TestCase):
         fronts = [it for it in parsed["media_inventory"] if it["type"] == "box2dfront"]
         self.assertEqual(
             [(it["region"], it["filename"], it.get("cover_index")) for it in fronts],
-            [("asi", "box2dfront_asi.png", None), ("asi2", "box2dfront_asi2.png", 2), ("us", "box2dfront_us.png", None)],
+            [("asi", "box2dfront_asi.png", None), ("asi2", "box2dfront_asi_2.png", 2), ("us", "box2dfront_us.png", None)],
         )
         self.assertIn("asi2", parsed["regions_available"])
         self.assertEqual(normalize_region("asia"), "asi")
         self.assertEqual(region_base("asi2"), "asi")
         self.assertEqual(media_region_candidates("jp")[:3], ["jp", "asi", "asi2"])
+
+    def test_multi_media_suffix_and_duplicate_fingerprint_filter(self) -> None:
+        from server.ss_client import parse_ss_jeu_to_metadata
+
+        jeu = {
+            "id": "1250",
+            "noms": [{"region": "jp", "text": "The Legend of Zelda"}],
+            "medias": [
+                {"type": "fanart", "format": "jpg", "crc": "aaaa", "url": "https://example.com/mediaJeu.php?media=fanart"},
+                {"type": "fanart", "format": "jpg", "crc": "bbbb", "url": "https://example.com/mediaJeu.php?media=fanart"},
+                # 同一 CRC 的不同格式条目是重复内容，不应生成两个文件
+                {"type": "maps", "region": "wor", "format": "jpg", "crc": "cccc", "url": "https://example.com/mediaJeu.php?media=maps(1)"},
+                {"type": "maps", "region": "wor", "format": "png", "crc": "cccc", "url": "https://example.com/mediaJeu.php?media=maps(2)"},
+                {"type": "maps", "region": "wor", "format": "png", "crc": "dddd", "url": "https://example.com/mediaJeu.php?media=maps(3)"},
+            ],
+        }
+        parsed = parse_ss_jeu_to_metadata(jeu, "famicom")
+        fanarts = [it for it in parsed["media_inventory"] if it["type"] == "fanart"]
+        maps = [it for it in parsed["media_inventory"] if it["type"] == "map"]
+        self.assertEqual([it["filename"] for it in fanarts], ["fanart_wor.jpg", "fanart_wor_2.jpg"])
+        self.assertEqual([it["filename"] for it in maps], ["map_wor.jpg", "map_wor.png"])
+        self.assertEqual({it["region"] for it in fanarts}, {"wor"})
+        self.assertEqual({it["region"] for it in maps}, {"wor"})
+
+    def test_quick_download_keeps_all_distinct_multi_media(self) -> None:
+        from server.ss_client import ScreenScraperService
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            paths = ServerPaths(roms_root=root / "roms", data_root=root / "RetroGameLib")
+            paths.ensure_data_dirs()
+            svc = ScreenScraperService(paths)
+            jeu = {
+                "id": "1250",
+                "noms": [{"region": "jp", "text": "The Legend of Zelda"}],
+                "medias": [
+                    {"type": "maps", "region": "wor", "format": "jpg", "crc": "a1", "url": "https://example.com/mediaJeu.php?media=maps(1)"},
+                    {"type": "maps", "region": "wor", "format": "jpg", "crc": "a2", "url": "https://example.com/mediaJeu.php?media=maps(2)"},
+                ],
+            }
+
+            class _Resp:
+                ok = True
+                content = b"fake-image"
+
+            svc._get_with_retry = lambda *args, **kwargs: _Resp()
+            n = svc.download_missing_regions(
+                "famicom",
+                "1250",
+                ["wor"],
+                jeu=jeu,
+                media_types=["map"],
+                region_priority=["jp", "asi", "en", "us", "eu", "wor"],
+            )
+            self.assertEqual(n, 2)
+            gdir = paths.media_dir / "famicom" / "1250"
+            self.assertTrue((gdir / "map_wor.jpg").is_file())
+            self.assertTrue((gdir / "map_wor_2.jpg").is_file())
 
     def test_document_upload_stores_text_and_unique_names(self) -> None:
         from server.app import _collect_release_documents, _store_release_document

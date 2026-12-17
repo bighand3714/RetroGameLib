@@ -543,7 +543,21 @@ def parse_ss_jeu_to_metadata(jeu: Dict[str, Any], platform_id: str) -> Dict[str,
     media_inventory: List[Dict[str, Any]] = []
     used_names: set[str] = set()
     cover_counts: Dict[Tuple[str, str], int] = {}
+    seen_media_fp: set[Tuple[str, str, str]] = set()
     for _orig_idx, raw_type, prefix, reg, src_url, disc_idx, fmt in ordered_entries:
+        raw_media = raw_medias[_orig_idx] if 0 <= _orig_idx < len(raw_medias) else {}
+        if prefix != "support":
+            fingerprint = str(
+                raw_media.get("crc")
+                or raw_media.get("md5")
+                or raw_media.get("sha1")
+                or ""
+            ).strip().lower()
+            if fingerprint:
+                dedupe_key = (prefix, reg, fingerprint)
+                if dedupe_key in seen_media_fp:
+                    continue
+                seen_media_fp.add(dedupe_key)
         out_reg = reg
         cover_index = 0
         if prefix in MULTI_COVER_MEDIA_TYPES:
@@ -551,11 +565,17 @@ def parse_ss_jeu_to_metadata(jeu: Dict[str, Any], platform_id: str) -> Dict[str,
             cover_counts[(prefix, reg)] = cover_index
             if cover_index > 1:
                 out_reg = f"{reg}{cover_index}"
-        base_name = f"{prefix}_{out_reg}.{fmt}"
+        # 文件名统一沿用真实区域 + _2 后缀（与 PSX 多碟 support 一致）；
+        # 封面副本仍用 asi2/us2 作为库存展示区域，但文件名是 box_asi_2.png。
+        file_region = reg
+        if prefix in MULTI_COVER_MEDIA_TYPES and cover_index > 1:
+            base_name = f"{prefix}_{file_region}_{cover_index}.{fmt}"
+        else:
+            base_name = f"{prefix}_{file_region}.{fmt}"
         fname = base_name
         seq = 2
         while fname in used_names:
-            fname = f"{prefix}_{out_reg}_{seq}.{fmt}"
+            fname = f"{prefix}_{file_region}_{seq}.{fmt}"
             seq += 1
         used_names.add(fname)
         item_dict: Dict[str, Any] = {
@@ -1019,17 +1039,12 @@ class ScreenScraperService:
                 if prev is None or rank < prev[0]:
                     best_reg_by_type[mtype] = (rank, base_region)
             picked: List[Dict[str, Any]] = []
-            seen_single: set[str] = set()
             for item in candidates:
                 mtype = str(item.get("type") or "")
                 region = normalize_region(item.get("region"))
                 base_region = region_base(region)
                 if best_reg_by_type.get(mtype, (0, ""))[1] != base_region:
                     continue
-                if mtype not in ({"support"} | MULTI_COVER_MEDIA_TYPES):
-                    if mtype in seen_single:
-                        continue
-                    seen_single.add(mtype)
                 picked.append(item)
             candidates = picked
 
