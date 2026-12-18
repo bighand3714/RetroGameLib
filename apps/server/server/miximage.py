@@ -1820,35 +1820,48 @@ def resolve_effective_layout_from_config(
         applied_profile = None
     else:
         applied_profile = proc_override or (matched["profile_id"] if cfg.get("enabled") else None)
-    if applied_profile:
-        custom = cfg.get("custom_profile_diffs") or {}
-        diff = custom.get(applied_profile) if applied_profile in custom else DEFAULT_PROFILE_DIFFS.get(applied_profile, {})
-        eff = merge_miximage_layout_patch(base, diff)
-
-    aspect_before_traits = eff["layers"]["screenshot"].get("aspect_mode") == "auto"
-    applied_traits: Dict[str, str] = {}
-    if apply_traits and applied_profile:
-        traits = cfg.get("traits") or {}
-        bezel = (traits.get("bezel") or {}).get(pid)
-        if bezel and eff["layers"]["screenshot"].get("mask_preset") in ("", "none", "auto"):
-            eff["layers"]["screenshot"]["mask_preset"] = bezel
-            applied_traits["bezel"] = bezel
-        aspect = (traits.get("aspect") or {}).get(pid)
-        if aspect and aspect_before_traits:
-            eff["layers"]["screenshot"]["aspect_mode"] = aspect
-            applied_traits["aspect"] = aspect
 
     platform_diff = platform_diffs.get(pid) if has_plat and active_platform_layout else None
     plat_reg_diff = platform_diffs.get(plat_reg_key) if has_plat_reg and active_platform_layout else None
+    has_any_platform_override = bool(platform_diff or plat_reg_diff)
     platform_diff_sets_aspect = bool(
         (platform_diff and "screenshot" in (platform_diff.get("layers") or {})
          and "aspect_mode" in ((platform_diff.get("layers") or {}).get("screenshot") or {}))
         or (plat_reg_diff and "screenshot" in (plat_reg_diff.get("layers") or {})
             and "aspect_mode" in ((plat_reg_diff.get("layers") or {}).get("screenshot") or {}))
     )
-    if platform_diff:
-        eff = merge_miximage_layout_patch(eff, platform_diff)
-        matched["applied_platform_layout"] = True
+
+    applied_traits: Dict[str, str] = {}
+    if has_any_platform_override:
+        # 平台 / 平台+地区预设是相对于 base_layout 规范化的完整布局差异；
+        # 必须以 base_layout 为基底叠加，不能先套用规则场景模板（如 vertical_tate_dual），
+        # 否则平台预设中与 base_layout 相同的字段（如 anchor / align / max_w）会被规则模板覆盖。
+        if plat_reg_diff:
+            eff = merge_miximage_layout_patch(base, plat_reg_diff)
+            matched["applied_platform_region_layout"] = True
+            if platform_diff:
+                matched["applied_platform_layout"] = True
+        elif platform_diff:
+            eff = merge_miximage_layout_patch(base, platform_diff)
+            matched["applied_platform_layout"] = True
+        aspect_before_traits = eff["layers"]["screenshot"].get("aspect_mode") == "auto"
+    else:
+        if applied_profile:
+            custom = cfg.get("custom_profile_diffs") or {}
+            diff = custom.get(applied_profile) if applied_profile in custom else DEFAULT_PROFILE_DIFFS.get(applied_profile, {})
+            eff = merge_miximage_layout_patch(base, diff)
+
+        aspect_before_traits = eff["layers"]["screenshot"].get("aspect_mode") == "auto"
+        if apply_traits and applied_profile:
+            traits = cfg.get("traits") or {}
+            bezel = (traits.get("bezel") or {}).get(pid)
+            if bezel and eff["layers"]["screenshot"].get("mask_preset") in ("", "none", "auto"):
+                eff["layers"]["screenshot"]["mask_preset"] = bezel
+                applied_traits["bezel"] = bezel
+            aspect = (traits.get("aspect") or {}).get(pid)
+            if aspect and aspect_before_traits:
+                eff["layers"]["screenshot"]["aspect_mode"] = aspect
+                applied_traits["aspect"] = aspect
 
     plat_aspect = (cfg.get("platform_aspects") or {}).get(pid)
     if (
@@ -1858,10 +1871,6 @@ def resolve_effective_layout_from_config(
     ):
         eff["layers"]["screenshot"]["aspect_mode"] = plat_aspect
         applied_traits["platform_aspect"] = plat_aspect
-
-    if plat_reg_diff:
-        eff = merge_miximage_layout_patch(eff, plat_reg_diff)
-        matched["applied_platform_region_layout"] = True
 
     if has_game and active_game_layout:
         eff = merge_miximage_layout_patch(eff, game_layout)

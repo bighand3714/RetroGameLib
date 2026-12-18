@@ -3313,6 +3313,59 @@ class RetroServerTests(unittest.TestCase):
                 httpd.shutdown()
                 httpd.server_close()
 
+    def test_miximage_platform_override_does_not_leak_rule_profile(self) -> None:
+        from server.config import ServerPaths
+        from server.fsutil import atomic_write_json
+        from server.miximage import (
+            DEFAULT_MIXIMAGE_LAYOUT,
+            apply_miximage_config_patch,
+            normalize_miximage_layout,
+            resolve_miximage_recipe,
+        )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            roms_root = tmp_path / "ROMs"
+            data_root = tmp_path / "RetroGameLib"
+            roms_root.mkdir(parents=True)
+            paths = ServerPaths(roms_root=roms_root, data_root=data_root)
+            paths.ensure_data_dirs()
+
+            # 竖屏双屏截图的 NDS 作品（会命中规则 vertical_tate_dual）
+            gd = paths.media_dir / "nds" / "5795"
+            _make_png(gd / "screenshot_wor.png", (256, 384), (40, 110, 210, 255))
+            _make_png(gd / "box3d_jp.png", (554, 705), (210, 60, 60, 255))
+            _make_png(gd / "support_us.png", (571, 600), (60, 180, 90, 255))
+            atomic_write_json(gd / "metadata.json", {
+                "id": "5795",
+                "platform_id": "nds",
+                "regions_available": ["wor", "jp", "us"],
+                "media_inventory": [
+                    {"type": "screenshot", "region": "wor", "filename": "screenshot_wor.png", "downloaded": True},
+                    {"type": "box3d", "region": "jp", "filename": "box3d_jp.png", "downloaded": True},
+                    {"type": "support", "region": "us", "filename": "support_us.png", "downloaded": True},
+                ],
+            })
+
+            # 按 base_layout（screenshot.anchor='top-center', support.anchor='bottom-right'）保存 NDS 平台预设
+            nds_full = normalize_miximage_layout(DEFAULT_MIXIMAGE_LAYOUT)
+            nds_full["layers"]["screenshot"].update({"x": 133, "y": 59, "max_w": 589, "max_h": 556})
+            nds_full["layers"]["box"].update({"x": 86, "y": 39})
+            nds_full["layers"]["support"].update({"x": 265, "y": 31, "max_w": 370, "align_x": "left", "align_y": "top"})
+            apply_miximage_config_patch(paths, {
+                "enabled": True,
+                "platform_layout_diffs": {"nds": nds_full},
+            })
+
+            rec = resolve_miximage_recipe(paths, "nds", "5795", "wor")
+            self.assertIsNotNone(rec)
+            self.assertEqual(rec["matched"]["active_source_tier"], "platform")
+            # 必须严格还原基于 base_layout 保存的 anchor/align/max_w，而不是混入 vertical_tate_dual 的 middle-right/bottom-center
+            self.assertEqual(rec["layout"]["layers"]["screenshot"]["anchor"], "top-center")
+            self.assertEqual(rec["layout"]["layers"]["screenshot"]["align_x"], "center")
+            self.assertEqual(rec["layout"]["layers"]["support"]["anchor"], "bottom-right")
+            self.assertEqual(rec["layout"]["layers"]["box"]["max_w"], DEFAULT_MIXIMAGE_LAYOUT["layers"]["box"]["max_w"])
+
     def test_fill_quick_and_fill_full_scrape_modes(self) -> None:
         from server.app import QUICK_SCRAPE_MEDIA_TYPES, QUICK_SCRAPE_REGIONS, _resolve_scrape_mode_opts
         from server.config import ServerPaths, save_server_config
