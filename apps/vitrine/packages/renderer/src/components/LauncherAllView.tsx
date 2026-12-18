@@ -1,21 +1,25 @@
 import React, { useMemo, useState } from 'react';
 import { useVitrine } from '../store/VitrineContext';
 import { makeFallbackCover } from '../utils/coverArt';
+import { GameMoreButton } from './GameMoreButton';
+import { MarqueeTitle } from './MarqueeTitle';
 import { SyncBadge } from './SyncBadge';
 
 export const LauncherAllView: React.FC = () => {
   const {
     launcherGames,
+    selectedGameId,
+    setSelectedGameId,
     setRoute,
     getGameConfig,
     getMergedGameDisplay,
     launchGame,
     openGameDetail,
-    openGameMenu,
     clearLauncherByRule,
   } = useVitrine();
 
   const [query, setQuery] = useState('');
+  const [hoveredId, setHoveredId] = useState<string | null>(null);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -39,7 +43,7 @@ export const LauncherAllView: React.FC = () => {
             ← 返回启动页
           </button>
           <div>
-            <h2 style={{ fontSize: 19 }}>启动页全部库（⋯ 展开）</h2>
+            <h2 style={{ fontSize: 19 }}>全部</h2>
             <p style={{ fontSize: 12, color: 'var(--text-muted)' }}>
               共 {launcherGames.length} 款固定/历史游戏，按最近开启倒序排列
             </p>
@@ -66,50 +70,55 @@ export const LauncherAllView: React.FC = () => {
         </div>
       </div>
 
-      <div
-        style={{
-          display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fill, minmax(185px, 1fr))',
-          gap: 14,
-        }}
-      >
+      <div className="launcher-all-grid">
         {filtered.map((raw) => {
           const g = getMergedGameDisplay(raw);
           const cfg = getGameConfig(g.id);
           const cover = g.media?.cover || makeFallbackCover(g.title, g.titleEn, g.platformShort, g.accent);
+          const isDwellActive = hoveredId === g.id || selectedGameId === g.id;
           return (
             <div
               key={g.id}
-              style={{
-                background: 'var(--surface)',
-                border: '1px solid var(--border)',
-                borderRadius: 14,
-                overflow: 'hidden',
-                display: 'flex',
-                flexDirection: 'column',
-              }}
+              className={`launcher-all-card ${selectedGameId === g.id ? 'is-active' : ''}`}
+              onMouseEnter={() => setHoveredId(g.id)}
+              onMouseLeave={() => setHoveredId((prev) => (prev === g.id ? null : prev))}
+              onClick={() => setSelectedGameId(g.id)}
             >
               <div
-                style={{ aspectRatio: '4 / 3', background: '#0e131c', cursor: 'pointer', position: 'relative' }}
+                className="launcher-all-cover"
                 onClick={() => openGameDetail(g.id, 'launcher-all')}
               >
-                <img src={cover} alt={g.title} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                <img src={cover} alt={g.title} loading="lazy" />
                 <div style={{ position: 'absolute', top: 8, left: 8 }}>
                   <SyncBadge state={g.syncState} compact />
                 </div>
               </div>
-              <div style={{ padding: 12, display: 'flex', flexDirection: 'column', gap: 6, flex: 1 }}>
-                <div style={{ fontWeight: 700, fontSize: 13.5 }}>{g.title}</div>
-                <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
-                  {g.platformShort} · 游玩 {cfg.playMinutes || 0} 分钟
+              <div className="launcher-all-body">
+                <MarqueeTitle
+                  text={g.title}
+                  active={isDwellActive}
+                  className="launcher-all-title"
+                />
+                <div className="launcher-all-sub">
+                  {g.platformName || g.platformShort} · 游玩 {cfg.playMinutes || 0} 分钟
                 </div>
-                <div style={{ display: 'flex', gap: 6, marginTop: 'auto', paddingTop: 6 }}>
-                  <button className="btn-primary btn-sm" style={{ flex: 1 }} onClick={() => launchGame(g.id)}>
+                <div className="launcher-all-actions">
+                  <button
+                    className="btn-primary btn-sm"
+                    style={{ flex: 1 }}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      launchGame(g.id);
+                    }}
+                  >
                     ▶ 启动
                   </button>
-                  <button className="btn-ghost btn-sm" onClick={() => openGameMenu(g.id, 'menu')}>
-                    +
-                  </button>
+                  <GameMoreButton
+                    game={g}
+                    detailBackRoute="launcher-all"
+                    size="sm"
+                    align="right"
+                  />
                 </div>
               </div>
             </div>

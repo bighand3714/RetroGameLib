@@ -4,6 +4,7 @@ import { vitrineClient } from '../api/vitrineClient';
 import { useVitrine } from '../store/VitrineContext';
 import { makeFallbackCover, makeFallbackFanart } from '../utils/coverArt';
 import { Showcase3D } from './Showcase3D';
+import { MarqueeTitle } from './MarqueeTitle';
 import { SyncBadge } from './SyncBadge';
 import { RETRO_WASM_CORES } from './WebRetroPlayer';
 
@@ -71,7 +72,8 @@ export const LibraryView: React.FC = () => {
   const [gridCols, setGridCols] = useState(6);
   const [gridGap, setGridGap] = useState(16);
   const [coverRatios, setCoverRatios] = useState<Record<string, number>>({});
-  const [platOverflowCount, setPlatOverflowCount] = useState(0);
+  const [platTabW, setPlatTabW] = useState<number>(104);
+  const [platOverlapPx, setPlatOverlapPx] = useState<number>(0);
 
   const listRef = useRef<HTMLDivElement>(null);
   const gridRef = useRef<HTMLDivElement>(null);
@@ -191,38 +193,52 @@ export const LibraryView: React.FC = () => {
     };
   }, [platformDropdownOpen]);
 
-  // 保持当前选中平台标签在横向栏中可见，同时计算右侧折叠/堆叠数
+  // 计算统一平台标签宽度（严格以最长缩写名称宽度 + 左右内边距为准）与非当前平台堆叠重叠量
   useLayoutEffect(() => {
     const strip = platStripRef.current;
     if (!strip) return;
 
+    const recalcTabs = () => {
+      const inners = Array.from(strip.querySelectorAll<HTMLElement>('.lib-plat-tab-inner'));
+      let maxW = 48;
+      inners.forEach((el) => {
+        const w = Math.ceil(el.getBoundingClientRect().width) + 24;
+        if (w > maxW) maxW = w;
+      });
+      setPlatTabW(maxW);
+
+      const stripW = Math.max(200, strip.clientWidth - 6);
+      const count = visiblePlatforms.length;
+      if (count <= 1) {
+        setPlatOverlapPx(0);
+        return;
+      }
+      const normalGap = 6;
+      if (count * maxW + (count - 1) * normalGap <= stripW) {
+        setPlatOverlapPx(-normalGap);
+      } else {
+        const availForStacked = Math.max(0, stripW - 2 * maxW - 8);
+        const step = Math.floor(availForStacked / Math.max(1, count - 2));
+        const minExposedStep = 20;
+        const clampedStep = Math.max(minExposedStep, Math.min(maxW + normalGap, step));
+        setPlatOverlapPx(maxW - clampedStep);
+      }
+    };
+
+    recalcTabs();
     const activeTab = strip.querySelector<HTMLElement>('.lib-plat-tab.is-active');
     if (activeTab) {
       activeTab.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'smooth' });
     }
 
-    const calcOverflow = () => {
-      const stripRight = strip.getBoundingClientRect().right;
-      const tabs = Array.from(strip.querySelectorAll<HTMLElement>('.lib-plat-tab'));
-      let hidden = 0;
-      tabs.forEach((t) => {
-        const rect = t.getBoundingClientRect();
-        if (rect.left >= stripRight - 28 || rect.right > stripRight + 10) {
-          hidden += 1;
-        }
-      });
-      setPlatOverflowCount(hidden);
-    };
-
-    calcOverflow();
-    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(calcOverflow) : null;
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(recalcTabs) : null;
     ro?.observe(strip);
-    strip.addEventListener('scroll', calcOverflow, { passive: true });
+    window.addEventListener('resize', recalcTabs);
     return () => {
       ro?.disconnect();
-      strip.removeEventListener('scroll', calcOverflow);
+      window.removeEventListener('resize', recalcTabs);
     };
-  }, [visiblePlatforms.length, activePlatformId]);
+  }, [visiblePlatforms, activePlatformId]);
 
   // 右侧媒体舞台自适应高度（列表式）
   useLayoutEffect(() => {
@@ -334,7 +350,7 @@ export const LibraryView: React.FC = () => {
                   </button>
                 </div>
               </div>
-              <div className="lib-plat-dropdown-list">
+              <div className="lib-plat-dropdown-list vitrine-scroll">
                 {visiblePlatforms.map((p) => {
                   const active = p.id === activePlatformId;
                   const webOk = p.id === 'famicom' || Boolean(RETRO_WASM_CORES[p.id]);
@@ -368,47 +384,51 @@ export const LibraryView: React.FC = () => {
         <div
           className="lib-plat-strip"
           ref={platStripRef}
+          style={{ '--plat-tab-w': `${platTabW}px` } as React.CSSProperties}
           onWheel={(e) => {
             if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
               e.currentTarget.scrollLeft += e.deltaY;
             }
           }}
         >
-          {visiblePlatforms.map((p) => {
-            const active = p.id === activePlatformId;
-            return (
-              <button
-                key={p.id}
-                type="button"
-                className={`lib-plat-tab ${active ? 'is-active' : ''}`}
-                style={{ '--plat-accent': p.accent } as React.CSSProperties}
-                onClick={() => selectPlatform(p.id)}
-              >
-                <span className="lib-plat-dot" style={{ background: p.accent }} />
-                <span className="lib-plat-tab-name">{p.name}</span>
-                <span className="lib-plat-tab-count">{p.count}</span>
-              </button>
-            );
-          })}
+          {(() => {
+            const activeIdx = visiblePlatforms.findIndex((p) => p.id === activePlatformId);
+            return visiblePlatforms.map((p, idx) => {
+              const active = p.id === activePlatformId;
+              const isLast = idx === visiblePlatforms.length - 1;
+              const isNextAfterActive = activeIdx >= 0 && idx === activeIdx + 1;
+              const ml =
+                idx === 0
+                  ? 0
+                  : isNextAfterActive
+                    ? 6
+                    : -platOverlapPx;
+              // 当右侧存在重叠标签遮挡居中文字时（非激活、非最末位），默认隐藏避免裁切半个字母，悬停抬起时显示
+              const nextIsOverlapping = !isLast && !(activeIdx >= 0 && idx === activeIdx) && platOverlapPx > 12;
+              return (
+                <button
+                  key={p.id}
+                  type="button"
+                  className={`lib-plat-tab ${active ? 'is-active' : ''} ${nextIsOverlapping ? 'is-stacked-covered' : ''}`}
+                  style={
+                    {
+                      '--plat-accent': p.accent,
+                      marginLeft: `${ml}px`,
+                      zIndex: active ? 200 : idx + 1,
+                    } as React.CSSProperties
+                  }
+                  onClick={() => selectPlatform(p.id)}
+                  title={`${p.name} (${p.count})`}
+                >
+                  <span className="lib-plat-tab-inner">{p.short || p.name}</span>
+                </button>
+              );
+            });
+          })()}
         </div>
-
-        {platOverflowCount > 0 && (
-          <button
-            type="button"
-            className="lib-plat-stack-badge"
-            onClick={() => setPlatformDropdownOpen(true)}
-            title="点击展开其余堆叠平台"
-          >
-            <span className="lib-plat-stack-cards" aria-hidden="true">
-              <i />
-              <i />
-            </span>
-            <span>+{platOverflowCount} 平台</span>
-          </button>
-        )}
       </div>
 
-      {/* 下方游戏工作区外壳：集成筛选栏与右侧融合式 列表/图块 切换标签 */}
+      {/* 下方游戏工作区外壳：单行筛选栏 + 右侧融合式 列表/图块 切换标签 */}
       <div className="library-workspace">
         <div className="library-subbar">
           <div className="library-subbar-left">
@@ -429,7 +449,7 @@ export const LibraryView: React.FC = () => {
                 className={`lib-filter-btn ${bindFilter === 'bound' ? 'is-active' : ''}`}
                 onClick={() => setBindFilter('bound')}
               >
-                已匹配元数据 ({boundCount})
+                已匹配 ({boundCount})
               </button>
               <button
                 type="button"
@@ -502,7 +522,7 @@ export const LibraryView: React.FC = () => {
                 })}
               </div>
 
-              <div ref={listRef} className="artbook-list">
+              <div ref={listRef} className="artbook-list vitrine-scroll">
                 {platformGames.length === 0 && (
                   <div style={{ padding: 24, color: 'var(--text-muted)', textAlign: 'center' }}>
                     当前筛选条件下暂无游戏
@@ -523,10 +543,12 @@ export const LibraryView: React.FC = () => {
                       }}
                       onDoubleClick={() => launchGame(g.id)}
                     >
-                      <div style={{ minWidth: 0 }}>
-                        <div style={{ fontWeight: 700, fontSize: 13.5, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                          {g.title}
-                        </div>
+                      <div style={{ minWidth: 0, flex: 1 }}>
+                        <MarqueeTitle
+                          text={g.title}
+                          active={active}
+                          className="artbook-row-title"
+                        />
                         <div style={{ fontSize: 11.5, color: 'var(--text-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                           {[g.developer, g.releaseDate || (g.year ? String(g.year) : ''), g.genre]
                             .filter(Boolean)
@@ -733,7 +755,7 @@ export const LibraryView: React.FC = () => {
               })}
             </div>
 
-            <div className="library-grid-scroll" ref={gridRef}>
+            <div className="library-grid-scroll vitrine-scroll" ref={gridRef}>
               {platformGames.length === 0 ? (
                 <div style={{ padding: 36, color: 'var(--text-muted)', textAlign: 'center' }}>
                   当前筛选条件下暂无游戏
@@ -810,9 +832,11 @@ export const LibraryView: React.FC = () => {
                             </button>
                           </div>
                         </div>
-                        <div className="lib-grid-title" title={g.title}>
-                          {g.title}
-                        </div>
+                        <MarqueeTitle
+                          text={g.title}
+                          active={focused}
+                          className="lib-grid-title"
+                        />
                       </div>
                     );
                   })}

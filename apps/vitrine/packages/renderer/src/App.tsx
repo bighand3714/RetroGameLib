@@ -613,31 +613,28 @@ const VitrineShell: React.FC = () => {
   const isDetail = route === 'game-detail';
   const isLauncher = route === 'launcher' || route === 'launcher-all';
   const isLauncherGames = route === 'launcher' && launcherTab === 'games';
-  const isAppsPage = route === 'launcher' && launcherTab === 'apps';
-  // 启动页背景只能由启动队列内当前聚焦的游戏驱动：
-  // 启动队列为空（或处于应用页）时不再借用游戏库的选中项 / games[0]，避免残留上一次的封面
+  // 全局背景仅在「启动页 · 游戏」和「单作详情页」使用对应作品 Fanart；
+  // 切换到游戏库、启动页全部库、应用页等集合视图时，统一回退到无封面光晕背景（.is-ambient），避免残留上一款游戏底图。
   const launcherFocusedGame = isLauncherGames
     ? visibleLauncherGames.find((g) => g.id === effectiveSelectedId) || visibleLauncherGames[0]
     : undefined;
   const backdropGame = isLauncherGames
     ? launcherFocusedGame
-    : isAppsPage
-      ? undefined
-      : route === 'launcher-all'
-        ? launcherGames.find((g) => g.id === effectiveSelectedId) || launcherGames[0]
-        : activeGame;
+    : isDetail
+      ? activeGame
+      : undefined;
   const bgVideoUrl =
     isLauncherGames && selectedGameId !== LAUNCHER_ALL_ID ? launcherFocusedGame?.media?.video : undefined;
   const showBgVideo = Boolean(
     bgVideoUrl && (launcherVideoStatus === 'playing' || launcherVideoStatus === 'paused_tail')
   );
-  const blurBackdrop = isLibrary || isDetail || showBgVideo;
   const backdropUrl = backdropGame
     ? backdropGame.media?.fanart ||
       backdropGame.media?.screenshot ||
       backdropGame.media?.miximage ||
       makeFallbackFanart(backdropGame.title, backdropGame.platformShort, backdropGame.accent)
     : '';
+  const blurBackdrop = Boolean(backdropUrl) && (isDetail || showBgVideo);
 
   // 如果是双屏模式（simulated / primary / auxiliary），直接呈现双屏职责视图
   if (dualRole !== 'single' && activeGame) {
