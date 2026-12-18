@@ -2587,8 +2587,31 @@
     };
   });
 
-  loadHealth();
+  async function ensureAuthOrRedirect() {
+    try {
+      const res = await fetch("/api/v2/auth/status", { credentials: "same-origin" });
+      if (!res.ok) return true;
+      const st = await res.json();
+      const next = encodeURIComponent(`${location.pathname || "/m/"}${location.search || ""}${location.hash || ""}`);
+      if (!st.accounts_initialized && st.auth_mode === "unconfigured") {
+        location.replace(`/account?next=${next}`);
+        return false;
+      }
+      if (st.accounts_initialized && !getToken()) {
+        const meRes = await fetch("/api/v2/auth/me", { credentials: "same-origin" });
+        if (meRes.status === 401) {
+          location.replace(`/account?next=${next}`);
+          return false;
+        }
+      }
+    } catch (_) {}
+    return true;
+  }
+
   (async () => {
+    const allowed = await ensureAuthOrRedirect();
+    if (!allowed) return;
+    loadHealth();
     try {
       await loadPlatforms();
     } catch (_) {}

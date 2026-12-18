@@ -1380,6 +1380,30 @@
     $("meta-synopsis").textContent = w.synopsis || "暂无简介，可在展示页编辑或关联 ScreenScraper / GameFAQs 数据。";
   }
 
+  function applyUpdatedDetailWork(nextWork) {
+    if (!nextWork) return;
+    const prev = state.detailWork;
+    const merged = prev && prev.work_key === nextWork.work_key
+      ? {
+          ...prev,
+          ...nextWork,
+          ss_metadata: nextWork.ss_metadata ?? prev.ss_metadata,
+          gamefaqs_data: nextWork.gamefaqs_data ?? prev.gamefaqs_data,
+          saves: Array.isArray(nextWork.saves) ? nextWork.saves : prev.saves,
+        }
+      : nextWork;
+    state.detailWork = merged;
+    if (Array.isArray(state.allWorks) && state.allWorks.length) {
+      const idx = state.allWorks.findIndex((it) => it.work_key === merged.work_key);
+      if (idx >= 0) {
+        state.allWorks[idx] = { ...state.allWorks[idx], ...merged };
+      }
+    }
+    if (state.selectedWork?.work_key === merged.work_key) {
+      state.selectedWork = { ...state.selectedWork, ...merged };
+    }
+  }
+
   async function openDetail(workKey) {
     stopPreviewVideo();
     const data = await api(`/api/v2/works/${encodeURIComponent(workKey)}`);
@@ -1623,7 +1647,7 @@
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ title_zh: picked }),
         });
-        state.detailWork = res.work;
+        applyUpdatedDetailWork(res.work);
         renderDetail();
         $("detail-status-msg").textContent = `已切换并保存显示名称：${picked}`;
       } catch (err) {
@@ -3021,7 +3045,7 @@
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
     });
-    state.detailWork = res.work;
+    applyUpdatedDetailWork(res.work);
     renderDetail();
     $("detail-status-msg").textContent = "已保存到 metadata.json overrides";
   }
@@ -8770,7 +8794,30 @@
     cancelActiveJob();
   });
 
+  async function ensureAuthOrRedirect() {
+    try {
+      const res = await fetch("/api/v2/auth/status", { credentials: "same-origin" });
+      if (!res.ok) return true;
+      const st = await res.json();
+      const next = encodeURIComponent(`${location.pathname || "/"}${location.search || ""}${location.hash || ""}`);
+      if (!st.accounts_initialized && st.auth_mode === "unconfigured") {
+        location.replace(`/account?next=${next}`);
+        return false;
+      }
+      if (st.accounts_initialized && !getToken()) {
+        const meRes = await fetch("/api/v2/auth/me", { credentials: "same-origin" });
+        if (meRes.status === 401) {
+          location.replace(`/account?next=${next}`);
+          return false;
+        }
+      }
+    } catch (_) {}
+    return true;
+  }
+
   (async () => {
+    const allowed = await ensureAuthOrRedirect();
+    if (!allowed) return;
     loadHealth();
     try {
       await loadPlatforms();

@@ -238,6 +238,9 @@ class RetroServerTests(unittest.TestCase):
                 )
                 patch_res = json.loads(urllib.request.urlopen(patch_req).read())
                 self.assertEqual(patch_res["work"]["title_zh"], "恶魔城传说（修订）")
+                self.assertTrue(patch_res["work"]["raw_available"])
+                self.assertEqual(len(patch_res["work"]["ss_metadata"]["media_inventory"]), 4)
+                self.assertEqual(patch_res["work"]["gamefaqs_data"]["game"]["community_stats"]["metascore"], 89)
 
                 # 验证拆出 Release 并在重扫后保持独立
                 fc_work = patch_res["work"]
@@ -3445,23 +3448,17 @@ class RetroServerTests(unittest.TestCase):
                 self.assertEqual(status, 200, legacy_up)
                 self.assertEqual(legacy_up["save"]["version"], 1)
 
-                # 1) 首次初始化只允许本机。
+                # 1) 首次初始化允许从局域网或反向代理直接完成（不再限制必须本机）。
                 owner_payload = {
                     "handle": "owner",
                     "password": "owner-pass-1",
                     "display_name": "馆主",
                 }
-                status, remote_setup = _http_json(
+                status, setup = _http_json(
                     f"{base_url}/api/v2/auth/setup-owner",
                     "POST",
                     owner_payload,
                     headers={"X-Forwarded-For": "203.0.113.9"},
-                )
-                self.assertEqual(status, 403, remote_setup)
-                self.assertEqual(remote_setup["code"], "local_setup_only")
-
-                status, setup = _http_json(
-                    f"{base_url}/api/v2/auth/setup-owner", "POST", owner_payload
                 )
                 self.assertEqual(status, 201, setup)
                 owner_token = setup["access_token"]
@@ -3797,8 +3794,13 @@ class RetroServerTests(unittest.TestCase):
                     html = page.read().decode("utf-8")
                 self.assertIn("ACCOUNT CENTER", html)
                 self.assertIn("accountRows", html)
+                self.assertIn("/styles.css", html)
+                self.assertNotIn("需要在本机初始化", html)
 
-                status, auth_status = _http_json(f"{base_url}/api/v2/auth/status")
+                status, auth_status = _http_json(
+                    f"{base_url}/api/v2/auth/status",
+                    headers={"X-Forwarded-For": "203.0.113.9"},
+                )
                 self.assertEqual(status, 200, auth_status)
                 self.assertTrue(auth_status["setup_required"])
                 self.assertTrue(auth_status["local_setup_allowed"])
@@ -3854,6 +3856,69 @@ class RetroServerTests(unittest.TestCase):
                 # 密码重置/会话撤销接口不泄露密码哈希。
                 status, accounts = call("/api/v2/admin/accounts")
                 self.assertNotIn("password_hash", json.dumps(accounts))
+            finally:
+                httpd.shutdown()
+                httpd.server_close()
+
+    def test_setup_wizard_preflight_and_auto_redirect_entry(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            roms_root = root / "ROMs"
+            alt_roms = root / "AltROMs"
+            data_root = root / "RetroGameLib"
+            (roms_root / "famicom").mkdir(parents=True)
+            (roms_root / "gba").mkdir(parents=True)
+            (alt_roms / "psx").mkdir(parents=True)
+            httpd, ctx = create_server("127.0.0.1", 0, roms_root=roms_root, data_root=data_root)
+            t = threading.Thread(target=httpd.serve_forever, daemon=True)
+            t.start()
+            base_url = f"http://127.0.0.1:{httpd.server_address[1]}"
+            try:
+                # 1) 初始化前可免鉴权读取 preflight，预填当前项目默认路径与平台目录统计
+                status, pf = _http_json(f"{base_url}/api/v2/setup/preflight")
+                self.assertEqual(status, 200, pf)
+                self.assertEqual(pf["paths"]["roms_root"], str(roms_root))
+                self.assertEqual(pf["paths"]["data_root"], str(data_root))
+                self.assertEqual(pf["paths"]["bios_dir"], str(data_root / "bios"))
+                self.assertEqual(pf["paths"]["platform_dir_count"], 2)
+                self.assertEqual(pf["paths"]["platform_dirs"], ["famicom", "gba"])
+
+                # 2) 初始化入口页面与前端自动跳转守卫完整性校验
+                with urllib.request.urlopen(f"{base_url}/account") as page:
+                    acc_html = page.read().decode("utf-8")
+                for marker in ("setupStep1", "setupStep2", "setupStep3", "setupRomsRoot", "setupDataRoot", "setupBiosDir"):
+                    self.assertIn(marker, acc_html)
+                with urllib.request.urlopen(f"{base_url}/app.js") as page:
+                    pc_js = page.read().decode("utf-8")
+                self.assertIn("ensureAuthOrRedirect", pc_js)
+                with urllib.request.urlopen(f"{base_url}/m/mobile.js") as page:
+                    mob_js = page.read().decode("utf-8")
+                self.assertIn("ensureAuthOrRedirect", mob_js)
+
+                # 3) 不存在的 roms_root 应被 setup-owner 拦截，传入有效路径可同步写入 _server/.env
+                status, bad_setup = _http_json(
+                    f"{base_url}/api/v2/auth/setup-owner",
+                    "POST",
+                    {"handle": "owner", "password": "owner-pass-1", "roms_root": str(root / "MissingROMs")},
+                )
+                self.assertEqual(status, 400, bad_setup)
+                self.assertEqual(bad_setup["code"], "invalid_roms_root")
+
+                status, ok_setup = _http_json(
+                    f"{base_url}/api/v2/auth/setup-owner",
+                    "POST",
+                    {"handle": "owner", "password": "owner-pass-1", "roms_root": str(alt_roms)},
+                )
+                self.assertEqual(status, 201, ok_setup)
+                self.assertEqual(ctx.paths.roms_root, alt_roms)
+                self.assertIn(str(alt_roms), ctx.paths.env_file.read_text(encoding="utf-8"))
+
+                # 4) 初始化完成后未登录请求 preflight 需拦截为 401，登录后恢复访问
+                status, unauth_pf = _http_json(f"{base_url}/api/v2/setup/preflight")
+                self.assertEqual(status, 401, unauth_pf)
+                status, auth_pf = _http_json(f"{base_url}/api/v2/setup/preflight", token=ok_setup["access_token"])
+                self.assertEqual(status, 200, auth_pf)
+                self.assertEqual(auth_pf["paths"]["platform_dirs"], ["psx"])
             finally:
                 httpd.shutdown()
                 httpd.server_close()

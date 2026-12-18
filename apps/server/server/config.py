@@ -499,39 +499,15 @@ def _parse_dotenv_dict(env_path: Path) -> Dict[str, str]:
     return data
 
 
-def save_ss_credentials(paths: ServerPaths, payload: Dict[str, Any]) -> Dict[str, Any]:
-    """将 ScreenScraper 凭据合并并原子写入 _server/.env，同步刷新进程环境变量。"""
+def save_env_values(paths: ServerPaths, updates: Dict[str, Optional[str]]) -> None:
+    """将指定环境变量原子合并写入 _server/.env，并同步刷新当前进程环境变量。"""
     paths.server_dir.mkdir(parents=True, exist_ok=True)
-    current = load_ss_credentials(paths)
     env_map = _parse_dotenv_dict(paths.env_file)
-
-    devid = str(payload.get("devid", current["devid"])).strip()
-    softname = str(payload.get("softname", current["softname"]) or "VITRINE").strip() or "VITRINE"
-    ssid = str(payload.get("ssid", current["ssid"])).strip()
-
-    if payload.get("clear_devpassword"):
-        devpassword = ""
-    else:
-        raw_devpw = payload.get("devpassword")
-        devpassword = str(raw_devpw).strip() if raw_devpw is not None and str(raw_devpw).strip() else current["devpassword"]
-
-    if payload.get("clear_sspassword"):
-        sspassword = ""
-    else:
-        raw_sspw = payload.get("sspassword")
-        sspassword = str(raw_sspw).strip() if raw_sspw is not None and str(raw_sspw).strip() else current["sspassword"]
-
-    updates = {
-        "SS_DEV_ID": devid,
-        "SS_DEV_PASSWORD": devpassword,
-        "SS_SOFT_NAME": softname,
-        "SS_USER": ssid,
-        "SS_PASSWORD": sspassword,
-    }
     for k, v in updates.items():
-        if v:
-            env_map[k] = v
-            os.environ[k] = v
+        val = str(v).strip() if v is not None else ""
+        if val:
+            env_map[k] = val
+            os.environ[k] = val
         else:
             env_map.pop(k, None)
             os.environ.pop(k, None)
@@ -549,6 +525,35 @@ def save_ss_credentials(paths: ServerPaths, payload: Dict[str, Any]) -> Dict[str
         except OSError:
             pass
         raise
+
+
+def save_ss_credentials(paths: ServerPaths, payload: Dict[str, Any]) -> Dict[str, Any]:
+    """将 ScreenScraper 凭据合并并原子写入 _server/.env，同步刷新进程环境变量。"""
+    current = load_ss_credentials(paths)
+
+    devid = str(payload.get("devid", current["devid"])).strip()
+    softname = str(payload.get("softname", current["softname"]) or "VITRINE").strip() or "VITRINE"
+    ssid = str(payload.get("ssid", current["ssid"])).strip()
+
+    if payload.get("clear_devpassword"):
+        devpassword = ""
+    else:
+        raw_devpw = payload.get("devpassword")
+        devpassword = str(raw_devpw).strip() if raw_devpw is not None and str(raw_devpw).strip() else current["devpassword"]
+
+    if payload.get("clear_sspassword"):
+        sspassword = ""
+    else:
+        raw_sspw = payload.get("sspassword")
+        sspassword = str(raw_sspw).strip() if raw_sspw is not None and str(raw_sspw).strip() else current["sspassword"]
+
+    save_env_values(paths, {
+        "SS_DEV_ID": devid,
+        "SS_DEV_PASSWORD": devpassword,
+        "SS_SOFT_NAME": softname,
+        "SS_USER": ssid,
+        "SS_PASSWORD": sspassword,
+    })
     return public_ss_credentials(paths)
 
 

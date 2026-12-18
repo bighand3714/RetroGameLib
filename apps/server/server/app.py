@@ -35,7 +35,9 @@ from server.audit_backfill import (
 )
 from server.accounts import AccountError, AccountStore
 from server.config import (
+    DEFAULT_FETCH_REGIONS,
     PLATFORM_CATALOG,
+    REGION_LABELS,
     SS_MEDIA_KIND_PREFIX,
     ServerPaths,
     load_server_config,
@@ -44,6 +46,7 @@ from server.config import (
     normalize_region,
     public_ss_credentials,
     resolve_paths,
+    save_env_values,
     save_server_config,
     save_ss_credentials,
 )
@@ -501,6 +504,69 @@ class ServerContext:
     def account_mode(self) -> bool:
         """一旦初始化账户，所有用户数据请求必须绑定账户；旧共享 Token 只保留馆藏自动化能力。"""
         return self.accounts.has_accounts()
+
+    def update_roms_root(self, new_roms_root: Path) -> None:
+        """更新 ROM 根目录并持久化到 _server/.env，同步刷新子服务路径引用。"""
+        resolved = new_roms_root.expanduser()
+        save_env_values(self.paths, {"ROMS_ROOT": str(resolved)})
+        self.paths = ServerPaths(roms_root=resolved, data_root=self.paths.data_root)
+        self.saves.paths = self.paths
+        self.ss.paths = self.paths
+        self.logs.log("info", "server", "更新 ROM 根目录", roms_root=str(self.paths.roms_root))
+
+    def setup_preflight(self, candidate_roms_root: str = "") -> Dict[str, Any]:
+        """检查当前默认目录、平台子目录、已有库索引与 ScreenScraper 凭据状态，供初始化向导预填与校验。"""
+        raw_cand = str(candidate_roms_root or "").strip()
+        roms_path = Path(raw_cand).expanduser() if raw_cand else self.paths.roms_root
+        roms_exists = roms_path.exists() and roms_path.is_dir()
+        roms_readable = bool(roms_exists and os.access(roms_path, os.R_OK))
+        plat_dirs: List[str] = []
+        if roms_readable:
+            try:
+                plat_dirs = sorted(
+                    d.name for d in roms_path.iterdir()
+                    if d.is_dir() and d.name in PLATFORM_CATALOG
+                )
+            except OSError:
+                plat_dirs = []
+        data_exists = self.paths.data_root.exists() and self.paths.data_root.is_dir()
+        data_writable = bool(data_exists and os.access(self.paths.data_root, os.W_OK))
+        bios_exists = self.paths.bios_dir.exists() and self.paths.bios_dir.is_dir()
+        stats = self.db.stats()
+        media_games = 0
+        if self.paths.media_dir.is_dir():
+            try:
+                for pdir in self.paths.media_dir.iterdir():
+                    if pdir.is_dir():
+                        media_games += sum(1 for g in pdir.iterdir() if g.is_dir())
+            except OSError:
+                pass
+        creds = public_ss_credentials(self.paths)
+        cfg = load_server_config(self.paths)
+        return {
+            "ok": True,
+            "paths": {
+                "roms_root": str(roms_path),
+                "default_roms_root": str(self.paths.roms_root),
+                "data_root": str(self.paths.data_root),
+                "bios_dir": str(self.paths.bios_dir),
+                "roms_exists": roms_exists,
+                "roms_readable": roms_readable,
+                "data_exists": data_exists,
+                "data_writable": data_writable,
+                "bios_exists": bios_exists,
+                "platform_dirs": plat_dirs,
+                "platform_dir_count": len(plat_dirs),
+            },
+            "library": {
+                "works": int(stats.get("works") or 0),
+                "releases": int(stats.get("releases") or 0),
+                "media_games": media_games,
+            },
+            "ss_credentials": creds,
+            "fetch_regions": cfg.get("fetch_regions") or list(DEFAULT_FETCH_REGIONS),
+            "region_labels": cfg.get("region_labels") or dict(REGION_LABELS),
+        }
 
     def bootstrap_owner(self, handle: str, password: str, display_name: str = "", avatar: str = "") -> Dict[str, Any]:
         owner = self.accounts.create_owner(handle, password, display_name=display_name, avatar=avatar)
@@ -1698,6 +1764,60 @@ def make_handler(ctx: ServerContext):
                     work["saves"] = ctx.saves.describe_account_saves(account_id, work_key)
             return works
 
+        def _enrich_work_detail(self, work: Dict[str, Any]) -> Dict[str, Any]:
+            """为单作品详情接口补全文档、SS 元数据、GameFAQs、发售日与云存档明细。"""
+            _enrich_work_documents(ctx.paths, work)
+            if work.get("ss_game_id"):
+                meta_file = ctx.paths.media_dir / work["platform_id"] / work["ss_game_id"] / "metadata.json"
+                work["ss_metadata"] = read_json(meta_file, None)
+                work["raw_available"] = bool(find_raw_json_path(ctx.paths, work["platform_id"], work["ss_game_id"]))
+            if work.get("gamefaqs_key"):
+                gf_file = ctx.paths.gamefaqs_dir / f"{work['gamefaqs_key']}.json"
+                gf_raw_obj = read_json(gf_file, None)
+                work["gamefaqs_data"] = normalize_gamefaqs_payload_releases(gf_raw_obj) if isinstance(gf_raw_obj, dict) else gf_raw_obj
+            if not work.get("release_date"):
+                rel_dates = (work.get("ss_metadata") or {}).get("release_dates") or {}
+                ov_dt = ((work.get("ss_metadata") or {}).get("overrides") or {}).get("release_date")
+                rd = _format_release_date(ov_dt)
+                if not rd:
+                    for reg in ("jp", "us", "eu", "wor"):
+                        cand = _format_release_date(rel_dates.get(reg))
+                        if len(cand) == 10:
+                            rd = cand
+                            break
+                if not rd:
+                    for reg in ("jp", "us", "eu", "wor", *rel_dates.keys()):
+                        cand = _format_release_date(rel_dates.get(reg))
+                        if cand:
+                            rd = cand
+                            break
+                if not rd:
+                    rd = _format_release_date(((work.get("gamefaqs_data") or {}).get("game") or {}).get("summary", {}).get("first_release"))
+                if not rd and work.get("year"):
+                    rd = str(work["year"])
+                work["release_date"] = rd
+            if self._account_principal():
+                self._apply_account_work_overlay([work], include_saves=True)
+            else:
+                enriched_saves = []
+                for sr in work.get("saves") or []:
+                    res_s = ctx.saves.resolve_save(
+                        work["platform_id"],
+                        rom_rel_path=sr.get("rom_rel_path") or "",
+                        rom_crc32=sr.get("rom_crc32") or "",
+                    )
+                    if res_s:
+                        enriched_saves.append({
+                            **sr,
+                            "size_bytes": (res_s.get("meta") or {}).get("size_bytes", 0),
+                            "has_archive": res_s.get("has_archive", False),
+                            "history": res_s.get("history") or [],
+                        })
+                    else:
+                        enriched_saves.append(sr)
+                work["saves"] = enriched_saves
+            return work
+
         def do_OPTIONS(self) -> None:
             self._pending_cookies = []
             self.send_response(204)
@@ -1839,12 +1959,18 @@ def make_handler(ctx: ServerContext):
                     "ok": True,
                     "accounts_initialized": has_accounts,
                     "setup_required": not has_accounts,
-                    "local_setup_allowed": (not has_accounts) and self._is_local_request(),
+                    "local_setup_allowed": not has_accounts,
                     "auth_mode": auth_mode,
                     "legacy_token_configured": has_tokens,
                     "allow_insecure_local": bool(ctx.allow_insecure_local),
                     "setup_command": "python -m server.accounts create-owner --handle <登录名> --password <密码>",
                 })
+
+            if path == "/api/v2/setup/preflight":
+                if ctx.account_mode() and not self._check_auth(True):
+                    return
+                cand_roms = (qs.get("roms_root", [""])[0] or "").strip()
+                return self._send_json(ctx.setup_preflight(cand_roms))
 
             if path == "/api/v2/auth/me":
                 principal = self._account_principal()
@@ -2191,58 +2317,7 @@ def make_handler(ctx: ServerContext):
                 work = ctx.db.get_work(work_key)
                 if not work:
                     return self._send_error_json("Work not found", 404)
-                _enrich_work_documents(ctx.paths, work)
-                # 附上原始 SS metadata 与关联 GameFAQs 详情供展示页查验
-                if work.get("ss_game_id"):
-                    meta_file = ctx.paths.media_dir / work["platform_id"] / work["ss_game_id"] / "metadata.json"
-                    work["ss_metadata"] = read_json(meta_file, None)
-                    work["raw_available"] = bool(find_raw_json_path(ctx.paths, work["platform_id"], work["ss_game_id"]))
-                if work.get("gamefaqs_key"):
-                    gf_file = ctx.paths.gamefaqs_dir / f"{work['gamefaqs_key']}.json"
-                    gf_raw_obj = read_json(gf_file, None)
-                    work["gamefaqs_data"] = normalize_gamefaqs_payload_releases(gf_raw_obj) if isinstance(gf_raw_obj, dict) else gf_raw_obj
-                if not work.get("release_date"):
-                    rel_dates = (work.get("ss_metadata") or {}).get("release_dates") or {}
-                    ov_dt = ((work.get("ss_metadata") or {}).get("overrides") or {}).get("release_date")
-                    rd = _format_release_date(ov_dt)
-                    if not rd:
-                        for reg in ("jp", "us", "eu", "wor"):
-                            cand = _format_release_date(rel_dates.get(reg))
-                            if len(cand) == 10:
-                                rd = cand
-                                break
-                    if not rd:
-                        for reg in ("jp", "us", "eu", "wor", *rel_dates.keys()):
-                            cand = _format_release_date(rel_dates.get(reg))
-                            if cand:
-                                rd = cand
-                                break
-                    if not rd:
-                        rd = _format_release_date(((work.get("gamefaqs_data") or {}).get("game") or {}).get("summary", {}).get("first_release"))
-                    if not rd and work.get("year"):
-                        rd = str(work["year"])
-                    work["release_date"] = rd
-                if self._account_principal():
-                    self._apply_account_work_overlay([work], include_saves=True)
-                else:
-                    enriched_saves = []
-                    for sr in work.get("saves") or []:
-                        res_s = ctx.saves.resolve_save(
-                            work["platform_id"],
-                            rom_rel_path=sr.get("rom_rel_path") or "",
-                            rom_crc32=sr.get("rom_crc32") or "",
-                        )
-                        if res_s:
-                            enriched_saves.append({
-                                **sr,
-                                "size_bytes": (res_s.get("meta") or {}).get("size_bytes", 0),
-                                "has_archive": res_s.get("has_archive", False),
-                                "history": res_s.get("history") or [],
-                            })
-                        else:
-                            enriched_saves.append(sr)
-                    work["saves"] = enriched_saves
-                return self._send_json({"ok": True, "work": work})
+                return self._send_json({"ok": True, "work": self._enrich_work_detail(work)})
 
             if path == "/api/v2/ss/credentials":
                 if not self._check_auth(False):
@@ -2927,20 +3002,22 @@ def make_handler(ctx: ServerContext):
             qs = urllib.parse.parse_qs(parsed.query)
 
             if path == "/api/v2/auth/setup-owner":
-                if not self._is_local_request():
-                    return self._send_error_json(
-                        "首次 owner 初始化只能在本机完成；远程或容器环境请运行服务端 CLI",
-                        403,
-                        extra={
-                            "code": "local_setup_only",
-                            "setup_command": "python -m server.accounts create-owner --handle <登录名> --password <密码>",
-                        },
-                    )
                 if ctx.account_mode():
                     return self._send_error_json("所有者已经初始化", 409, extra={"code": "owner_exists"})
                 body = self._read_json_body()
                 if body is None:
                     return
+                raw_roms = str(body.get("roms_root") or "").strip()
+                if raw_roms:
+                    cand_roms = Path(raw_roms).expanduser()
+                    if not cand_roms.exists() or not cand_roms.is_dir():
+                        return self._send_error_json(
+                            f"ROM 目录不存在或不可访问：{raw_roms}",
+                            400,
+                            extra={"code": "invalid_roms_root"},
+                        )
+                    if str(cand_roms) != str(ctx.paths.roms_root):
+                        ctx.update_roms_root(cand_roms)
                 handle = str(body.get("handle") or body.get("username") or "").strip()
                 password = str(body.get("password") or "")
                 try:
@@ -2978,6 +3055,17 @@ def make_handler(ctx: ServerContext):
                 body = self._read_json_body()
                 if body is None:
                     return
+                raw_roms = str(body.get("roms_root") or "").strip()
+                if raw_roms:
+                    cand_roms = Path(raw_roms).expanduser()
+                    if not cand_roms.exists() or not cand_roms.is_dir():
+                        return self._send_error_json(
+                            f"ROM 目录不存在或不可访问：{raw_roms}",
+                            400,
+                            extra={"code": "invalid_roms_root"},
+                        )
+                    if str(cand_roms) != str(ctx.paths.roms_root):
+                        ctx.update_roms_root(cand_roms)
                 handle = str(body.get("handle") or body.get("username") or "").strip()
                 password = str(body.get("password") or "")
                 device = body.get("device") if isinstance(body.get("device"), dict) else {}
@@ -4627,7 +4715,8 @@ def make_handler(ctx: ServerContext):
                 atomic_write_json(meta_path, meta)
 
                 res = scan_platform(ctx.paths, ctx.db, work["platform_id"], enable_scrape=False, ss_service=ctx.ss)
-                return self._send_json({"ok": True, "work": ctx.db.get_work(work_key), "scan": res})
+                updated_work = ctx.db.get_work(work_key) or work
+                return self._send_json({"ok": True, "work": self._enrich_work_detail(updated_work), "scan": res})
 
             return self._send_error_json("Not found", 404)
 
@@ -4743,8 +4832,9 @@ def main() -> None:
         print("  局域网访问:        已禁用（仅本机模式）")
     account_count = ctx.accounts.account_count()
     if account_count <= 0:
+        center_url = (lan.get("primary_lan_url") or lan["local_url"]).rstrip("/")
         print("  账户系统:          尚未初始化")
-        print(f"  本机初始化入口:    {lan['local_url']}/account")
+        print(f"  账户初始化入口:    {center_url}/account")
         print("  或命令行:          python -m server.accounts create-owner --handle <登录名> --password <密码>")
     else:
         center_url = (lan.get("primary_lan_url") or lan["local_url"]).rstrip("/")
