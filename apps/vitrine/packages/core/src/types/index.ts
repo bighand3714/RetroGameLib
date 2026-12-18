@@ -5,6 +5,8 @@
 export type PlatformFamily = 'home' | 'handheld' | 'arcade' | 'computer';
 export type BoxFormat = 'cart-cardboard' | 'cart-snes-jp' | 'cart-plastic' | 'jewel' | 'dvd' | 'umd' | 'ds' | 'gb' | 'bigbox' | 'arcade-flyer';
 export type ViewMode = 'auto' | 'multi' | 'single';
+export type LibraryViewMode = 'list' | 'grid';
+export type LibraryGridDensity = 'large' | 'medium' | 'small';
 
 export interface PlatformDef {
   id: string;             // 'famicom', 'gb', 'n64'
@@ -309,6 +311,8 @@ export interface FrontendStatePayload {
     writeNasMetadata: boolean;
     nsLight?: boolean;
     spatialBackdrop?: boolean;
+    libraryViewMode?: LibraryViewMode;
+    libraryGridDensity?: LibraryGridDensity;
     savedBeforeCenter?: {
       iconSize: IconSizeTier;
       showText: boolean;

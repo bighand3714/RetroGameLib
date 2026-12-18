@@ -59,6 +59,9 @@ export const WebRetroPlayer: React.FC<WebRetroPlayerProps> = ({
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const nostalgistRef = useRef<Nostalgist | null>(null);
+  const launchAbortRef = useRef<AbortController | null>(null);
+  const launchSeqRef = useRef(0);
+  const mountedRef = useRef(true);
   const startedAtRef = useRef<number>(Date.now());
   const savedStatesRef = useRef<Record<number, Blob>>({});
 
@@ -90,17 +93,49 @@ export const WebRetroPlayer: React.FC<WebRetroPlayerProps> = ({
     hotkeyModalOpenRef.current = hotkeyModalOpen;
   }, [hotkeyModalOpen]);
 
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  const abortPendingLaunch = useCallback(() => {
+    const controller = launchAbortRef.current;
+    launchAbortRef.current = null;
+    controller?.abort();
+  }, []);
+
+  const exitEmulatorInstance = useCallback(
+    (inst: Nostalgist | null, orphanCanvas?: HTMLCanvasElement | null) => {
+      if (inst) {
+        try {
+          // 先暂停再退出：即使底层退出流程异常，也不会留下继续出声的旧实例
+          inst.pause();
+        } catch {
+          // ignore
+        }
+        try {
+          inst.exit({ removeCanvas: false });
+        } catch {
+          // ignore
+        }
+      }
+      // 若组件在核心加载期间已卸载，Nostalgist 会把画布挂到 document.body；
+      // 迟到的实例退出后需要把这个孤立画布一并清掉
+      if (orphanCanvas && orphanCanvas.isConnected && orphanCanvas.parentElement === document.body) {
+        orphanCanvas.remove();
+      }
+    },
+    []
+  );
+
   const cleanupEmulator = useCallback(() => {
+    abortPendingLaunch();
     const inst = nostalgistRef.current;
     nostalgistRef.current = null;
-    if (inst) {
-      try {
-        inst.exit({ removeCanvas: false });
-      } catch {
-        // ignore
-      }
-    }
-  }, []);
+    exitEmulatorInstance(inst);
+  }, [abortPendingLaunch, exitEmulatorInstance]);
 
   const launchCoreWithBytes = useCallback(
     async (bytes: Uint8Array, filename: string) => {
@@ -114,7 +149,11 @@ export const WebRetroPlayer: React.FC<WebRetroPlayerProps> = ({
         setErrorMsg('ROM 为 0 字节测试夹具，请在下方选择本机真实 ROM 文件运行。');
         return;
       }
+      if (!mountedRef.current) return;
       cleanupEmulator();
+      const controller = new AbortController();
+      launchAbortRef.current = controller;
+      const launchToken = ++launchSeqRef.current;
       setStatus('loading');
       setErrorMsg('');
       setRomLabel(filename);
@@ -149,14 +188,18 @@ export const WebRetroPlayer: React.FC<WebRetroPlayerProps> = ({
           }
         }
 
+        if (!mountedRef.current || controller.signal.aborted || launchSeqRef.current !== launchToken) return;
+
         const copy = new Uint8Array(bytes.byteLength);
         copy.set(bytes);
         const romFile = new File([copy.buffer], filename);
+        const launchCanvas = canvasRef.current || undefined;
         const instance = await Nostalgist.launch({
           core: coreSpec.core,
           rom: romFile,
           sram: sramBlob,
-          element: canvasRef.current || undefined,
+          element: launchCanvas,
+          signal: controller.signal,
           retroarchConfig: buildRetroArchCoreConfig(profileRef.current) as Record<
             string,
             string | number | boolean
@@ -168,19 +211,26 @@ export const WebRetroPlayer: React.FC<WebRetroPlayerProps> = ({
             objectFit: 'contain',
           },
         });
+        if (!mountedRef.current || controller.signal.aborted || launchSeqRef.current !== launchToken) {
+          exitEmulatorInstance(instance, launchCanvas);
+          return;
+        }
+        if (launchAbortRef.current === controller) launchAbortRef.current = null;
         nostalgistRef.current = instance;
         startedAtRef.current = Date.now();
         pausedRef.current = false;
         setPaused(false);
         setStatus('running');
       } catch (err: unknown) {
+        if (!mountedRef.current || controller.signal.aborted || launchSeqRef.current !== launchToken) return;
+        if (launchAbortRef.current === controller) launchAbortRef.current = null;
         setStatus('error');
         setErrorMsg(
           `启动 ${coreSpec.label} 失败：${(err as Error).message || '核心加载异常（请检查网络是否可拉取 Wasm 核心或尝试下载 ROM 本地运行）'}`
         );
       }
     },
-    [backendOnline, cleanupEmulator, coreSpec, game.platformId, game.platformShort, release]
+    [backendOnline, cleanupEmulator, coreSpec, exitEmulatorInstance, game.platformId, game.platformShort, release]
   );
 
   useEffect(() => {
@@ -215,6 +265,8 @@ export const WebRetroPlayer: React.FC<WebRetroPlayerProps> = ({
         if (cancelled) return;
         await putCachedRom(release.id, release.filename, bytes);
         onCached?.(release.id);
+        // OPFS 写入期间若玩家已关闭启动层，不能再继续创建模拟器实例
+        if (cancelled) return;
         await launchCoreWithBytes(bytes, release.filename);
       } catch (err: unknown) {
         if (!cancelled) {

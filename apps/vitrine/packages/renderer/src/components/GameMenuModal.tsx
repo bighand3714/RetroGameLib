@@ -20,6 +20,10 @@ export const GameMenuModal: React.FC = () => {
     removeLocalCopy,
     scrapeGame,
     saveServerMetadata,
+    route,
+    launcherVideoStatus,
+    setLauncherVideoStatus,
+    triggerLauncherVideoPlay,
   } = useVitrine();
 
   const gameRaw = gameMenu ? games.find((g) => g.id === gameMenu.gameId) : undefined;
@@ -160,6 +164,25 @@ export const GameMenuModal: React.FC = () => {
               >
                 📖 打开游戏详情页
               </button>
+              {game.media?.video && route === 'launcher' && (
+                <button
+                  className="btn-secondary"
+                  onClick={() => {
+                    if (launcherVideoStatus === 'playing') {
+                      setLauncherVideoStatus('idle');
+                    } else {
+                      triggerLauncherVideoPlay();
+                    }
+                    closeGameMenu();
+                  }}
+                >
+                  {launcherVideoStatus === 'playing'
+                    ? '⏸ 停止背景演示'
+                    : launcherVideoStatus === 'paused_tail'
+                      ? '↻ 重播背景演示'
+                      : '🎬 播放背景演示'}
+                </button>
+              )}
               <button className={cfg.inLauncher ? 'btn-danger' : 'btn-secondary'} onClick={handleToggleLauncher}>
                 {cfg.inLauncher ? '🗑 从启动页移除' : '➕ 添加到启动页'}
               </button>

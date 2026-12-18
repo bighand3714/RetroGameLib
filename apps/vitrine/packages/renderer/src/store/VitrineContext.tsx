@@ -209,6 +209,8 @@ const DEFAULT_FRONTEND_STATE: FrontendStatePayload = {
     writeNasMetadata: true,
     nsLight: false,
     spatialBackdrop: true,
+    libraryViewMode: 'list',
+    libraryGridDensity: 'medium',
     savedBeforeCenter: { iconSize: 'medium', showText: true },
   },
   platformDefaults: {

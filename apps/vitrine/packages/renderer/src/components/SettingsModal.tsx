@@ -486,6 +486,33 @@ export const SettingsModal: React.FC = () => {
               </div>
 
               <div className="cfg-row">
+                <span>游戏库视图模式（列表式 / 图块式）</span>
+                <select
+                  className="select-field"
+                  style={{ width: 200 }}
+                  value={frontendState.global.libraryViewMode || 'list'}
+                  onChange={(e) => updateGlobalSettings({ libraryViewMode: e.target.value as 'list' | 'grid' })}
+                >
+                  <option value="list">列表式（双栏预览）</option>
+                  <option value="grid">图块式（封面瀑布墙）</option>
+                </select>
+              </div>
+
+              <div className="cfg-row">
+                <span>游戏库图块密集度（自动对齐铺满横行）</span>
+                <select
+                  className="select-field"
+                  style={{ width: 200 }}
+                  value={frontendState.global.libraryGridDensity || 'medium'}
+                  onChange={(e) => updateGlobalSettings({ libraryGridDensity: e.target.value as 'large' | 'medium' | 'small' })}
+                >
+                  <option value="large">大 · 宽松大图块</option>
+                  <option value="medium">中 · 均衡（默认）</option>
+                  <option value="small">小 · 高密度小图块</option>
+                </select>
+              </div>
+
+              <div className="cfg-row">
                 <span>启动页显示数量上限（默认 10）</span>
                 <input
                   type="number"

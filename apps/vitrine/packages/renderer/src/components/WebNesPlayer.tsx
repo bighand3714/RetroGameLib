@@ -382,6 +382,8 @@ export const WebNesPlayer: React.FC<WebNesPlayerProps> = ({
         if (cancelled) return;
         await putCachedRom(release.id, release.filename, bytes);
         onCached?.(release.id);
+        // OPFS 写入期间若已关闭启动层，不再启动已卸载组件的游戏循环与音频
+        if (cancelled) return;
         startNesWithBytes(bytes, release.filename);
       } catch (err: unknown) {
         if (cancelled) return;

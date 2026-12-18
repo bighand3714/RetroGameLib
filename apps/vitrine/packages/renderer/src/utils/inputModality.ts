@@ -2,7 +2,7 @@ import { useEffect, useSyncExternalStore } from 'react';
 
 /**
  * 最近一次使用的输入来源：
- * - keyboard：显示键盘按键提示（Q / E / Enter / I / P / F10）
+ * - keyboard：显示键盘按键提示（1 / 2 / Enter / I / P / F10）
  * - gamepad：显示手柄按键提示（L1 / L2 / A / Y / +）
  *
  * 页面任意键盘按键、手柄连接或手柄按键/摇杆/十字键的新触发都会自动切换提示，
@@ -11,7 +11,7 @@ import { useEffect, useSyncExternalStore } from 'react';
 export type InputModality = 'keyboard' | 'gamepad';
 
 export interface InputHints {
-  /** 游戏 ↔ 应用（启动页顶部胶囊） */
+  /** 游戏 ↔ 应用（启动页顶部胶囊）：键盘 1，手柄 L1 */
   switchLauncherTab: string;
   /** 启动页 ↔ 游戏库 */
   toggleLibrary: string;
@@ -27,8 +27,8 @@ export interface InputHints {
 
 export const INPUT_HINTS: Record<InputModality, InputHints> = {
   keyboard: {
-    switchLauncherTab: 'Q',
-    toggleLibrary: 'E',
+    switchLauncherTab: '1',
+    toggleLibrary: '2',
     launch: 'Enter',
     detail: 'I',
     menu: 'P',

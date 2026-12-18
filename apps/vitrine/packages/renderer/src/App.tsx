@@ -366,6 +366,9 @@ const VitrineShell: React.FC = () => {
   const visibleLauncherGames = launcherGames.slice(0, frontendState.global.launcherLimit || 10);
   const lastNavTickRef = useRef<number>(0);
   const lastRealGameIdRef = useRef<string>('');
+  // 手柄按键上一帧状态放在 ref 中：路由 / 页签变化会重建轮询 effect，
+  // 若重置为空数组，按住 L1 跨页返回时会被识别成第二次按下并误切换页签
+  const gamepadButtonsRef = useRef<boolean[]>([]);
 
   useEffect(() => {
     if (selectedGameId && selectedGameId !== LAUNCHER_ALL_ID) {
@@ -421,7 +424,7 @@ const VitrineShell: React.FC = () => {
         if (dualRole === 'simulated') return setDualRole('single');
         if (route === 'game-detail') return setRoute(detailBackRoute || 'launcher');
         if (route === 'launcher-all') return setRoute('launcher');
-        if (route === 'library-list') return setRoute('library-platforms');
+        if (route === 'library-list' || route === 'library-platforms') return setRoute('launcher');
         return;
       }
 
@@ -433,16 +436,20 @@ const VitrineShell: React.FC = () => {
 
       if (dualRole !== 'single' || searchOpen || launchOverlay?.open || gameMenu || versionModal || settingsModal.open) return;
 
-      if (e.key === 'q' || e.key === 'Q') {
+      if (!e.repeat && e.key === '1') {
         e.preventDefault();
-        setRoute('launcher');
-        setLauncherTab(launcherTab === 'games' ? 'apps' : 'games');
+        // 启动页内切换游戏 / 应用；从游戏库或详情页按下时只返回启动页并保留当前页签
+        if (route === 'launcher') {
+          setLauncherTab(launcherTab === 'games' ? 'apps' : 'games');
+        } else {
+          setRoute('launcher');
+        }
         return;
       }
 
-      if (e.key === 'e' || e.key === 'E') {
+      if (!e.repeat && e.key === '2') {
         e.preventDefault();
-        setRoute(route === 'launcher' || route === 'launcher-all' ? 'library-platforms' : 'launcher');
+        setRoute(route === 'launcher' || route === 'launcher-all' ? 'library-list' : 'launcher');
         return;
       }
 
@@ -509,7 +516,6 @@ const VitrineShell: React.FC = () => {
 
   // Gamepad API 轮询（支持十字键 + 左摇杆 + 长按连发加速，对齐 PS5/PS4 横向丝滑移动）
   useEffect(() => {
-    let lastBtns: boolean[] = [];
     let holdDir: -1 | 0 | 1 = 0;
     let holdStartAt = 0;
     let lastRepeatAt = 0;
@@ -519,6 +525,7 @@ const VitrineShell: React.FC = () => {
       const pad = pads && pads[0];
       if (pad) {
         const pressed = pad.buttons.map((b) => b.pressed);
+        const lastBtns = gamepadButtonsRef.current;
         const edge = (idx: number) => pressed[idx] && !lastBtns[idx];
         const axisX = pad.axes?.[0] ?? 0;
         const hatX = pad.axes?.[6] ?? 0;
@@ -528,10 +535,14 @@ const VitrineShell: React.FC = () => {
 
         if (dualRole === 'single' && !launchOverlay?.open && !gameMenu && !versionModal && !settingsModal.open) {
           if (edge(4)) {
-            setRoute('launcher');
-            setLauncherTab(launcherTab === 'games' ? 'apps' : 'games');
+            // 在启动页内切换游戏 / 应用；从游戏库或详情页返回时保留当前页签
+            if (route === 'launcher') {
+              setLauncherTab(launcherTab === 'games' ? 'apps' : 'games');
+            } else {
+              setRoute('launcher');
+            }
           } else if (edge(6)) {
-            setRoute(route === 'launcher' || route === 'launcher-all' ? 'library-platforms' : 'launcher');
+            setRoute(route === 'launcher' || route === 'launcher-all' ? 'library-list' : 'launcher');
           } else if (edge(9) && selectedGameId && selectedGameId !== LAUNCHER_ALL_ID) {
             openGameMenu(selectedGameId, 'menu');
           } else if (edge(0) && selectedGameId) {
@@ -565,7 +576,7 @@ const VitrineShell: React.FC = () => {
             closeSettings();
           }
         }
-        lastBtns = pressed;
+        gamepadButtonsRef.current = pressed;
       }
       raf = requestAnimationFrame(poll);
     };
@@ -602,16 +613,30 @@ const VitrineShell: React.FC = () => {
   const isDetail = route === 'game-detail';
   const isLauncher = route === 'launcher' || route === 'launcher-all';
   const isLauncherGames = route === 'launcher' && launcherTab === 'games';
-  const bgVideoUrl = isLauncherGames && selectedGameId !== LAUNCHER_ALL_ID ? activeGame?.media?.video : undefined;
+  const isAppsPage = route === 'launcher' && launcherTab === 'apps';
+  // 启动页背景只能由启动队列内当前聚焦的游戏驱动：
+  // 启动队列为空（或处于应用页）时不再借用游戏库的选中项 / games[0]，避免残留上一次的封面
+  const launcherFocusedGame = isLauncherGames
+    ? visibleLauncherGames.find((g) => g.id === effectiveSelectedId) || visibleLauncherGames[0]
+    : undefined;
+  const backdropGame = isLauncherGames
+    ? launcherFocusedGame
+    : isAppsPage
+      ? undefined
+      : route === 'launcher-all'
+        ? launcherGames.find((g) => g.id === effectiveSelectedId) || launcherGames[0]
+        : activeGame;
+  const bgVideoUrl =
+    isLauncherGames && selectedGameId !== LAUNCHER_ALL_ID ? launcherFocusedGame?.media?.video : undefined;
   const showBgVideo = Boolean(
     bgVideoUrl && (launcherVideoStatus === 'playing' || launcherVideoStatus === 'paused_tail')
   );
   const blurBackdrop = isLibrary || isDetail || showBgVideo;
-  const backdropUrl = activeGame
-    ? activeGame.media?.fanart ||
-      activeGame.media?.screenshot ||
-      activeGame.media?.miximage ||
-      makeFallbackFanart(activeGame.title, activeGame.platformShort, activeGame.accent)
+  const backdropUrl = backdropGame
+    ? backdropGame.media?.fanart ||
+      backdropGame.media?.screenshot ||
+      backdropGame.media?.miximage ||
+      makeFallbackFanart(backdropGame.title, backdropGame.platformShort, backdropGame.accent)
     : '';
 
   // 如果是双屏模式（simulated / primary / auxiliary），直接呈现双屏职责视图
@@ -651,7 +676,7 @@ const VitrineShell: React.FC = () => {
       ) : preset !== 'ns' || blurBackdrop ? (
         <>
           <div
-            className={`global-backdrop ${blurBackdrop ? 'is-blurred' : ''}`}
+            className={`global-backdrop ${blurBackdrop ? 'is-blurred' : ''} ${backdropUrl ? '' : 'is-ambient'}`}
             style={backdropUrl ? { backgroundImage: `url("${backdropUrl}")` } : undefined}
           />
           <BackdropVideo
@@ -659,7 +684,9 @@ const VitrineShell: React.FC = () => {
             playNonce={launcherVideoPlayNonce}
             onPauseTail={() => setLauncherVideoStatus('paused_tail')}
           />
-          <div className={`global-scrim ${showBgVideo ? 'has-video' : ''}`} />
+          {(backdropUrl || showBgVideo) && (
+            <div className={`global-scrim ${showBgVideo ? 'has-video' : ''}`} />
+          )}
         </>
       ) : null}
 
@@ -668,7 +695,9 @@ const VitrineShell: React.FC = () => {
           <span className="nav-brand">VITRINE</span>
           <div className="nav-mode-group">
             <div
-              className={`nav-mode-switch ${launcherTab === 'apps' ? 'is-apps' : 'is-games'}`}
+              className={`nav-mode-switch ${launcherTab === 'apps' ? 'is-apps' : 'is-games'} ${
+                isLauncher ? '' : 'is-inactive'
+              }`}
               role="tablist"
               aria-label="主视图模式切换"
             >
@@ -699,19 +728,19 @@ const VitrineShell: React.FC = () => {
               </button>
             </div>
             <span
-              className="key-cap nav-mode-key"
+              className="nav-key-hints"
               title={
                 inputModality === 'gamepad'
                   ? '手柄 L1：切换游戏 / 应用'
-                  : '键盘 Q：切换游戏 / 应用'
+                  : '键盘 1：切换游戏 / 应用'
               }
             >
-              {inputHints.switchLauncherTab}
+              <span className="key-cap nav-mode-key">{inputHints.switchLauncherTab}</span>
             </span>
           </div>
           <button
             className={`nav-tab ${isLibrary ? 'is-active' : ''}`}
-            onClick={() => setRoute('library-platforms')}
+            onClick={() => setRoute('library-list')}
           >
             游戏库{' '}
             <span
@@ -719,7 +748,7 @@ const VitrineShell: React.FC = () => {
               title={
                 inputModality === 'gamepad'
                   ? '手柄 L2：启动页 ↔ 游戏库'
-                  : '键盘 E：启动页 ↔ 游戏库'
+                  : '键盘 2：启动页 ↔ 游戏库'
               }
             >
               {inputHints.toggleLibrary}

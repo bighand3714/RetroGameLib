@@ -38,14 +38,17 @@ export const LauncherView: React.FC = () => {
   const { toggleLibrary: libraryHint } = useInputHints();
 
   const [ps4SubTab, setPs4SubTab] = useState<'overview' | 'versions'>('overview');
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const [addAppOpen, setAddAppOpen] = useState(false);
   const [newAppName, setNewAppName] = useState('');
   const [newAppPkg, setNewAppPkg] = useState('');
   const [newAppColor, setNewAppColor] = useState('#0284c7');
   const [railOffset, setRailOffset] = useState(0);
+  const [railWindow, setRailWindow] = useState<{ start: number; count: number }>({ start: 0, count: 99 });
   const longPressRef = useRef<number | null>(null);
   const railViewportRef = useRef<HTMLDivElement>(null);
   const railTrackRef = useRef<HTMLDivElement>(null);
+  const moreWrapRef = useRef<HTMLDivElement>(null);
   const lastRealGameIdRef = useRef<string>('');
 
   const preset = frontendState.theme || 'ps5-3d';
@@ -67,8 +70,8 @@ export const LauncherView: React.FC = () => {
   const tileSizeClass = `size-${effectiveSize}`;
   const hasRealVideo = Boolean(focusedGame?.media?.video);
 
-  // PS5 / Switch 标准横向焦点轨道滚动：
-  // 0~1 号位保持左侧不动，从第 3 个起平滑左推，保证左侧保留 1 张前置卡片；居中模式始终居中，无边框抖动。
+  // PS5 / PS4 / Switch 标准横向焦点轨道滚动：
+  // 根据视口宽度整卡适配宽度与间距，确保右侧绝不半截切分图标；0~1 号位左端静止，>=2 起按整卡步进滚动。
   useLayoutEffect(() => {
     const viewport = railViewportRef.current;
     const track = railTrackRef.current;
@@ -77,40 +80,104 @@ export const LauncherView: React.FC = () => {
     const recalc = () => {
       const style = getComputedStyle(viewport);
       const padX = (parseFloat(style.paddingLeft) || 0) + (parseFloat(style.paddingRight) || 0);
-      const vw = Math.max(0, viewport.clientWidth - padX);
-      const tw = track.scrollWidth;
-      if (tw <= vw) {
+      const innerVw = Math.max(240, viewport.clientWidth - padX);
+      const vh = window.innerHeight || 900;
+
+      const preferredW =
+        effectiveSize === 'large'
+          ? Math.min(268, Math.max(120, Math.round(vh * 0.25)))
+          : effectiveSize === 'small'
+            ? Math.min(92, Math.max(54, Math.round(vh * 0.095)))
+            : Math.min(168, Math.max(92, Math.round(vh * 0.165)));
+      const gap = effectiveSize === 'small' ? 16 : effectiveSize === 'large' ? 26 : 22;
+
+      const visibleCount = Math.max(3, Math.round((innerVw + gap) / (preferredW + gap)));
+      const fittedTileW = Math.max(52, Math.floor((innerVw - (visibleCount - 1) * gap) / visibleCount));
+
+      track.style.setProperty('--rail-tile-w', `${fittedTileW}px`);
+      track.style.setProperty('--rail-gap', `${gap}px`);
+
+      const items = Array.from(track.children) as HTMLElement[];
+      const totalItems = items.length;
+      if (totalItems <= visibleCount) {
         setRailOffset(0);
+        setRailWindow((prev) =>
+          prev.start === 0 && prev.count === totalItems ? prev : { start: 0, count: totalItems }
+        );
         return;
       }
-      const items = Array.from(track.children) as HTMLElement[];
+
       const focusedIdx = items.findIndex((el) => el.classList.contains('is-focused'));
       if (focusedIdx < 0) {
         setRailOffset(0);
+        setRailWindow((prev) =>
+          prev.start === 0 && prev.count === visibleCount ? prev : { start: 0, count: visibleCount }
+        );
         return;
       }
-      const focusedEl = items[focusedIdx];
-      const baseLeft = items[0]?.offsetLeft ?? 0;
-      const maxOffset = Math.max(0, tw - vw);
+
+      const step = fittedTileW + gap;
+      const maxScrollIdx = Math.max(0, totalItems - visibleCount);
       if (isCenter) {
-        const target = focusedEl.offsetLeft - baseLeft + focusedEl.offsetWidth / 2 - vw / 2;
-        setRailOffset(Math.max(0, Math.min(maxOffset, Math.round(target))));
+        const target = focusedIdx * step + fittedTileW / 2 - innerVw / 2;
+        const maxOffset = Math.max(0, track.scrollWidth - innerVw);
+        const clamped = Math.max(0, Math.min(maxOffset, Math.round(target)));
+        const startIdx = Math.max(0, Math.floor(clamped / step));
+        setRailOffset(clamped);
+        setRailWindow((prev) =>
+          prev.start === startIdx && prev.count === visibleCount + 1
+            ? prev
+            : { start: startIdx, count: visibleCount + 1 }
+        );
         return;
       }
       if (focusedIdx <= 1) {
         setRailOffset(0);
+        setRailWindow((prev) =>
+          prev.start === 0 && prev.count === visibleCount ? prev : { start: 0, count: visibleCount }
+        );
         return;
       }
-      const leadingEl = items[focusedIdx - 1];
-      const target = leadingEl ? leadingEl.offsetLeft - baseLeft : 0;
-      setRailOffset(Math.max(0, Math.min(maxOffset, Math.round(target))));
+      const scrollIdx = Math.min(focusedIdx - 1, maxScrollIdx);
+      setRailOffset(Math.round(scrollIdx * step));
+      setRailWindow((prev) =>
+        prev.start === scrollIdx && prev.count === visibleCount
+          ? prev
+          : { start: scrollIdx, count: visibleCount }
+      );
     };
 
     recalc();
     const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(recalc) : null;
     ro?.observe(viewport);
-    return () => ro?.disconnect();
-  }, [selectedGameId, focusedGame?.id, preset, isCenter, tileSizeClass, visibleGames.length, eff?.showText]);
+    window.addEventListener('resize', recalc);
+    return () => {
+      ro?.disconnect();
+      window.removeEventListener('resize', recalc);
+    };
+  }, [selectedGameId, focusedGame?.id, preset, isCenter, effectiveSize, tileSizeClass, visibleGames.length, eff?.showText]);
+
+  useEffect(() => {
+    setMoreMenuOpen(false);
+  }, [selectedGameId, preset, launcherTab]);
+
+  useEffect(() => {
+    if (!moreMenuOpen) return;
+    const onPointerDown = (ev: PointerEvent) => {
+      if (moreWrapRef.current && !moreWrapRef.current.contains(ev.target as Node)) {
+        setMoreMenuOpen(false);
+      }
+    };
+    const onKey = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape') setMoreMenuOpen(false);
+    };
+    window.addEventListener('pointerdown', onPointerDown);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('pointerdown', onPointerDown);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [moreMenuOpen]);
 
   // 背景演示视频状态机（仅当存在实机 video 时启用；默认关闭自动播放，开启后等待 5~60s，默认 15s）
   useEffect(() => {
@@ -301,7 +368,7 @@ export const LauncherView: React.FC = () => {
         </button>
         <h2 style={{ fontSize: 22, marginTop: 4 }}>启动页暂无游戏</h2>
         <p style={{ color: 'var(--text-muted)', fontSize: 13.5, maxWidth: 460, lineHeight: 1.6 }}>
-          启动页仅展示你手动添加到首页或实际游玩过的游戏。点击上方 ⋯ 或按 <b>{libraryHint}</b> 前往游戏库挑选添加。
+          启动页仅展示你手动添加到首页或实际游玩过的游戏。点击上方 ⋯ 或按 <span className="key-cap">{libraryHint}</span> 前往游戏库挑选添加。
         </p>
         <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', justifyContent: 'center' }}>
           <button className="btn-primary" onClick={() => setRoute('library-platforms')}>
@@ -607,10 +674,13 @@ export const LauncherView: React.FC = () => {
           <div className="frameless-left">
             {renderHeroLogo()}
 
+            {wheelUrl && (
+              <div className="hero-title-row">
+                <strong className="hero-title-standalone">{focusedGame.title}</strong>
+              </div>
+            )}
+
             <div className="hero-kicker">
-              {wheelUrl && <strong className="hero-kicker-title">{focusedGame.title}</strong>}
-              <span>{focusedGame.platformShort}</span>
-              <span>·</span>
               <span>{focusedGame.platformName}</span>
               <span>·</span>
               <span>{focusedGame.releaseDate || '—'}</span>
@@ -634,25 +704,79 @@ export const LauncherView: React.FC = () => {
               <button className="btn-primary" onClick={() => launchGame(focusedGame.id)}>
                 ▶ 开始游玩
               </button>
-              {hasRealVideo && (
-                <button className="btn-secondary" onClick={handleVideoButtonClick}>
-                  {videoButtonLabel}
+              <div className="hero-more-wrap" ref={moreWrapRef}>
+                <button
+                  type="button"
+                  className={`btn-circle-more ${moreMenuOpen ? 'is-open' : ''}`}
+                  onClick={() => setMoreMenuOpen((v) => !v)}
+                  title="更多操作与独立设置"
+                  aria-label="更多操作"
+                  aria-expanded={moreMenuOpen}
+                >
+                  ⋯
                 </button>
-              )}
-              <button className="btn-secondary" onClick={() => openGameDetail(focusedGame.id, 'launcher')}>
-                📖 详情 ({focusedGame.releases.length} 版本)
-              </button>
-              <button className="btn-secondary" onClick={() => openVersionModal(focusedGame.id, false)} title="切换版本">
-                {currentRel?.region || '版本'} ▾
-              </button>
-              {focusedGame.hasNas && !focusedGame.hasLocal && (
-                <button className="btn-secondary" onClick={() => pullGamesToLocal({ gameKeys: [focusedGame.id] })}>
-                  📥 拉取到本地
-                </button>
-              )}
-              <button className="btn-secondary" onClick={() => openGameMenu(focusedGame.id, 'menu')} title="独立设置与菜单 (+)">
-                ⋯
-              </button>
+                {moreMenuOpen && (
+                  <div className="hero-more-menu" role="menu">
+                    {hasRealVideo && (
+                      <button
+                        type="button"
+                        className="hero-more-item"
+                        onClick={() => {
+                          setMoreMenuOpen(false);
+                          handleVideoButtonClick();
+                        }}
+                      >
+                        <span>{videoButtonLabel}</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="hero-more-item"
+                      onClick={() => {
+                        setMoreMenuOpen(false);
+                        openGameDetail(focusedGame.id, 'launcher');
+                      }}
+                    >
+                      <span>📖 详情</span>
+                      <span className="hero-more-meta">{focusedGame.releases.length} 版本</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="hero-more-item"
+                      onClick={() => {
+                        setMoreMenuOpen(false);
+                        openVersionModal(focusedGame.id, false);
+                      }}
+                    >
+                      <span>🗂 切换版本</span>
+                      <span className="hero-more-meta">{currentRel?.region || '默认'}</span>
+                    </button>
+                    {focusedGame.hasNas && !focusedGame.hasLocal && (
+                      <button
+                        type="button"
+                        className="hero-more-item"
+                        onClick={() => {
+                          setMoreMenuOpen(false);
+                          pullGamesToLocal({ gameKeys: [focusedGame.id] });
+                        }}
+                      >
+                        <span>📥 拉取到本地</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="hero-more-item"
+                      onClick={() => {
+                        setMoreMenuOpen(false);
+                        openGameMenu(focusedGame.id, 'menu');
+                      }}
+                    >
+                      <span>⊕ 独立设置与菜单</span>
+                      <span className="hero-more-meta">+</span>
+                    </button>
+                  </div>
+                )}
+              </div>
             </div>
           </div>
         </section>
@@ -673,14 +797,15 @@ export const LauncherView: React.FC = () => {
             ref={railTrackRef}
             style={{ transform: `translate3d(${-railOffset}px, 0, 0)` }}
           >
-            {visibleGames.map((raw) => {
+            {visibleGames.map((raw, idx) => {
               const g = getMergedGameDisplay(raw);
               const focused = !isAllFocused && g.id === focusedGame.id;
+              const offRail = idx < railWindow.start || idx >= railWindow.start + railWindow.count;
               const cover = g.media?.cover || makeFallbackCover(g.title, g.titleEn, g.platformShort, g.accent);
               return (
                 <div
                   key={g.id}
-                  className={`c-tile ${tileSizeClass} ${focused ? 'is-focused' : ''}`}
+                  className={`c-tile ${tileSizeClass} ${focused ? 'is-focused' : ''} ${offRail ? 'is-rail-hidden' : ''}`}
                   onClick={() => (focused ? openGameDetail(g.id, 'launcher') : setSelectedGameId(g.id))}
                   onDoubleClick={() => launchGame(g.id)}
                   onPointerDown={() => handleCardPointerDown(g.id)}
@@ -697,7 +822,12 @@ export const LauncherView: React.FC = () => {
 
             <button
               type="button"
-              className={`c-tile c-tile-more-tile ${tileSizeClass} ${isAllFocused ? 'is-focused' : ''}`}
+              className={`c-tile c-tile-more-tile ${tileSizeClass} ${isAllFocused ? 'is-focused' : ''} ${
+                visibleGames.length < railWindow.start ||
+                visibleGames.length >= railWindow.start + railWindow.count
+                  ? 'is-rail-hidden'
+                  : ''
+              }`}
               onClick={() => setRoute('launcher-all')}
               title="打开启动页全部库"
             >
