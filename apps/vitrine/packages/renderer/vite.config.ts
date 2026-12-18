@@ -13,26 +13,37 @@ export default defineConfig(() => {
     '/api': {
       target: apiTarget,
       changeOrigin: true,
+      xfwd: true,
       timeout: 600000,
       proxyTimeout: 600000,
     },
     '/media': {
       target: apiTarget,
       changeOrigin: true,
+      xfwd: true,
       timeout: 600000,
       proxyTimeout: 600000,
     },
     '/gamefaqs-cover': {
       target: apiTarget,
       changeOrigin: true,
+      xfwd: true,
       timeout: 120000,
       proxyTimeout: 120000,
     },
     '/also-playing-covers': {
       target: apiTarget,
       changeOrigin: true,
+      xfwd: true,
       timeout: 120000,
       proxyTimeout: 120000,
+    },
+    '/account': {
+      target: apiTarget,
+      changeOrigin: true,
+      xfwd: true,
+      timeout: 30000,
+      proxyTimeout: 30000,
     },
   });
 

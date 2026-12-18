@@ -4,11 +4,13 @@ from __future__ import annotations
 import argparse
 import base64
 import hashlib
+import hmac
 import io
 import json
 import mimetypes
 import os
 import re
+import shutil
 import sys
 import tempfile
 import threading
@@ -16,6 +18,8 @@ import time
 import urllib.parse
 import uuid
 import zipfile
+from datetime import datetime, timezone
+from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -29,6 +33,7 @@ from server.audit_backfill import (
     list_ss_archives,
     load_raw_jeu,
 )
+from server.accounts import AccountError, AccountStore
 from server.config import (
     PLATFORM_CATALOG,
     SS_MEDIA_KIND_PREFIX,
@@ -53,7 +58,7 @@ from server.file_manager import (
     resolve_download_entry,
     stream_upload_file,
 )
-from server.fsutil import atomic_write_json, read_json, redact_secrets, safe_child
+from server.fsutil import atomic_write_json, read_json, redact_secrets, safe_child, safe_segment
 from server.gamefaqs_service import (
     bind_gamefaqs_to_work,
     delete_gamefaqs_entry,
@@ -119,6 +124,27 @@ from server.ss_client import (
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 MIXIMAGE_NAME_RE = re.compile(r"^miximage_([a-z0-9_-]+)\.webp$", re.IGNORECASE)
+
+
+def _to_epoch(value: Any, default: int = 0) -> int:
+    """把秒/毫秒时间戳或 ISO 时间字符串规范成 Unix 秒。"""
+    if value is None or value == "":
+        return int(default)
+    if isinstance(value, (int, float)):
+        num = float(value)
+        return int(num / 1000) if num > 10_000_000_000 else int(num)
+    text = str(value).strip()
+    if not text:
+        return int(default)
+    if text.isdigit():
+        return _to_epoch(int(text), default)
+    try:
+        parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+        return int(parsed.timestamp())
+    except Exception:
+        return int(default)
 
 # 快速平台刮削：只取元数据 + 核心图片，跳过视频/说明书/盒纹理等大媒体
 QUICK_SCRAPE_MEDIA_TYPES = (
@@ -454,7 +480,8 @@ class ServerContext:
         self.paths = ServerPaths(roms_root=roms_root, data_root=data_root)
         self.paths.ensure_data_dirs()
         self.db = LibraryDB(self.paths.db_file)
-        self.saves = SaveService(self.paths, self.db)
+        self.accounts = AccountStore(self.paths.accounts_db_file)
+        self.saves = SaveService(self.paths, self.db, self.accounts)
         self.ss = ScreenScraperService(self.paths)
         self.jobs: Dict[str, Dict[str, Any]] = {}
         self.jobs_lock = threading.Lock()
@@ -464,9 +491,43 @@ class ServerContext:
         self.port = int(port)
         self.admin_token = os.getenv("RETRO_ADMIN_TOKEN", "").strip()
         self.read_token = os.getenv("RETRO_READ_TOKEN", "").strip()
+        self.allow_insecure_local = os.getenv("RETRO_ALLOW_INSECURE_LOCAL", "").strip().lower() in (
+            "1", "true", "yes", "on"
+        )
         self.logs = LogStore(self.paths.logs_dir)
         self.logs.log("info", "server", "服务启动", bind=self.bind_host, port=self.port,
                       roms_root=str(self.paths.roms_root))
+
+    def account_mode(self) -> bool:
+        """一旦初始化账户，所有用户数据请求必须绑定账户；旧共享 Token 只保留馆藏自动化能力。"""
+        return self.accounts.has_accounts()
+
+    def bootstrap_owner(self, handle: str, password: str, display_name: str = "", avatar: str = "") -> Dict[str, Any]:
+        owner = self.accounts.create_owner(handle, password, display_name=display_name, avatar=avatar)
+        claimed = self.claim_legacy_data(owner["id"])
+        self.logs.log("info", "accounts", "初始化 owner 账户", handle=owner["handle"], **claimed)
+        return {**owner, "legacy_claimed": claimed}
+
+    def claim_legacy_data(self, owner_id: str) -> Dict[str, Any]:
+        """把旧单人全局存档/游玩时间一次性认领给首个 owner，避免丢失或隐式共享。"""
+        save_result = self.saves.migrate_legacy_to_account(owner_id)
+        play_records: List[Dict[str, Any]] = []
+        for row in self.db.list_legacy_playtime():
+            raw_time = str(row.get("last_played_at") or "").strip()
+            epoch = 0
+            if raw_time:
+                try:
+                    from datetime import datetime
+                    epoch = int(datetime.strptime(raw_time, "%Y-%m-%dT%H:%M:%S%z").timestamp())
+                except Exception:
+                    epoch = 0
+            play_records.append({
+                "work_key": row.get("work_key") or "",
+                "play_seconds": row.get("play_seconds") or 0,
+                "last_played_epoch": epoch,
+            })
+        imported_plays = self.accounts.import_legacy_playtime(owner_id, play_records)
+        return {"saves": int(save_result.get("saves") or 0), "playtime_games": imported_plays}
 
     def register_preview_url(self, raw_url: str) -> str:
         if not raw_url:
@@ -1443,24 +1504,202 @@ def make_handler(ctx: ServerContext):
                 "Content-Range, Accept-Ranges, Content-Length, Content-Disposition",
             )
 
-        def _check_auth(self, require_admin: bool = False) -> bool:
-            token_needed = ctx.admin_token if require_admin else (ctx.read_token or ctx.admin_token)
-            if not token_needed:
-                return True
+        # ---------------------------------------------------------- 鉴权与账户上下文
+        def _cookie(self, name: str) -> str:
+            raw = self.headers.get("Cookie", "")
+            if not raw:
+                return ""
+            try:
+                jar = SimpleCookie()
+                jar.load(raw)
+                morsel = jar.get(name)
+                return morsel.value if morsel else ""
+            except Exception:
+                return ""
+
+        def _bearer_token(self) -> str:
             auth_hdr = self.headers.get("Authorization", "")
-            bearer = auth_hdr[7:].strip() if auth_hdr.lower().startswith("bearer ") else ""
-            if not bearer:
+            if auth_hdr.lower().startswith("bearer "):
+                return auth_hdr[7:].strip()
+            return ""
+
+        def _legacy_token_principal(self, token: str) -> Optional[Dict[str, Any]]:
+            if not token:
+                return None
+            if ctx.admin_token and hmac.compare_digest(token, ctx.admin_token):
+                return {
+                    "kind": "legacy_admin",
+                    "account": None,
+                    "device": None,
+                    "session": None,
+                    "role": "owner",
+                    "legacy_admin": True,
+                    "legacy_read": False,
+                }
+            if ctx.read_token and hmac.compare_digest(token, ctx.read_token):
+                return {
+                    "kind": "legacy_read",
+                    "account": None,
+                    "device": None,
+                    "session": None,
+                    "role": "member",
+                    "legacy_admin": False,
+                    "legacy_read": True,
+                }
+            return None
+
+        @staticmethod
+        def _is_loopback(address: str) -> bool:
+            return str(address or "") in ("127.0.0.1", "::1", "localhost")
+
+        def _is_local_request(self) -> bool:
+            # 反向代理会把远端请求显示为 127.0.0.1；初始化请求必须没有代理转发痕迹。
+            if not self._is_loopback(getattr(self, "client_address", ("", 0))[0]):
+                return False
+            for header in ("X-Forwarded-For", "X-Real-IP", "Forwarded", "X-Forwarded-Host"):
+                if self.headers.get(header):
+                    return False
+            return True
+
+        def _principal(self, force: bool = False) -> Optional[Dict[str, Any]]:
+            """解析本次请求的调用者：账户会话优先，其次旧共享 Token 与显式本地开发模式。"""
+            auth_key = (
+                self.headers.get("Authorization", ""),
+                self.headers.get("Cookie", ""),
+                self.path,
+            )
+            if not force and getattr(self, "_principal_cache_key", None) == auth_key:
+                return getattr(self, "_principal_value", None)
+            principal: Optional[Dict[str, Any]] = None
+            token = self._bearer_token()
+            if not token:
+                token = self._cookie("rgl_access")
+            if token:
+                data = ctx.accounts.authenticate_access(token)
+                if data:
+                    principal = {
+                        "kind": "account",
+                        "account": data["account"],
+                        "device": data["device"],
+                        "session": data["session"],
+                        "role": data["account"].get("role") or "member",
+                        "account_id": data["account"]["id"],
+                        "device_id": data["device"]["id"],
+                    }
+                else:
+                    principal = self._legacy_token_principal(token)
+            if not principal:
+                # 旧客户端把 Token 放在查询串中；仅作为过渡兼容，账户 Token 不接受该方式。
                 qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
-                bearer = (qs.get("token", [""])[0] or "").strip()
-            if bearer and (
-                (ctx.admin_token and bearer == ctx.admin_token)
-                or (not require_admin and ctx.read_token and bearer == ctx.read_token)
+                qs_token = (qs.get("token", [""])[0] or "").strip()
+                principal = self._legacy_token_principal(qs_token) if qs_token else None
+            if (
+                not principal
+                and ctx.allow_insecure_local
+                and not ctx.accounts.has_accounts()
+                and not ctx.admin_token
+                and not ctx.read_token
+                and self._is_local_request()
             ):
-                return True
+                principal = {
+                    "kind": "local_legacy",
+                    "account": None,
+                    "device": None,
+                    "session": None,
+                    "role": "owner",
+                    "legacy_admin": True,
+                    "legacy_read": False,
+                }
+            self._principal_cache_key = auth_key
+            self._principal_value = principal
+            return principal
+
+        def _check_auth(self, require_admin: bool = False) -> bool:
+            principal = self._principal()
+            if not principal:
+                self._send_error_json("Unauthorized", 401)
+                return False
+            if require_admin and principal.get("role") not in ("owner", "admin"):
+                self._send_error_json("Admin permission required", 403)
+                return False
+            return True
+
+        def _account_principal(self) -> Optional[Dict[str, Any]]:
+            principal = self._principal()
+            if principal and principal.get("kind") == "account":
+                return principal
+            return None
+
+        def _player_context(self) -> Optional[Tuple[Optional[str], Optional[str]]]:
+            """玩家数据作用域：账户模式返回 (account_id, device_id)；旧模式返回 (None, None)。"""
+            principal = self._principal()
+            if principal and principal.get("kind") == "account":
+                return principal["account_id"], principal.get("device_id")
+            if ctx.account_mode():
+                self._send_error_json("请先登录账户", 401, extra={"code": "account_required"})
+                return None
+            if principal and principal.get("kind") in ("legacy_admin", "legacy_read", "local_legacy"):
+                return None, None
             self._send_error_json("Unauthorized", 401)
-            return False
+            return None
+
+        def _admin_can_manage(self, principal: Dict[str, Any], target: Optional[Dict[str, Any]] = None) -> bool:
+            if principal.get("legacy_admin") or principal.get("role") == "owner":
+                return True
+            if principal.get("role") != "admin":
+                return False
+            if target is None:
+                return True
+            return target.get("role") == "member"
+
+        def _queue_auth_cookies(self, access_token: str, refresh_token: str) -> None:
+            secure = "; Secure" if (self.headers.get("X-Forwarded-Proto", "").lower() == "https") else ""
+            max_age_access = 3600
+            max_age_refresh = 90 * 24 * 3600
+            cookies = getattr(self, "_pending_cookies", None)
+            if cookies is None:
+                return
+            cookies.append(
+                f"rgl_access={access_token}; Path=/; Max-Age={max_age_access}; HttpOnly; SameSite=Lax{secure}"
+            )
+            cookies.append(
+                f"rgl_refresh={refresh_token}; Path=/; Max-Age={max_age_refresh}; HttpOnly; SameSite=Lax{secure}"
+            )
+
+        def _queue_clear_auth_cookies(self) -> None:
+            cookies = getattr(self, "_pending_cookies", None)
+            if cookies is None:
+                return
+            cookies.append("rgl_access=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax")
+            cookies.append("rgl_refresh=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax")
+
+        def _send_account_error(self, exc: AccountError) -> None:
+            extra: Dict[str, Any] = {"code": exc.code}
+            if exc.extra:
+                extra.update(exc.extra)
+            self._send_error_json(exc.message, exc.status, extra=extra)
+
+        def _apply_account_work_overlay(self, works: List[Dict[str, Any]], *, include_saves: bool = False) -> List[Dict[str, Any]]:
+            principal = self._account_principal()
+            if not principal:
+                return works
+            account_id = principal["account_id"]
+            keys = [str(w.get("work_key") or "") for w in works]
+            stats = ctx.accounts.get_play_stats_map(account_id, keys)
+            saves_by_work = ctx.accounts.list_saves_by_work(account_id, keys)
+            for work in works:
+                work_key = str(work.get("work_key") or "")
+                stat = stats.get(work_key) or {}
+                work["play_seconds"] = int(stat.get("play_seconds") or 0)
+                work["last_played_at"] = stat.get("last_played_at") or ""
+                work["has_save"] = bool(saves_by_work.get(work_key))
+                work["save_count"] = len(saves_by_work.get(work_key) or [])
+                if include_saves:
+                    work["saves"] = ctx.saves.describe_account_saves(account_id, work_key)
+            return works
 
         def do_OPTIONS(self) -> None:
+            self._pending_cookies = []
             self.send_response(204)
             self._send_cors_headers()
             self.send_header("Content-Length", "0")
@@ -1485,6 +1724,9 @@ def make_handler(ctx: ServerContext):
             self.send_header("Content-Type", "application/json; charset=utf-8")
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Cache-Control", "no-store")
+            for cookie in getattr(self, "_pending_cookies", []):
+                self.send_header("Set-Cookie", cookie)
+            self._pending_cookies = []
             self.end_headers()
             self.wfile.write(body)
 
@@ -1568,6 +1810,7 @@ def make_handler(ctx: ServerContext):
             self.do_GET()
 
         def do_GET(self) -> None:
+            self._pending_cookies = []
             parsed = urllib.parse.urlparse(self.path)
             path = urllib.parse.unquote(parsed.path)
             qs = urllib.parse.parse_qs(parsed.query)
@@ -1588,23 +1831,111 @@ def make_handler(ctx: ServerContext):
             if path == "/api/v2/network":
                 return self._send_json({"ok": True, **ctx.lan_info()})
 
+            if path == "/api/v2/auth/status":
+                has_accounts = ctx.account_mode()
+                has_tokens = bool(ctx.admin_token or ctx.read_token)
+                auth_mode = "accounts" if has_accounts else ("legacy" if has_tokens else ("local_open" if ctx.allow_insecure_local and self._is_local_request() else "unconfigured"))
+                return self._send_json({
+                    "ok": True,
+                    "accounts_initialized": has_accounts,
+                    "setup_required": not has_accounts,
+                    "local_setup_allowed": (not has_accounts) and self._is_local_request(),
+                    "auth_mode": auth_mode,
+                    "legacy_token_configured": has_tokens,
+                    "allow_insecure_local": bool(ctx.allow_insecure_local),
+                    "setup_command": "python -m server.accounts create-owner --handle <登录名> --password <密码>",
+                })
+
+            if path == "/api/v2/auth/me":
+                principal = self._account_principal()
+                if not principal:
+                    return self._send_error_json("Not signed in", 401, extra={"code": "not_authenticated"})
+                return self._send_json({
+                    "ok": True,
+                    "authenticated": True,
+                    "account": principal["account"],
+                    "device": ctx.accounts.get_device(principal["device_id"]),
+                    "role": principal["role"],
+                    "session_id": (principal.get("session") or {}).get("id") or "",
+                })
+
+            if path == "/api/v2/me":
+                principal = self._account_principal()
+                if not principal:
+                    return self._send_error_json("请先登录账户", 401, extra={"code": "account_required"})
+                account_id = principal["account_id"]
+                return self._send_json({
+                    "ok": True,
+                    "account": principal["account"],
+                    "device": ctx.accounts.get_device(principal["device_id"]),
+                    "role": principal["role"],
+                    "play_total_seconds": ctx.accounts.play_total(account_id),
+                })
+
+            if path == "/api/v2/me/devices":
+                principal = self._account_principal()
+                if not principal:
+                    return self._send_error_json("请先登录账户", 401, extra={"code": "account_required"})
+                devices = ctx.accounts.list_devices(principal["account_id"])
+                return self._send_json({
+                    "ok": True,
+                    "devices": devices,
+                    "sessions": ctx.accounts.list_sessions(principal["account_id"]),
+                    "current_device_id": principal["device_id"],
+                })
+
+            if path == "/api/v2/me/play-stats":
+                principal = self._account_principal()
+                if not principal:
+                    return self._send_error_json("请先登录账户", 401, extra={"code": "account_required"})
+                limit_raw = qs.get("limit", ["100"])[0]
+                try:
+                    limit = max(1, min(500, int(limit_raw or "100")))
+                except Exception:
+                    limit = 100
+                stats = ctx.accounts.recent_plays(principal["account_id"], limit=limit)
+                return self._send_json({
+                    "ok": True,
+                    "account_id": principal["account_id"],
+                    "total_play_seconds": ctx.accounts.play_total(principal["account_id"]),
+                    "stats": stats,
+                })
+
+            if path == "/api/v2/admin/accounts":
+                if not self._check_auth(True):
+                    return
+                return self._send_json({"ok": True, "accounts": ctx.accounts.list_accounts()})
+
+            if path == "/api/v2/admin/devices":
+                if not self._check_auth(True):
+                    return
+                return self._send_json({"ok": True, "devices": ctx.accounts.list_devices()})
+
             if path == "/api/v2/platforms":
                 if not self._check_auth(False):
                     return
                 include_empty = qs.get("include_empty", ["0"])[0] in ("1", "true")
                 counts = ctx.db.platform_counts()
+                account_save_counts = (
+                    ctx.accounts.save_counts_by_platform(self._account_principal()["account_id"])
+                    if self._account_principal()
+                    else {}
+                )
                 items = []
                 for pid, meta in PLATFORM_CATALOG.items():
                     c = counts.get(pid, {})
                     work_cnt = int(c.get("work_count") or 0)
                     if not include_empty and work_cnt == 0:
                         continue
+                    save_count = int(c.get("save_count") or 0)
+                    if self._account_principal():
+                        save_count = int(account_save_counts.get(pid) or 0)
                     items.append({
                         "id": pid,
                         **meta,
                         "work_count": work_cnt,
                         "release_count": int(c.get("release_count") or 0),
-                        "save_count": int(c.get("save_count") or 0),
+                        "save_count": save_count,
                         "total_bytes": int(c.get("total_bytes") or 0),
                     })
                 return self._send_json({"ok": True, "platforms": items})
@@ -1688,6 +2019,7 @@ def make_handler(ctx: ServerContext):
                         w["media_regions"] = seen_mr
                     else:
                         w["media_regions"] = []
+                works = self._apply_account_work_overlay(works)
                 return self._send_json({
                     "ok": True,
                     "platform": {"id": pid, **PLATFORM_CATALOG[pid]},
@@ -1890,23 +2222,26 @@ def make_handler(ctx: ServerContext):
                     if not rd and work.get("year"):
                         rd = str(work["year"])
                     work["release_date"] = rd
-                enriched_saves = []
-                for sr in work.get("saves") or []:
-                    res_s = ctx.saves.resolve_save(
-                        work["platform_id"],
-                        rom_rel_path=sr.get("rom_rel_path") or "",
-                        rom_crc32=sr.get("rom_crc32") or "",
-                    )
-                    if res_s:
-                        enriched_saves.append({
-                            **sr,
-                            "size_bytes": (res_s.get("meta") or {}).get("size_bytes", 0),
-                            "has_archive": res_s.get("has_archive", False),
-                            "history": res_s.get("history") or [],
-                        })
-                    else:
-                        enriched_saves.append(sr)
-                work["saves"] = enriched_saves
+                if self._account_principal():
+                    self._apply_account_work_overlay([work], include_saves=True)
+                else:
+                    enriched_saves = []
+                    for sr in work.get("saves") or []:
+                        res_s = ctx.saves.resolve_save(
+                            work["platform_id"],
+                            rom_rel_path=sr.get("rom_rel_path") or "",
+                            rom_crc32=sr.get("rom_crc32") or "",
+                        )
+                        if res_s:
+                            enriched_saves.append({
+                                **sr,
+                                "size_bytes": (res_s.get("meta") or {}).get("size_bytes", 0),
+                                "has_archive": res_s.get("has_archive", False),
+                                "history": res_s.get("history") or [],
+                            })
+                        else:
+                            enriched_saves.append(sr)
+                    work["saves"] = enriched_saves
                 return self._send_json({"ok": True, "work": work})
 
             if path == "/api/v2/ss/credentials":
@@ -2417,7 +2752,9 @@ def make_handler(ctx: ServerContext):
                 if not self._check_auth(False):
                     return
                 since = qs.get("since", [""])[0]
-                return self._send_json({"ok": True, **ctx.db.list_manifest_since(since)})
+                manifest = ctx.db.list_manifest_since(since)
+                manifest["works"] = self._apply_account_work_overlay(manifest.get("works") or [])
+                return self._send_json({"ok": True, **manifest})
 
             if path == "/api/v2/bios":
                 if not self._check_auth(False):
@@ -2476,7 +2813,7 @@ def make_handler(ctx: ServerContext):
                 return self._send_file_range(main_file, download_name=main_file.name)
 
             if path == "/api/v2/fs/list":
-                if not self._check_auth(False):
+                if not self._check_auth(True):
                     return
                 root_name = qs.get("root", ["roms"])[0]
                 rel_p = qs.get("path", [""])[0]
@@ -2487,7 +2824,7 @@ def make_handler(ctx: ServerContext):
                     return self._send_error_json(str(exc), exc.status)
 
             if path == "/api/v2/fs/download":
-                if not self._check_auth(False):
+                if not self._check_auth(True):
                     return
                 root_name = qs.get("root", ["roms"])[0]
                 rel_p = qs.get("path", [""])[0]
@@ -2498,22 +2835,31 @@ def make_handler(ctx: ServerContext):
                     return self._send_error_json(str(exc), exc.status)
 
             if path == "/api/v2/saves/resolve":
-                if not self._check_auth(False):
+                player = self._player_context()
+                if player is None:
                     return
+                account_id, _device_id = player
                 pid = qs.get("platform", [""])[0]
                 rom_rel_path = qs.get("rom_rel_path", [""])[0]
                 rom_crc32 = qs.get("rom_crc32", [""])[0]
                 if not pid:
                     return self._send_error_json("Missing platform", 400)
-                resolved = ctx.saves.resolve_save(pid, rom_rel_path=rom_rel_path, rom_crc32=rom_crc32)
+                resolved = ctx.saves.resolve_save(
+                    pid,
+                    rom_rel_path=rom_rel_path,
+                    rom_crc32=rom_crc32,
+                    account_id=account_id,
+                )
                 return self._send_json({"ok": True, "save": resolved})
 
             if path.startswith("/api/v2/saves/") and path.endswith("/download"):
-                if not self._check_auth(False):
+                player = self._player_context()
+                if player is None:
                     return
+                account_id, _device_id = player
                 save_key = path[len("/api/v2/saves/"):-len("/download")].strip("/")
                 hist = qs.get("history", [""])[0]
-                fpath = ctx.saves.get_archive_path(save_key, history_name=hist)
+                fpath = ctx.saves.get_archive_path(save_key, history_name=hist, account_id=account_id)
                 if not fpath:
                     return self._send_error_json("Save archive not found", 404)
                 dl_name = Path((qs.get("name", [""])[0] or f"{save_key}.zip").strip()).name
@@ -2562,6 +2908,8 @@ def make_handler(ctx: ServerContext):
             # 前端静态页面（含独立移动端 /m/）
             if path in ("/m", "/m/"):
                 rel_static = "m/index.html"
+            elif path in ("/account", "/account/", "/login", "/login/"):
+                rel_static = "account.html"
             elif path in ("/", ""):
                 rel_static = "index.html"
             else:
@@ -2573,9 +2921,316 @@ def make_handler(ctx: ServerContext):
             return self._send_error_json("Not found", 404)
 
         def do_POST(self) -> None:
+            self._pending_cookies = []
             parsed = urllib.parse.urlparse(self.path)
             path = urllib.parse.unquote(parsed.path)
             qs = urllib.parse.parse_qs(parsed.query)
+
+            if path == "/api/v2/auth/setup-owner":
+                if not self._is_local_request():
+                    return self._send_error_json(
+                        "首次 owner 初始化只能在本机完成；远程或容器环境请运行服务端 CLI",
+                        403,
+                        extra={
+                            "code": "local_setup_only",
+                            "setup_command": "python -m server.accounts create-owner --handle <登录名> --password <密码>",
+                        },
+                    )
+                if ctx.account_mode():
+                    return self._send_error_json("所有者已经初始化", 409, extra={"code": "owner_exists"})
+                body = self._read_json_body()
+                if body is None:
+                    return
+                handle = str(body.get("handle") or body.get("username") or "").strip()
+                password = str(body.get("password") or "")
+                try:
+                    owner = ctx.bootstrap_owner(
+                        handle,
+                        password,
+                        display_name=str(body.get("display_name") or handle),
+                        avatar=str(body.get("avatar") or ""),
+                    )
+                    login_res = ctx.accounts.login(
+                        handle,
+                        password,
+                        device_name=str(body.get("device_name") or "服务器管理台"),
+                        platform=str(body.get("platform") or "web"),
+                        client_version=str(body.get("client_version") or "server-ui"),
+                    )
+                except AccountError as exc:
+                    return self._send_account_error(exc)
+                self._queue_auth_cookies(login_res["access_token"], login_res["refresh_token"])
+                return self._send_json(
+                    {
+                        "ok": True,
+                        "owner": owner,
+                        "account": login_res["account"],
+                        "device": login_res["device"],
+                        "access_token": login_res["access_token"],
+                        "refresh_token": login_res["refresh_token"],
+                        "expires_in": login_res["expires_in"],
+                        "legacy_claimed": owner.get("legacy_claimed") or {},
+                    },
+                    status=201,
+                )
+
+            if path == "/api/v2/auth/login":
+                body = self._read_json_body()
+                if body is None:
+                    return
+                handle = str(body.get("handle") or body.get("username") or "").strip()
+                password = str(body.get("password") or "")
+                device = body.get("device") if isinstance(body.get("device"), dict) else {}
+                device_id = str(device.get("id") or body.get("device_id") or "").strip()
+                device_secret = str(device.get("secret") or body.get("device_secret") or "").strip()
+                if not handle or not password:
+                    return self._send_error_json("请输入登录名和密码", 400, extra={"code": "missing_credentials"})
+                try:
+                    login_res = ctx.accounts.login(
+                        handle,
+                        password,
+                        device_id=device_id,
+                        device_secret=device_secret,
+                        device_name=str(device.get("name") or body.get("device_name") or ""),
+                        platform=str(device.get("platform") or body.get("platform") or ""),
+                        client_version=str(device.get("client_version") or body.get("client_version") or ""),
+                    )
+                except AccountError as exc:
+                    return self._send_account_error(exc)
+                self._queue_auth_cookies(login_res["access_token"], login_res["refresh_token"])
+                return self._send_json({
+                    "ok": True,
+                    "account": login_res["account"],
+                    "device": login_res["device"],
+                    "new_device": login_res["new_device"],
+                    "session_id": login_res["session_id"],
+                    "access_token": login_res["access_token"],
+                    "refresh_token": login_res["refresh_token"],
+                    "token_type": login_res["token_type"],
+                    "expires_in": login_res["expires_in"],
+                    "access_expires_at": login_res["access_expires_at"],
+                    "refresh_expires_at": login_res["refresh_expires_at"],
+                })
+
+            if path == "/api/v2/auth/refresh":
+                body = self._read_json_body() or {}
+                refresh_token = str(body.get("refresh_token") or self._cookie("rgl_refresh") or "").strip()
+                if not refresh_token:
+                    return self._send_error_json("缺少 refresh token", 401, extra={"code": "missing_refresh_token"})
+                try:
+                    refreshed = ctx.accounts.refresh_session(refresh_token)
+                except AccountError as exc:
+                    self._queue_clear_auth_cookies()
+                    return self._send_account_error(exc)
+                self._queue_auth_cookies(refreshed["access_token"], refreshed["refresh_token"])
+                return self._send_json({
+                    "ok": True,
+                    "access_token": refreshed["access_token"],
+                    "refresh_token": refreshed["refresh_token"],
+                    "token_type": refreshed["token_type"],
+                    "expires_in": refreshed["expires_in"],
+                    "access_expires_at": refreshed["access_expires_at"],
+                    "refresh_expires_at": refreshed["refresh_expires_at"],
+                })
+
+            if path == "/api/v2/auth/logout":
+                body = self._read_json_body() or {}
+                refresh_token = str(body.get("refresh_token") or self._cookie("rgl_refresh") or "").strip()
+                access_token = self._bearer_token() or self._cookie("rgl_access")
+                if refresh_token:
+                    ctx.accounts.revoke_session_by_refresh(refresh_token)
+                elif access_token:
+                    ctx.accounts.revoke_session_by_token(access_token)
+                self._queue_clear_auth_cookies()
+                return self._send_json({"ok": True})
+
+            if path == "/api/v2/auth/change-password":
+                principal = self._account_principal()
+                if not principal:
+                    return self._send_error_json("请先登录账户", 401, extra={"code": "account_required"})
+                body = self._read_json_body() or {}
+                old_password = str(body.get("old_password") or "")
+                new_password = str(body.get("new_password") or "")
+                try:
+                    ctx.accounts.set_password(principal["account_id"], new_password, old_password=old_password)
+                    refreshed = ctx.accounts.issue_session(principal["account_id"], principal["device_id"])
+                except AccountError as exc:
+                    return self._send_account_error(exc)
+                self._queue_auth_cookies(refreshed["access_token"], refreshed["refresh_token"])
+                return self._send_json({
+                    "ok": True,
+                    "access_token": refreshed["access_token"],
+                    "refresh_token": refreshed["refresh_token"],
+                    "expires_in": refreshed["expires_in"],
+                })
+
+            if path.startswith("/api/v2/me/sessions/") and path.endswith("/revoke"):
+                principal = self._account_principal()
+                if not principal:
+                    return self._send_error_json("请先登录账户", 401, extra={"code": "account_required"})
+                session_id = path[len("/api/v2/me/sessions/"):-len("/revoke")].strip("/")
+                own = {s["id"] for s in ctx.accounts.list_sessions(principal["account_id"])}
+                if session_id not in own:
+                    return self._send_error_json("会话不存在", 404)
+                ctx.accounts.revoke_session_id(session_id)
+                if session_id == (principal.get("session") or {}).get("id"):
+                    self._queue_clear_auth_cookies()
+                return self._send_json({"ok": True})
+
+            if path == "/api/v2/admin/accounts":
+                if not self._check_auth(True):
+                    return
+                actor = self._principal() or {}
+                body = self._read_json_body()
+                if body is None:
+                    return
+                role = str(body.get("role") or "member").strip().lower()
+                if not actor.get("legacy_admin") and actor.get("role") != "owner" and role != "member":
+                    return self._send_error_json("只有 owner 可以创建管理员账户", 403)
+                try:
+                    account = ctx.accounts.create_account(
+                        str(body.get("handle") or body.get("username") or ""),
+                        str(body.get("password") or ""),
+                        display_name=str(body.get("display_name") or ""),
+                        avatar=str(body.get("avatar") or ""),
+                        role=role,
+                    )
+                except AccountError as exc:
+                    return self._send_account_error(exc)
+                return self._send_json({"ok": True, "account": account}, status=201)
+
+            if path.startswith("/api/v2/admin/accounts/") and path.endswith("/password"):
+                if not self._check_auth(True):
+                    return
+                actor = self._principal() or {}
+                account_id = path[len("/api/v2/admin/accounts/"):-len("/password")].strip("/")
+                target = ctx.accounts.get_account(account_id)
+                if not target:
+                    return self._send_error_json("账户不存在", 404)
+                if not self._admin_can_manage(actor, target):
+                    return self._send_error_json("无权管理该账户", 403)
+                body = self._read_json_body() or {}
+                try:
+                    ctx.accounts.set_password(account_id, str(body.get("password") or ""))
+                except AccountError as exc:
+                    return self._send_account_error(exc)
+                return self._send_json({"ok": True})
+
+            if path.startswith("/api/v2/admin/accounts/") and path.endswith("/revoke-sessions"):
+                if not self._check_auth(True):
+                    return
+                actor = self._principal() or {}
+                account_id = path[len("/api/v2/admin/accounts/"):-len("/revoke-sessions")].strip("/")
+                target = ctx.accounts.get_account(account_id)
+                if not target:
+                    return self._send_error_json("账户不存在", 404)
+                if not self._admin_can_manage(actor, target):
+                    return self._send_error_json("无权管理该账户", 403)
+                ctx.accounts.revoke_account_sessions(account_id)
+                return self._send_json({"ok": True})
+
+            if path == "/api/v2/plays/start":
+                principal = self._account_principal()
+                if not principal:
+                    return self._send_error_json("请先登录账户", 401, extra={"code": "account_required"})
+                body = self._read_json_body() or {}
+                work_key = str(body.get("work_key") or body.get("work") or "").strip()
+                client_play_id = str(body.get("client_play_id") or uuid.uuid4().hex).strip()
+                try:
+                    session, created = ctx.accounts.start_play(
+                        account_id=principal["account_id"],
+                        device_id=principal["device_id"],
+                        client_play_id=client_play_id,
+                        work_key=work_key,
+                        release_key=str(body.get("release_key") or ""),
+                        game_uid=str(body.get("game_uid") or ""),
+                        source="online",
+                        started_at=_to_epoch(body.get("started_at"), default=int(time.time())),
+                    )
+                except AccountError as exc:
+                    return self._send_account_error(exc)
+                return self._send_json({"ok": True, "session": session, "created": created})
+
+            if path == "/api/v2/plays/heartbeat":
+                principal = self._account_principal()
+                if not principal:
+                    return self._send_error_json("请先登录账户", 401, extra={"code": "account_required"})
+                body = self._read_json_body() or {}
+                try:
+                    session = ctx.accounts.heartbeat_play(
+                        principal["account_id"],
+                        principal["device_id"],
+                        str(body.get("client_play_id") or ""),
+                    )
+                except AccountError as exc:
+                    return self._send_account_error(exc)
+                return self._send_json({"ok": True, "session": session})
+
+            if path == "/api/v2/plays/finish":
+                principal = self._account_principal()
+                if not principal:
+                    return self._send_error_json("请先登录账户", 401, extra={"code": "account_required"})
+                body = self._read_json_body() or {}
+                client_play_id = str(body.get("client_play_id") or "").strip()
+                ended_epoch = _to_epoch(body.get("ended_at"), default=int(time.time()))
+                try:
+                    session, updated = ctx.accounts.finish_play(
+                        account_id=principal["account_id"],
+                        device_id=principal["device_id"],
+                        client_play_id=client_play_id,
+                        ended_at=ended_epoch,
+                        active_seconds=body.get("active_seconds"),
+                    )
+                except AccountError as exc:
+                    if exc.code == "play_not_found" and str(body.get("work_key") or "").strip():
+                        try:
+                            session, updated = ctx.accounts.sync_play(
+                                account_id=principal["account_id"],
+                                device_id=principal["device_id"],
+                                client_play_id=client_play_id,
+                                work_key=str(body.get("work_key") or "").strip(),
+                                release_key=str(body.get("release_key") or ""),
+                                game_uid=str(body.get("game_uid") or ""),
+                                started_at=_to_epoch(body.get("started_at"), default=ended_epoch),
+                                ended_at=ended_epoch,
+                                active_seconds=body.get("active_seconds"),
+                                source=str(body.get("source") or "offline"),
+                            )
+                        except AccountError as exc2:
+                            return self._send_account_error(exc2)
+                    else:
+                        return self._send_account_error(exc)
+                return self._send_json({"ok": True, "session": session, "updated": updated})
+
+            if path == "/api/v2/plays/sync":
+                principal = self._account_principal()
+                if not principal:
+                    return self._send_error_json("请先登录账户", 401, extra={"code": "account_required"})
+                body = self._read_json_body() or {}
+                items = body.get("sessions")
+                if not isinstance(items, list) or len(items) > 500:
+                    return self._send_error_json("sessions 必须是数组且不超过 500 条", 400)
+                results: List[Dict[str, Any]] = []
+                for item in items:
+                    if not isinstance(item, dict):
+                        continue
+                    try:
+                        session, updated = ctx.accounts.sync_play(
+                            account_id=principal["account_id"],
+                            device_id=principal["device_id"],
+                            client_play_id=str(item.get("client_play_id") or ""),
+                            work_key=str(item.get("work_key") or ""),
+                            release_key=str(item.get("release_key") or ""),
+                            game_uid=str(item.get("game_uid") or ""),
+                            started_at=_to_epoch(item.get("started_at"), default=0) or None,
+                            ended_at=_to_epoch(item.get("ended_at"), default=int(time.time())),
+                            active_seconds=item.get("active_seconds"),
+                            source=str(item.get("source") or "offline"),
+                        )
+                        results.append({"ok": True, "session": session, "updated": updated})
+                    except AccountError as exc:
+                        results.append({"ok": False, "error": exc.message, "code": exc.code, "client_play_id": str(item.get("client_play_id") or "")})
+                return self._send_json({"ok": True, "results": results})
 
             if path in ("/api/v2/fs/upload", "/api/v2/roms/upload"):
                 if not self._check_auth(True):
@@ -3299,8 +3954,13 @@ def make_handler(ctx: ServerContext):
                 })
 
             if path == "/api/v2/saves/upload":
-                if not self._check_auth(True):
+                player = self._player_context()
+                if player is None:
                     return
+                account_id, session_device_id = player
+                principal = self._principal() or {}
+                if not account_id and not principal.get("legacy_admin"):
+                    return self._send_error_json("只读令牌不能上传存档", 403)
                 body = self._read_json_body()
                 if body is None:
                     return
@@ -3320,11 +3980,14 @@ def make_handler(ctx: ServerContext):
                         release_key=str(body.get("release_key") or hashlib.sha1(rom_rel_path.encode()).hexdigest()[:12]),
                         rom_rel_path=rom_rel_path,
                         rom_crc32=str(body.get("rom_crc32") or ""),
-                        device_id=str(body.get("device_id") or "unknown"),
+                        device_id=str(session_device_id or body.get("device_id") or "unknown"),
                         base_version=int(body.get("base_version") or 0),
                         payload_bytes=raw_bytes,
-                        play_seconds=int(body.get("play_seconds") or 0),
-                        force=bool(body.get("force", False)),
+                        play_seconds=0 if account_id else int(body.get("play_seconds") or 0),
+                        # 账户模式下不接受客户端强制覆盖，避免绕过版本冲突保护。
+                        force=bool(body.get("force", False)) and not account_id,
+                        account_id=account_id,
+                        game_uid=str(body.get("game_uid") or body.get("work_key") or ""),
                     )
                 except SaveConflictError as exc:
                     return self._send_error_json(
@@ -3520,8 +4183,13 @@ def make_handler(ctx: ServerContext):
                 }, status=201)
 
             if path.startswith("/api/v2/works/") and path.endswith("/saves/import"):
-                if not self._check_auth(True):
+                player = self._player_context()
+                if player is None:
                     return
+                account_id, session_device_id = player
+                principal = self._principal() or {}
+                if not account_id and not principal.get("legacy_admin"):
+                    return self._send_error_json("只读令牌不能导入存档", 403)
                 work_key = path[len("/api/v2/works/"):-len("/saves/import")].strip("/")
                 work = ctx.db.get_work(work_key)
                 if not work:
@@ -3532,7 +4200,7 @@ def make_handler(ctx: ServerContext):
                 raw_bytes = self.rfile.read(content_len)
                 rel_id = (qs.get("release_id", [""])[0] or "").strip()
                 fname = Path((qs.get("filename", [""])[0] or urllib.parse.unquote(self.headers.get("X-File-Name", "")) or "save.sav").strip()).name
-                device_id = (qs.get("device_id", ["web-ui"])[0] or "web-ui").strip()
+                device_id = str(session_device_id or (qs.get("device_id", ["web-ui"])[0] or "web-ui").strip())
 
                 rels = work.get("releases") or []
                 target_rel = next((r for r in rels if r.get("id") == rel_id), None) or (rels[0] if rels else None)
@@ -3559,6 +4227,8 @@ def make_handler(ctx: ServerContext):
                     base_version=0,
                     payload_bytes=payload_bytes,
                     force=True,
+                    account_id=account_id,
+                    game_uid=work_key,
                 )
                 return self._send_json({"ok": True, "save": meta, "wrapped_zip": wrapped_zip}, status=201)
 
@@ -3843,8 +4513,85 @@ def make_handler(ctx: ServerContext):
             return self._send_error_json("Not found", 404)
 
         def do_PATCH(self) -> None:
+            self._pending_cookies = []
             parsed = urllib.parse.urlparse(self.path)
             path = urllib.parse.unquote(parsed.path)
+
+            if path == "/api/v2/me":
+                principal = self._account_principal()
+                if not principal:
+                    return self._send_error_json("请先登录账户", 401, extra={"code": "account_required"})
+                body = self._read_json_body()
+                if body is None:
+                    return
+                try:
+                    account = ctx.accounts.update_account(
+                        principal["account_id"],
+                        {k: body[k] for k in ("display_name", "avatar") if k in body},
+                    )
+                except AccountError as exc:
+                    return self._send_account_error(exc)
+                return self._send_json({"ok": True, "account": account})
+
+            if path.startswith("/api/v2/me/devices/"):
+                principal = self._account_principal()
+                if not principal:
+                    return self._send_error_json("请先登录账户", 401, extra={"code": "account_required"})
+                device_id = path[len("/api/v2/me/devices/"):].strip("/")
+                body = self._read_json_body()
+                if body is None:
+                    return
+                try:
+                    device = ctx.accounts.rename_device(
+                        device_id,
+                        str(body.get("name") or body.get("label") or ""),
+                        account_id=principal["account_id"],
+                    )
+                except AccountError as exc:
+                    return self._send_account_error(exc)
+                return self._send_json({"ok": True, "device": device})
+
+            if path.startswith("/api/v2/admin/devices/"):
+                if not self._check_auth(True):
+                    return
+                device_id = path[len("/api/v2/admin/devices/"):].strip("/")
+                body = self._read_json_body()
+                if body is None:
+                    return
+                try:
+                    device = ctx.accounts.rename_device(
+                        device_id,
+                        str(body.get("name") or body.get("label") or ""),
+                    )
+                except AccountError as exc:
+                    return self._send_account_error(exc)
+                return self._send_json({"ok": True, "device": device})
+
+            if path.startswith("/api/v2/admin/accounts/"):
+                if not self._check_auth(True):
+                    return
+                actor = self._principal() or {}
+                account_id = path[len("/api/v2/admin/accounts/"):].strip("/")
+                target = ctx.accounts.get_account(account_id)
+                if not target:
+                    return self._send_error_json("账户不存在", 404)
+                if not self._admin_can_manage(actor, target):
+                    return self._send_error_json("无权管理该账户", 403)
+                body = self._read_json_body()
+                if body is None:
+                    return
+                updates = {k: body[k] for k in ("display_name", "avatar", "role", "status") if k in body}
+                if "role" in updates:
+                    if not (actor.get("legacy_admin") or actor.get("role") == "owner"):
+                        return self._send_error_json("只有 owner 可以调整角色", 403)
+                if target.get("role") in ("owner", "admin") and not (actor.get("legacy_admin") or actor.get("role") == "owner"):
+                    return self._send_error_json("无权管理该账户", 403)
+                try:
+                    account = ctx.accounts.update_account(account_id, updates)
+                except AccountError as exc:
+                    return self._send_account_error(exc)
+                return self._send_json({"ok": True, "account": account})
+
             if path.startswith("/api/v2/works/") and path.endswith("/metadata"):
                 if not self._check_auth(True):
                     return
@@ -3881,6 +4628,63 @@ def make_handler(ctx: ServerContext):
 
                 res = scan_platform(ctx.paths, ctx.db, work["platform_id"], enable_scrape=False, ss_service=ctx.ss)
                 return self._send_json({"ok": True, "work": ctx.db.get_work(work_key), "scan": res})
+
+            return self._send_error_json("Not found", 404)
+
+        def do_DELETE(self) -> None:
+            self._pending_cookies = []
+            parsed = urllib.parse.urlparse(self.path)
+            path = urllib.parse.unquote(parsed.path)
+
+            if path.startswith("/api/v2/me/sessions/"):
+                principal = self._account_principal()
+                if not principal:
+                    return self._send_error_json("请先登录账户", 401, extra={"code": "account_required"})
+                session_id = path[len("/api/v2/me/sessions/"):].strip("/")
+                own = {s["id"] for s in ctx.accounts.list_sessions(principal["account_id"])}
+                if session_id not in own:
+                    return self._send_error_json("会话不存在", 404)
+                ctx.accounts.revoke_session_id(session_id)
+                if session_id == (principal.get("session") or {}).get("id"):
+                    self._queue_clear_auth_cookies()
+                return self._send_json({"ok": True})
+
+            if path.startswith("/api/v2/me/devices/"):
+                principal = self._account_principal()
+                if not principal:
+                    return self._send_error_json("请先登录账户", 401, extra={"code": "account_required"})
+                device_id = path[len("/api/v2/me/devices/"):].strip("/")
+                count = ctx.accounts.revoke_account_device_sessions(principal["account_id"], device_id)
+                if not count:
+                    return self._send_error_json("未找到该设备上的登录会话", 404)
+                if device_id == principal["device_id"]:
+                    self._queue_clear_auth_cookies()
+                return self._send_json({"ok": True, "revoked_sessions": count})
+
+            if path.startswith("/api/v2/admin/devices/"):
+                if not self._check_auth(True):
+                    return
+                device_id = path[len("/api/v2/admin/devices/"):].strip("/")
+                if not ctx.accounts.revoke_device(device_id):
+                    return self._send_error_json("设备不存在", 404)
+                return self._send_json({"ok": True})
+
+            if path.startswith("/api/v2/admin/accounts/"):
+                if not self._check_auth(True):
+                    return
+                actor = self._principal() or {}
+                account_id = path[len("/api/v2/admin/accounts/"):].strip("/")
+                target = ctx.accounts.get_account(account_id)
+                if not target:
+                    return self._send_error_json("账户不存在", 404)
+                if not self._admin_can_manage(actor, target):
+                    return self._send_error_json("无权管理该账户", 403)
+                try:
+                    removed = ctx.accounts.delete_account(account_id)
+                except AccountError as exc:
+                    return self._send_account_error(exc)
+                shutil.rmtree(ctx.paths.saves_dir / "accounts" / safe_segment(account_id, 64), ignore_errors=True)
+                return self._send_json({"ok": True, "account": removed})
 
             return self._send_error_json("Not found", 404)
 
@@ -3937,6 +4741,14 @@ def main() -> None:
         print("  提示: 若局域网设备打不开，请运行 .\\apps\\server\\scripts\\allow_lan_firewall.ps1 放行端口")
     elif not lan["lan_enabled"]:
         print("  局域网访问:        已禁用（仅本机模式）")
+    account_count = ctx.accounts.account_count()
+    if account_count <= 0:
+        print("  账户系统:          尚未初始化")
+        print(f"  本机初始化入口:    {lan['local_url']}/account")
+        print("  或命令行:          python -m server.accounts create-owner --handle <登录名> --password <密码>")
+    else:
+        center_url = (lan.get("primary_lan_url") or lan["local_url"]).rstrip("/")
+        print(f"  账户中心:          {center_url}/account（{account_count} 个账户）")
     print("=" * 64)
     try:
         httpd.serve_forever()

@@ -1,4 +1,11 @@
 import { zipSync } from 'fflate';
+import {
+  getActiveProfile,
+  getLegacyApiToken,
+  notifyAuthExpired,
+  setLegacyApiToken,
+  updateProfile,
+} from './authStorage';
 import type {
   FrontendStatePayload,
   LibraryGameItem,
@@ -295,24 +302,22 @@ export function setApiBase(url: string): void {
 }
 
 export function getApiToken(): string {
-  try {
-    return (localStorage.getItem(STORAGE_KEY_API_TOKEN) || '').trim();
-  } catch {
-    return '';
-  }
+  const profile = getActiveProfile();
+  if (profile?.accessToken) return profile.accessToken;
+  return getLegacyApiToken();
 }
 
 export function setApiToken(token: string): void {
-  const clean = token.trim();
-  try {
-    if (clean) {
-      localStorage.setItem(STORAGE_KEY_API_TOKEN, clean);
-    } else {
-      localStorage.removeItem(STORAGE_KEY_API_TOKEN);
-    }
-  } catch {
-    // ignore
-  }
+  // 兼容旧设置页：这里只写旧共享 Token，不再污染账户档案 Token。
+  setLegacyApiToken(token);
+}
+
+export function getLegacyToken(): string {
+  return getLegacyApiToken();
+}
+
+export function setLegacyToken(token: string): void {
+  setLegacyApiToken(token);
 }
 
 export function getSavedAdminUrl(): string {
@@ -350,28 +355,91 @@ export function resolveAdminConsoleUrl(): string {
   }
 }
 
+let refreshPromise: Promise<string | null> | null = null;
+
+async function refreshActiveProfileToken(): Promise<string | null> {
+  if (refreshPromise) return refreshPromise;
+  const profile = getActiveProfile();
+  if (!profile?.refreshToken) {
+    if (profile) notifyAuthExpired(profile.id);
+    return null;
+  }
+  refreshPromise = (async () => {
+    try {
+      const base = getApiBase();
+      const res = await fetch(`${base}/api/v2/auth/refresh`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ refresh_token: profile.refreshToken }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.access_token) {
+        updateProfile(profile.id, {
+          accessToken: '',
+          refreshToken: '',
+          requiresLogin: true,
+        });
+        notifyAuthExpired(profile.id);
+        return null;
+      }
+      const expiresIn = Number(data.expires_in || 3600);
+      updateProfile(profile.id, {
+        accessToken: String(data.access_token),
+        refreshToken: String(data.refresh_token || profile.refreshToken),
+        accessExpiresAt: Date.now() + expiresIn * 1000,
+        requiresLogin: false,
+      });
+      return String(data.access_token);
+    } catch {
+      // 网络错误不把档案标为登录失效，保留离线重试能力。
+      return null;
+    } finally {
+      refreshPromise = null;
+    }
+  })();
+  return refreshPromise;
+}
+
+/** 带账户会话的 fetch：401 时自动刷新当前档案 Token 并重试一次。 */
+export async function authFetch(url: string, init?: RequestInit): Promise<Response> {
+  const buildInit = (token: string): RequestInit => ({
+    ...init,
+    headers: {
+      ...((init?.headers as Record<string, string>) || {}),
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    },
+  });
+  let res = await fetch(url, buildInit(getApiToken()));
+  if (res.status === 401) {
+    const nextToken = await refreshActiveProfileToken();
+    if (nextToken) res = await fetch(url, buildInit(nextToken));
+  }
+  return res;
+}
+
 async function requestJson<T>(path: string, init?: RequestInit, timeoutMs = 15000): Promise<T> {
   const base = getApiBase();
   if (isAndroidStandaloneOrigin() && !base) {
     throw new Error('ANDROID_STANDALONE_OFFLINE');
   }
-  const token = getApiToken();
   const headers: Record<string, string> = {
     ...(init?.body ? { 'Content-Type': 'application/json' } : {}),
-    ...(token ? { Authorization: `Bearer ${token}` } : {}),
     ...((init?.headers as Record<string, string>) || {}),
   };
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const res = await fetch(`${base}${path}`, {
+    const res = await authFetch(`${base}${path}`, {
       ...init,
       headers,
       signal: init?.signal || controller.signal,
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-      throw new Error(data?.message || data?.error || `HTTP ${res.status}`);
+      const err = new Error(data?.message || data?.error || `HTTP ${res.status}`) as Error & { status?: number; code?: string };
+      err.status = res.status;
+      err.code = data?.code;
+      throw err;
     }
     return data as T;
   } catch (err: unknown) {
@@ -595,6 +663,37 @@ export const vitrineClient = {
     return requestJson<SaveResolvePayload>(`/api/v2/saves/resolve?${q.toString()}`);
   },
 
+  startPlay: async (clientPlayId: string, workKey: string, releaseKey = '') =>
+    requestJson<{ ok: boolean; session: Record<string, any>; created: boolean }>('/api/v2/plays/start', {
+      method: 'POST',
+      body: JSON.stringify({ client_play_id: clientPlayId, work_key: workKey, release_key: releaseKey }),
+    }, 3000),
+
+  heartbeatPlay: async (clientPlayId: string) =>
+    requestJson<{ ok: boolean; session: Record<string, any> }>('/api/v2/plays/heartbeat', {
+      method: 'POST',
+      body: JSON.stringify({ client_play_id: clientPlayId }),
+    }),
+
+  finishPlay: async (payload: {
+    client_play_id: string;
+    active_seconds: number;
+    work_key?: string;
+    release_key?: string;
+    started_at?: string;
+    ended_at?: string;
+  }) =>
+    requestJson<{ ok: boolean; session: Record<string, any>; updated: boolean }>('/api/v2/plays/finish', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  syncPlays: async (sessions: object[]) =>
+    requestJson<{ ok: boolean; results: Array<Record<string, any>> }>('/api/v2/plays/sync', {
+      method: 'POST',
+      body: JSON.stringify({ sessions }),
+    }),
+
   getRomDownloadUrl: (releaseId: string, archive = false): string => {
     const base = getApiBase();
     return `${base}/api/v2/roms/${encodeURIComponent(releaseId)}/download${archive ? '?archive=1' : ''}`;
@@ -606,16 +705,24 @@ export const vitrineClient = {
     return `${base}/api/v2/saves/${encodeURIComponent(saveKey)}/download${q}`;
   },
 
+  downloadSaveArchive: async (saveKey: string, historyName?: string): Promise<Blob> => {
+    const res = await authFetch(vitrineClient.getSaveDownloadUrl(saveKey, historyName));
+    if (!res.ok) throw new Error(`下载存档失败 (HTTP ${res.status})`);
+    return res.blob();
+  },
+
+  downloadRomArchive: async (releaseId: string, archive = false): Promise<Blob> => {
+    const res = await authFetch(vitrineClient.getRomDownloadUrl(releaseId, archive));
+    if (!res.ok) throw new Error(`下载 ROM 失败 (HTTP ${res.status})`);
+    return res.blob();
+  },
+
   fetchRomBytes: async (releaseId: string): Promise<Uint8Array> => {
     const url = vitrineClient.getRomDownloadUrl(releaseId, false);
-    const token = getApiToken();
     const controller = new AbortController();
     const timer = window.setTimeout(() => controller.abort(), 120000);
     try {
-      const res = await fetch(url, {
-        headers: token ? { Authorization: `Bearer ${token}` } : {},
-        signal: controller.signal,
-      });
+      const res = await authFetch(url, { signal: controller.signal });
       if (!res.ok) {
         throw new Error(`下载 ROM 失败 (HTTP ${res.status})`);
       }

@@ -1,6 +1,14 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useVitrine } from '../store/VitrineContext';
 import { makeFallbackCover } from '../utils/coverArt';
+import {
+  type VitrineNavEventDetail,
+  clearNavFocus,
+  getCurrentNavFocus,
+  getTopNavScope,
+  moveSpatialFocus,
+  setNavFocus,
+} from '../utils/spatialNav';
 import { GameMoreButton } from './GameMoreButton';
 import { MarqueeTitle } from './MarqueeTitle';
 import { SyncBadge } from './SyncBadge';
@@ -16,10 +24,13 @@ export const LauncherAllView: React.FC = () => {
     launchGame,
     openGameDetail,
     clearLauncherByRule,
+    confirmAction,
   } = useVitrine();
 
   const [query, setQuery] = useState('');
   const [hoveredId, setHoveredId] = useState<string | null>(null);
+  const gridRef = useRef<HTMLDivElement>(null);
+  const toolbarRef = useRef<HTMLDivElement>(null);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -31,13 +42,131 @@ export const LauncherAllView: React.FC = () => {
   }, [launcherGames, query, getMergedGameDisplay]);
 
   const handleConditionClear = async (rule: 'lt10' | 'after50' | 'all', desc: string) => {
-    if (!window.confirm(`确认执行条件清除【${desc}】吗？仅从启动页移除，不会删除 ROM 文件。`)) return;
+    const ok = await confirmAction(
+      `确认执行条件清除【${desc}】吗？仅从启动页移除，不会删除 ROM 文件。`,
+      '启动页批量清理'
+    );
+    if (!ok) return;
     await clearLauncherByRule(rule);
   };
 
+  // 确保进入「全部」页后默认选中首张或当前已选中的真实游戏卡，便于方向键与手柄直接导航
+  useEffect(() => {
+    if (filtered.length > 0 && !filtered.some((g) => g.id === selectedGameId)) {
+      setSelectedGameId(filtered[0].id);
+    }
+  }, [filtered, selectedGameId, setSelectedGameId]);
+
+  // 键盘与手柄 2D 网格/工具栏交互
+  useEffect(() => {
+    const onNav = (ev: Event) => {
+      const detail = (ev as CustomEvent<VitrineNavEventDetail>).detail;
+      if (!detail || getTopNavScope()) return;
+
+      const cur = getCurrentNavFocus();
+      const inTopNav = Boolean(cur?.closest('.top-nav'));
+      const inToolbar = Boolean(cur && toolbarRef.current?.contains(cur));
+      const cards = gridRef.current
+        ? Array.from(gridRef.current.querySelectorAll<HTMLElement>('.launcher-all-card[data-game-id]'))
+        : [];
+      const curIdx = Math.max(
+        0,
+        cards.findIndex((c) => c.dataset.gameId === selectedGameId)
+      );
+
+      if (detail.kind === 'dir' && detail.dir) {
+        if (inTopNav) {
+          if (detail.dir === 'down') {
+            ev.preventDefault();
+            const firstTool = toolbarRef.current?.querySelector<HTMLElement>('button, input');
+            if (firstTool) setNavFocus(firstTool);
+          }
+          return;
+        }
+
+        if (inToolbar) {
+          if (detail.dir === 'down' && cards.length > 0) {
+            ev.preventDefault();
+            clearNavFocus();
+            const targetCard = cards[curIdx] || cards[0];
+            setSelectedGameId(targetCard.dataset.gameId || '');
+            targetCard.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+          } else {
+            const moved = moveSpatialFocus(detail.dir);
+            if (moved) ev.preventDefault();
+          }
+          return;
+        }
+
+        if (cards.length > 0) {
+          ev.preventDefault();
+          const activeCard = cards[curIdx];
+          if (!activeCard) return;
+          const activeRect = activeCard.getBoundingClientRect();
+          // 依据首行 Y 坐标动态统计当前列数
+          const firstTop = cards[0].getBoundingClientRect().top;
+          const cols = Math.max(
+            1,
+            cards.filter((c) => Math.abs(c.getBoundingClientRect().top - firstTop) < 12).length
+          );
+
+          let nextIdx = curIdx;
+          if (detail.dir === 'right') {
+            nextIdx = Math.min(cards.length - 1, curIdx + 1);
+          } else if (detail.dir === 'left') {
+            nextIdx = Math.max(0, curIdx - 1);
+          } else if (detail.dir === 'down') {
+            nextIdx = Math.min(cards.length - 1, curIdx + cols);
+          } else if (detail.dir === 'up') {
+            if (curIdx < cols) {
+              // 首行继续向上进入顶部工具栏，对齐列位置
+              const cx = activeRect.left + activeRect.width / 2;
+              const toolBtns = toolbarRef.current
+                ? Array.from(toolbarRef.current.querySelectorAll<HTMLElement>('button, input'))
+                : [];
+              if (toolBtns.length > 0) {
+                let best = toolBtns[0];
+                let bestDist = Infinity;
+                toolBtns.forEach((b) => {
+                  const r = b.getBoundingClientRect();
+                  const d = Math.abs(r.left + r.width / 2 - cx);
+                  if (d < bestDist) {
+                    bestDist = d;
+                    best = b;
+                  }
+                });
+                setNavFocus(best);
+              }
+              return;
+            }
+            nextIdx = curIdx - cols;
+          }
+
+          if (nextIdx !== curIdx) {
+            const targetCard = cards[nextIdx];
+            const nextId = targetCard?.dataset.gameId;
+            if (nextId) {
+              setSelectedGameId(nextId);
+              targetCard.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+            }
+          }
+        }
+        return;
+      }
+
+      if (detail.kind === 'confirm' && !inTopNav && !inToolbar && selectedGameId) {
+        ev.preventDefault();
+        launchGame(selectedGameId);
+      }
+    };
+
+    window.addEventListener('vitrine:nav', onNav);
+    return () => window.removeEventListener('vitrine:nav', onNav);
+  }, [filtered, selectedGameId, setSelectedGameId, launchGame]);
+
   return (
     <div className="scroll-page">
-      <div className="page-toolbar">
+      <div className="page-toolbar" ref={toolbarRef}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
           <button className="btn-ghost" onClick={() => setRoute('launcher')}>
             ← 返回启动页
@@ -70,7 +199,7 @@ export const LauncherAllView: React.FC = () => {
         </div>
       </div>
 
-      <div className="launcher-all-grid">
+      <div className="launcher-all-grid" ref={gridRef}>
         {filtered.map((raw) => {
           const g = getMergedGameDisplay(raw);
           const cfg = getGameConfig(g.id);
@@ -79,10 +208,14 @@ export const LauncherAllView: React.FC = () => {
           return (
             <div
               key={g.id}
+              data-game-id={g.id}
               className={`launcher-all-card ${selectedGameId === g.id ? 'is-active' : ''}`}
               onMouseEnter={() => setHoveredId(g.id)}
               onMouseLeave={() => setHoveredId((prev) => (prev === g.id ? null : prev))}
-              onClick={() => setSelectedGameId(g.id)}
+              onClick={() => {
+                clearNavFocus();
+                setSelectedGameId(g.id);
+              }}
             >
               <div
                 className="launcher-all-cover"
@@ -100,11 +233,12 @@ export const LauncherAllView: React.FC = () => {
                   className="launcher-all-title"
                 />
                 <div className="launcher-all-sub">
-                  {g.platformName || g.platformShort} · 游玩 {cfg.playMinutes || 0} 分钟
+                  {g.platformName || g.platformShort} · 游玩 {Math.max(Math.floor((g.playSeconds || 0) / 60), cfg.playMinutes || 0)} 分钟
                 </div>
                 <div className="launcher-all-actions">
                   <button
                     className="btn-primary btn-sm"
+                    data-nav-skip="true"
                     style={{ flex: 1 }}
                     onClick={(e) => {
                       e.stopPropagation();
@@ -118,6 +252,7 @@ export const LauncherAllView: React.FC = () => {
                     detailBackRoute="launcher-all"
                     size="sm"
                     align="right"
+                    shortcutActive={selectedGameId === g.id}
                   />
                 </div>
               </div>

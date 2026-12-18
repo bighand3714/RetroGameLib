@@ -1,17 +1,19 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import type { FrontendTheme, IconRadiusTier, ModelMode, QueuePosition } from '@vitrine/core';
 import {
   getApiBase,
-  getApiToken,
+  getLegacyToken,
   getSavedAdminUrl,
   resolveAdminConsoleUrl,
   setAdminUrl,
   setApiBase,
-  setApiToken,
+  setLegacyToken,
   vitrineClient,
 } from '../api/vitrineClient';
 import { useVitrine, SettingsTab } from '../store/VitrineContext';
+import { sound } from '../utils/audioEngine';
 import { clearAllCachedRoms, getCacheBackendKind, listCachedRoms } from '../utils/opfsCache';
+import { type VitrineNavEventDetail, focusFirstInScope } from '../utils/spatialNav';
 import { CardBundleModal } from './CardBundleModal';
 
 export const SettingsModal: React.FC = () => {
@@ -39,20 +41,20 @@ export const SettingsModal: React.FC = () => {
     openGameMenu,
     refreshAll,
     launchCardBundleRom,
+    confirmAction,
   } = useVitrine();
+  const panelRef = useRef<HTMLDivElement>(null);
 
   // 远端 API Base、管理台地址与鉴权 Token（对接 apps/server:8780 / UU远程端口映射）
   const [apiBaseInput, setApiBaseInput] = useState(() => getApiBase());
   const [adminUrlInput, setAdminUrlInput] = useState(() => getSavedAdminUrl());
-  const [apiTokenInput, setApiTokenInput] = useState(() => getApiToken());
+  const [apiTokenInput, setApiTokenInput] = useState(() => getLegacyToken());
   const [probeMsg, setProbeMsg] = useState('');
   const [ssStatusMsg, setSsStatusMsg] = useState('');
   const [cardImportOpen, setCardImportOpen] = useState(false);
 
   const cachedList = listCachedRoms();
   const cachedTotalBytes = cachedList.reduce((acc, c) => acc + c.sizeBytes, 0);
-
-  if (!settingsModal.open) return null;
 
   const tabs: { id: SettingsTab; label: string }[] = [
     { id: 'libraries', label: '🌐 服务连接与状态' },
@@ -63,6 +65,34 @@ export const SettingsModal: React.FC = () => {
     { id: 'cleanup', label: '🧹 启动页清理' },
   ];
 
+  useEffect(() => {
+    if (!settingsModal.open || cardImportOpen) return;
+    const raf = requestAnimationFrame(() => {
+      if (panelRef.current) focusFirstInScope(panelRef.current);
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [settingsModal.open, cardImportOpen]);
+
+  useEffect(() => {
+    if (!settingsModal.open || cardImportOpen) return;
+    const onNav = (ev: Event) => {
+      const detail = (ev as CustomEvent<VitrineNavEventDetail>).detail;
+      if (!detail) return;
+      if (detail.kind === 'shoulder' && (detail.shoulder === 'l1' || detail.shoulder === 'r1')) {
+        ev.preventDefault();
+        const tabIds: SettingsTab[] = ['libraries', 'global', 'platforms', 'custom', 'screenscraper', 'cleanup'];
+        const curIdx = Math.max(0, tabIds.indexOf(settingsModal.tab));
+        const delta = detail.shoulder === 'r1' ? 1 : -1;
+        sound.playSelect();
+        openSettings(tabIds[(curIdx + delta + tabIds.length) % tabIds.length]);
+      }
+    };
+    window.addEventListener('vitrine:nav', onNav);
+    return () => window.removeEventListener('vitrine:nav', onNav);
+  }, [settingsModal.open, settingsModal.tab, cardImportOpen, openSettings]);
+
+  if (!settingsModal.open) return null;
+
   const isCenter = frontendState.global.queuePos === 'center';
   const customGames = games.filter((g) => {
     const c = frontendState.gameConfigs?.[g.id];
@@ -72,7 +102,7 @@ export const SettingsModal: React.FC = () => {
   const handleTestConnection = async () => {
     setApiBase(apiBaseInput);
     setAdminUrl(adminUrlInput);
-    setApiToken(apiTokenInput);
+    setLegacyToken(apiTokenInput);
     setProbeMsg('正在探测 /api/v2/health ...');
     try {
       const h = await vitrineClient.getHealth();
@@ -106,8 +136,8 @@ export const SettingsModal: React.FC = () => {
   };
 
   return (
-    <div className="modal-backdrop" onClick={closeSettings}>
-      <div className="modal-panel" onClick={(e) => e.stopPropagation()}>
+    <div className="modal-backdrop" data-nav-scope="settings" onClick={closeSettings}>
+      <div ref={panelRef} className="modal-panel" onClick={(e) => e.stopPropagation()}>
         <div className="modal-head">
           <div>
             <div style={{ fontSize: 11.5, color: 'var(--accent)', fontWeight: 700 }}>
@@ -231,13 +261,13 @@ export const SettingsModal: React.FC = () => {
                   />
                 </label>
                 <label style={{ gridColumn: '1 / -1' }}>
-                  访问 Token（仅走 Authorization 请求头，不进 URL）
+                  旧共享访问 Token（兼容模式 / 自动化）
                   <input
                     type="password"
                     className="input-field"
                     value={apiTokenInput}
                     onChange={(e) => setApiTokenInput(e.target.value)}
-                    placeholder="服务端未设 Token 可留空"
+                    placeholder="账户模式请用右上角头像登录；此处仅用于旧共享 Token"
                   />
                 </label>
               </div>
@@ -260,7 +290,7 @@ export const SettingsModal: React.FC = () => {
                 <button className="btn-ghost btn-sm" onClick={handleExportConfig}>
                   ⬇ 导出本地配置 JSON
                 </button>
-                <label className="btn-ghost btn-sm" style={{ cursor: 'pointer' }}>
+                <label data-nav-item="true" tabIndex={0} className="btn-ghost btn-sm" style={{ cursor: 'pointer' }}>
                   ⬆ 导入配置 JSON
                   <input
                     type="file"
@@ -329,7 +359,7 @@ export const SettingsModal: React.FC = () => {
                 <strong style={{ color: '#7dd3fc' }}>当前浏览器应用端能力与服务端边界说明：</strong>
                 <div>• 网页直玩：FC 使用内置 jsnes；SFC/GB/GBC/GBA/MD/PCE/PS1/N64/街机 使用 RetroArch Wasm (Nostalgist)；PS2/3DS/Switch 等支持伴侣/vitrine:// 与 ROM 下载。</div>
                 <div>• 前端已实装：OPFS/IndexedDB 离线缓存、pdf.js 说明书翻页、.vitrine.jpg 卡牌包导入导出、云存档上传/下载、单作刮削与元数据同步。</div>
-                <div>• 仍受服务端边界限制项（未修改 apps/server）：多端客户端配置云同步接口 (`/api/v2/client/frontend-state`)、服务端安全 fail-closed 与大库分页。</div>
+                <div>• 账户体系：登录后自动登记设备；游玩时间与云存档按账户隔离，右上角头像可随时切换本机档案。账户由服务器端管理，旧共享 Token 仅保留兼容。</div>
               </div>
             </>
           )}
@@ -591,8 +621,12 @@ export const SettingsModal: React.FC = () => {
                 <span style={{ fontSize: 13 }}>当前共有 {customGames.length} 款游戏存在独立配置或锁定</span>
                 <button
                   className="btn-danger btn-sm"
-                  onClick={() => {
-                    if (window.confirm('确认清空所有【未锁定】的独立配置吗？已锁定项将被保护保留。')) {
+                  onClick={async () => {
+                    const ok = await confirmAction(
+                      '确认清空所有【未锁定】的独立配置吗？已锁定项将被保护保留。',
+                      '清空未锁定配置'
+                    );
+                    if (ok) {
                       clearUnlockedConfigs();
                     }
                   }}
@@ -702,10 +736,9 @@ export const SettingsModal: React.FC = () => {
                 <span>清理游玩时间小于 10 分钟的游戏</span>
                 <button
                   className="btn-danger btn-sm"
-                  onClick={() => {
-                    if (window.confirm('确认移除启动页中游玩时间 < 10 分钟的全部游戏吗？')) {
-                      clearLauncherByRule('lt10');
-                    }
+                  onClick={async () => {
+                    const ok = await confirmAction('确认移除启动页中游玩时间 < 10 分钟的全部游戏吗？', '启动页清理');
+                    if (ok) clearLauncherByRule('lt10');
                   }}
                 >
                   执行清理
@@ -715,10 +748,9 @@ export const SettingsModal: React.FC = () => {
                 <span>清理排序在第 50 位之后的历史记录</span>
                 <button
                   className="btn-danger btn-sm"
-                  onClick={() => {
-                    if (window.confirm('确认移除排序在 50 位之后的启动页记录吗？')) {
-                      clearLauncherByRule('after50');
-                    }
+                  onClick={async () => {
+                    const ok = await confirmAction('确认移除排序在 50 位之后的启动页记录吗？', '启动页清理');
+                    if (ok) clearLauncherByRule('after50');
                   }}
                 >
                   执行清理
@@ -728,10 +760,9 @@ export const SettingsModal: React.FC = () => {
                 <span>清空启动页全部队列（演示空状态）</span>
                 <button
                   className="btn-danger btn-sm"
-                  onClick={() => {
-                    if (window.confirm('确认清空启动页全部游戏吗？')) {
-                      clearLauncherByRule('all');
-                    }
+                  onClick={async () => {
+                    const ok = await confirmAction('确认清空启动页全部游戏吗？', '清空启动页');
+                    if (ok) clearLauncherByRule('all');
                   }}
                 >
                   全部清空

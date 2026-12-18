@@ -4,6 +4,7 @@ import { unzipSync } from 'fflate';
 import type { LibraryGameItem, LibraryReleaseItem } from '@vitrine/core';
 import { vitrineClient } from '../api/vitrineClient';
 import { getCachedRom, putCachedRom } from '../utils/opfsCache';
+import { triggerBlobDownload } from '../utils/download';
 import {
   type RetroInputProfile,
   buildRetroArchCoreConfig,
@@ -169,10 +170,9 @@ export const WebRetroPlayer: React.FC<WebRetroPlayerProps> = ({
               release.crc32 || ''
             );
             if (resSave.save?.has_archive) {
-              const dlUrl = vitrineClient.getSaveDownloadUrl(resSave.save.save_key);
-              const sResp = await fetch(dlUrl);
-              if (sResp.ok) {
-                const zBytes = new Uint8Array(await sResp.arrayBuffer());
+              const archiveBlob = await vitrineClient.downloadSaveArchive(resSave.save.save_key);
+              if (archiveBlob.size > 0) {
+                const zBytes = new Uint8Array(await archiveBlob.arrayBuffer());
                 const files = unzipSync(zBytes);
                 const srmEntry = Object.entries(files).find(([n]) => /\.(srm|sav|eep|mcr)$/i.test(n));
                 if (srmEntry) {
@@ -385,6 +385,20 @@ export const WebRetroPlayer: React.FC<WebRetroPlayerProps> = ({
       setNotice(`✅ 已上传云存档 (v${baseVer + 1})`);
     } catch (err: unknown) {
       setNotice(`上传云存档失败: ${(err as Error).message}`);
+    }
+  };
+
+  const handleDownloadRom = async () => {
+    if (!release) return;
+    const archive = Boolean(release.companionFiles?.length);
+    try {
+      setNotice('正在准备 ROM 下载...');
+      const blob = await vitrineClient.downloadRomArchive(release.id, archive);
+      const baseName = release.filename || release.label || release.id;
+      triggerBlobDownload(blob, archive ? `${baseName.replace(/\.[^.]+$/, '')}.zip` : baseName);
+      setNotice('ROM 已下载到本机');
+    } catch (err: unknown) {
+      setNotice(`下载 ROM 失败: ${(err as Error).message}`);
     }
   };
 
@@ -610,14 +624,12 @@ export const WebRetroPlayer: React.FC<WebRetroPlayerProps> = ({
                 />
               </label>
               {backendOnline && release && (
-                <a
+                <button
                   className="btn-secondary"
-                  style={{ textDecoration: 'none' }}
-                  href={vitrineClient.getRomDownloadUrl(release.id, Boolean(release.companionFiles?.length))}
-                  download
+                  onClick={handleDownloadRom}
                 >
                   ⬇ 下载 ROM 到本机
-                </a>
+                </button>
               )}
             </div>
           </div>

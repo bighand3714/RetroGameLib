@@ -1,11 +1,23 @@
-import React, { useState } from 'react';
-import { vitrineClient } from '../api/vitrineClient';
+import React, { useEffect, useRef, useState } from 'react';
+import { getApiToken, vitrineClient } from '../api/vitrineClient';
+import { triggerBlobDownload } from '../utils/download';
 import { useVitrine } from '../store/VitrineContext';
+import { focusFirstInScope } from '../utils/spatialNav';
 import { WebNesPlayer } from './WebNesPlayer';
 import { RETRO_WASM_CORES, WebRetroPlayer } from './WebRetroPlayer';
 
 export const VersionModal: React.FC = () => {
   const { games, versionModal, closeVersionModal, getGameConfig, selectGameRelease } = useVitrine();
+  const panelRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!versionModal) return;
+    const raf = requestAnimationFrame(() => {
+      if (panelRef.current) focusFirstInScope(panelRef.current);
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [versionModal]);
+
   if (!versionModal) return null;
 
   const game = games.find((g) => g.id === versionModal.gameId);
@@ -13,8 +25,8 @@ export const VersionModal: React.FC = () => {
   const cfg = getGameConfig(game.id);
 
   return (
-    <div className="modal-backdrop" onClick={closeVersionModal}>
-      <div className="modal-panel" style={{ maxWidth: 540 }} onClick={(e) => e.stopPropagation()}>
+    <div className="modal-backdrop" data-nav-scope="version" onClick={closeVersionModal}>
+      <div ref={panelRef} className="modal-panel" style={{ maxWidth: 540 }} onClick={(e) => e.stopPropagation()}>
         <div className="modal-head">
           <div>
             <div style={{ fontSize: 11.5, color: 'var(--accent)', fontWeight: 700 }}>
@@ -39,6 +51,7 @@ export const VersionModal: React.FC = () => {
               return (
                 <button
                   key={r.id}
+                  data-nav-default={active ? 'true' : undefined}
                   className={`release-row ${active ? 'is-selected' : ''}`}
                   style={{ cursor: 'pointer', color: 'var(--text)', textAlign: 'left' }}
                   onClick={() => selectGameRelease(game.id, r.id, versionModal.launchAfterPick)}
@@ -71,6 +84,24 @@ export const LaunchOverlay: React.FC = () => {
     showToast,
   } = useVitrine();
   const [companionMsg, setCompanionMsg] = useState('');
+  const panelRef = useRef<HTMLDivElement>(null);
+
+  const isOverlayDialog =
+    Boolean(launchOverlay?.open) &&
+    !(
+      launchOverlay?.game &&
+      (launchOverlay.prep?.mode === 'web_fc_wasm' ||
+        ((launchOverlay.prep?.mode as string) === 'web_retro_wasm' &&
+          RETRO_WASM_CORES[launchOverlay.game.platformId]))
+    );
+
+  useEffect(() => {
+    if (!isOverlayDialog) return;
+    const raf = requestAnimationFrame(() => {
+      if (panelRef.current) focusFirstInScope(panelRef.current);
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [isOverlayDialog]);
 
   if (!launchOverlay || !launchOverlay.open) return null;
 
@@ -112,6 +143,18 @@ export const LaunchOverlay: React.FC = () => {
       ? vitrineClient.getRomDownloadUrl(activeRelease.id, Boolean(activeRelease.companionFiles?.length))
       : '';
 
+  const handleDownloadRom = async () => {
+    if (!game || !activeRelease) return;
+    const archive = Boolean(activeRelease.companionFiles?.length);
+    try {
+      const blob = await vitrineClient.downloadRomArchive(activeRelease.id, archive);
+      const baseName = activeRelease.filename || activeRelease.label || activeRelease.id;
+      triggerBlobDownload(blob, archive ? `${baseName.replace(/\.[^.]+$/, '')}.zip` : baseName);
+    } catch (err: unknown) {
+      showToast(`下载 ROM 失败: ${(err as Error).message}`);
+    }
+  };
+
   const handleTryCompanion = async () => {
     if (!game) return;
     setCompanionMsg('正在探测本机伴侣服务 http://127.0.0.1:8781 ...');
@@ -124,6 +167,7 @@ export const LaunchOverlay: React.FC = () => {
           workKey: game.id,
           releaseId: activeRelease?.id || '',
           downloadUrl,
+          authToken: getApiToken(),
         }),
       });
       if (resp.ok) {
@@ -140,8 +184,8 @@ export const LaunchOverlay: React.FC = () => {
   };
 
   return (
-    <div className="modal-backdrop" onClick={closeLaunchOverlay}>
-      <div className="modal-panel" style={{ maxWidth: 580 }} onClick={(e) => e.stopPropagation()}>
+    <div className="modal-backdrop" data-nav-scope="launch" onClick={closeLaunchOverlay}>
+      <div ref={panelRef} className="modal-panel" style={{ maxWidth: 580 }} onClick={(e) => e.stopPropagation()}>
         <div className="modal-head">
           <div>
             <div style={{ fontSize: 11.5, color: 'var(--accent)', fontWeight: 700 }}>
@@ -205,9 +249,9 @@ export const LaunchOverlay: React.FC = () => {
               </button>
             )}
             {downloadUrl && (
-              <a className="btn-secondary btn-sm" style={{ textDecoration: 'none' }} href={downloadUrl} download>
+              <button className="btn-secondary btn-sm" onClick={handleDownloadRom}>
                 ⬇ 下载 ROM ({activeRelease?.companionFiles?.length ? '多文件打包 ZIP' : '原文件'})
-              </a>
+              </button>
             )}
             {game && (
               <button
@@ -221,7 +265,7 @@ export const LaunchOverlay: React.FC = () => {
               </button>
             )}
           </div>
-          <button className="btn-primary" onClick={closeLaunchOverlay}>
+          <button data-nav-default="true" className="btn-primary" onClick={closeLaunchOverlay}>
             返回展柜
           </button>
         </div>

@@ -3,6 +3,7 @@ import { Controller, NES, type EmulatorData } from 'jsnes';
 import { unzipSync } from 'fflate';
 import type { LibraryGameItem, LibraryReleaseItem } from '@vitrine/core';
 import { vitrineClient } from '../api/vitrineClient';
+import { getActiveProfile } from '../api/authStorage';
 import { getCachedRom, putCachedRom } from '../utils/opfsCache';
 import {
   type RetroInputProfile,
@@ -125,9 +126,10 @@ export const WebNesPlayer: React.FC<WebNesPlayerProps> = ({
     hotkeyModalOpenRef.current = hotkeyModalOpen;
   }, [hotkeyModalOpen]);
 
+  const localProfileId = getActiveProfile()?.id || 'legacy';
   const getStateStorageKey = useCallback(
-    (slot = stateSlotRef.current) => `vitrine_fc_state_${game.id}_slot_${slot}`,
-    [game.id]
+    (slot = stateSlotRef.current) => `vitrine_fc_state_${localProfileId}_${game.id}_slot_${slot}`,
+    [game.id, localProfileId]
   );
 
   const stopEmulation = useCallback(() => {
@@ -567,7 +569,7 @@ export const WebNesPlayer: React.FC<WebNesPlayerProps> = ({
     const slot = stateSlotRef.current;
     try {
       let raw = localStorage.getItem(getStateStorageKey(slot));
-      if (!raw && slot === 0) {
+      if (!raw && slot === 0 && localProfileId === 'legacy') {
         raw = localStorage.getItem(`vitrine_fc_state_${game.id}`);
       }
       if (!raw) {
@@ -627,9 +629,8 @@ export const WebNesPlayer: React.FC<WebNesPlayerProps> = ({
         setStateNotice('服务端暂无此版本的云存档');
         return;
       }
-      const resp = await fetch(vitrineClient.getSaveDownloadUrl(resolved.save.save_key));
-      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-      const zBytes = new Uint8Array(await resp.arrayBuffer());
+      const archiveBlob = await vitrineClient.downloadSaveArchive(resolved.save.save_key);
+      const zBytes = new Uint8Array(await archiveBlob.arrayBuffer());
       const files = unzipSync(zBytes);
       const jsonFile = files['nes_state.json'];
       if (!jsonFile) {

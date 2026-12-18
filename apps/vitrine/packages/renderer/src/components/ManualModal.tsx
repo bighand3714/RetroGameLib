@@ -1,8 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
 import * as pdfjsLib from 'pdfjs-dist';
 import type { LibraryGameItem } from '@vitrine/core';
-import { getApiBase, getApiToken } from '../api/vitrineClient';
+import { authFetch, getApiBase } from '../api/vitrineClient';
 import { sound } from '../utils/audioEngine';
+import { type VitrineNavEventDetail, focusFirstInScope } from '../utils/spatialNav';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = new URL(
   'pdfjs-dist/build/pdf.worker.min.mjs',
@@ -18,6 +19,8 @@ interface ManualModalProps {
 export const ManualModal: React.FC<ManualModalProps> = ({ game, initialPdfUrl, onClose }) => {
   const pdfUrl = initialPdfUrl || game.media?.manual || '';
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
   const pdfDocRef = useRef<pdfjsLib.PDFDocumentProxy | null>(null);
 
   const [numPages, setNumPages] = useState(0);
@@ -45,11 +48,8 @@ export const ManualModal: React.FC<ManualModalProps> = ({ game, initialPdfUrl, o
       setLoading(true);
       setErrMsg('');
       try {
-        const token = getApiToken();
         const fullUrl = pdfUrl.startsWith('/') ? `${getApiBase()}${pdfUrl}` : pdfUrl;
-        const resp = await fetch(fullUrl, {
-          headers: token ? { Authorization: `Bearer ${token}` } : {},
-        });
+        const resp = await authFetch(fullUrl);
         if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
         const data = new Uint8Array(await resp.arrayBuffer());
         const doc = await pdfjsLib.getDocument({ data }).promise;
@@ -98,23 +98,56 @@ export const ManualModal: React.FC<ManualModalProps> = ({ game, initialPdfUrl, o
   }, [pageNum, scale, numPages]);
 
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
+    const raf = requestAnimationFrame(() => {
+      if (panelRef.current) focusFirstInScope(panelRef.current);
+    });
+    const onNav = (ev: Event) => {
+      const detail = (ev as CustomEvent<VitrineNavEventDetail>).detail;
+      if (!detail) return;
+      if (detail.kind === 'back') {
+        ev.preventDefault();
         onClose();
-      } else if (e.key === 'ArrowLeft') {
-        setPageNum((p) => Math.max(1, p - 1));
-      } else if (e.key === 'ArrowRight') {
-        setPageNum((p) => Math.min(numPages || 1, p + 1));
+        return;
+      }
+      if (detail.kind === 'shoulder') {
+        if (detail.shoulder === 'l1') {
+          ev.preventDefault();
+          sound.playPaperFlip();
+          setPageNum((p) => Math.max(1, p - 1));
+        } else if (detail.shoulder === 'r1') {
+          ev.preventDefault();
+          sound.playPaperFlip();
+          setPageNum((p) => Math.min(numPages || 1, p + 1));
+        } else if (detail.shoulder === 'l2') {
+          ev.preventDefault();
+          setScale((s) => Math.max(0.75, +(s - 0.25).toFixed(2)));
+        } else if (detail.shoulder === 'r2') {
+          ev.preventDefault();
+          setScale((s) => Math.min(2.5, +(s + 0.25).toFixed(2)));
+        }
+        return;
+      }
+      if (detail.kind === 'dir' && (detail.dir === 'down' || detail.dir === 'up') && bodyRef.current) {
+        if (detail.dir === 'down' && bodyRef.current.scrollTop + bodyRef.current.clientHeight < bodyRef.current.scrollHeight - 4) {
+          ev.preventDefault();
+          bodyRef.current.scrollTop += 140;
+        } else if (detail.dir === 'up' && bodyRef.current.scrollTop > 4) {
+          ev.preventDefault();
+          bodyRef.current.scrollTop -= 140;
+        }
       }
     };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    window.addEventListener('vitrine:nav', onNav);
+    return () => {
+      cancelAnimationFrame(raf);
+      window.removeEventListener('vitrine:nav', onNav);
+    };
   }, [numPages, onClose]);
 
   return (
-    <div className="modal-backdrop" onClick={onClose}>
+    <div className="modal-backdrop" data-nav-scope="manual" onClick={onClose}>
       <div
+        ref={panelRef}
         className="modal-panel"
         style={{ maxWidth: 960, height: '88dvh' }}
         onClick={(e) => e.stopPropagation()}
@@ -173,6 +206,7 @@ export const ManualModal: React.FC<ManualModalProps> = ({ game, initialPdfUrl, o
         </div>
 
         <div
+          ref={bodyRef}
           className="modal-body"
           style={{
             flex: 1,

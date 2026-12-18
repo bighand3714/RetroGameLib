@@ -2,11 +2,22 @@ import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 're
 import type { LibraryGameItem, LibraryGridDensity } from '@vitrine/core';
 import { vitrineClient } from '../api/vitrineClient';
 import { useVitrine } from '../store/VitrineContext';
+import { sound } from '../utils/audioEngine';
 import { makeFallbackCover, makeFallbackFanart } from '../utils/coverArt';
+import {
+  type VitrineNavEventDetail,
+  clearNavFocus,
+  focusFirstInScope,
+  getCurrentNavFocus,
+  getTopNavScope,
+  moveSpatialFocus,
+  setNavFocus,
+} from '../utils/spatialNav';
 import { Showcase3D } from './Showcase3D';
 import { MarqueeTitle } from './MarqueeTitle';
 import { SyncBadge } from './SyncBadge';
 import { RETRO_WASM_CORES } from './WebRetroPlayer';
+import { triggerBlobDownload } from '../utils/download';
 
 const ALPHABET_KEYS = ['#', ...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('')];
 
@@ -59,11 +70,24 @@ export const LibraryView: React.FC = () => {
     removeLocalCopy,
     scrapeGame,
     refreshAll,
+    showToast,
   } = useVitrine();
 
   const [bindFilter, setBindFilter] = useState<'all' | 'bound' | 'unbound'>('all');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc');
   const [activeLetter, setActiveLetter] = useState<string>('');
+
+  const handleDownloadRom = async (rel: LibraryGameItem['releases'][number]) => {
+    const archive = Boolean(rel.companionFiles?.length);
+    try {
+      showToast('正在准备 ROM 下载...');
+      const blob = await vitrineClient.downloadRomArchive(rel.id, archive);
+      const baseName = rel.filename || rel.label || rel.id;
+      triggerBlobDownload(blob, archive ? `${baseName.replace(/\.[^.]+$/, '')}.zip` : baseName);
+    } catch (err: unknown) {
+      showToast(`下载 ROM 失败: ${(err as Error).message}`);
+    }
+  };
   const [searchQuery, setSearchQuery] = useState('');
   const [showEmptyPlatforms, setShowEmptyPlatforms] = useState(false);
   const [platformDropdownOpen, setPlatformDropdownOpen] = useState(false);
@@ -80,6 +104,12 @@ export const LibraryView: React.FC = () => {
   const stageRef = useRef<HTMLDivElement>(null);
   const platStripRef = useRef<HTMLDivElement>(null);
   const dropdownWrapRef = useRef<HTMLDivElement>(null);
+  const dropdownMenuRef = useRef<HTMLDivElement>(null);
+  const dropdownBtnRef = useRef<HTMLButtonElement>(null);
+  const subbarRef = useRef<HTMLDivElement>(null);
+  const previewPaneRef = useRef<HTMLDivElement>(null);
+  const alphaBarListRef = useRef<HTMLDivElement>(null);
+  const alphaBarGridRef = useRef<HTMLDivElement>(null);
 
   const viewMode = frontendState.global.libraryViewMode || 'list';
   const gridDensity: LibraryGridDensity = frontendState.global.libraryGridDensity || 'medium';
@@ -296,6 +326,320 @@ export const LibraryView: React.FC = () => {
     setPlatformDropdownOpen(false);
   };
 
+  // 打开平台下拉菜单时聚焦首个项
+  useEffect(() => {
+    if (platformDropdownOpen && dropdownMenuRef.current) {
+      const raf = requestAnimationFrame(() => {
+        if (dropdownMenuRef.current) focusFirstInScope(dropdownMenuRef.current);
+      });
+      return () => cancelAnimationFrame(raf);
+    }
+    return undefined;
+  }, [platformDropdownOpen]);
+
+  // 切换平台或筛选列表变化时，若当前选中游戏不在当前平台内，则自动聚焦当前列表首项
+  useEffect(() => {
+    if (platformGames.length > 0 && !platformGames.some((g) => g.id === selectedGameId)) {
+      setSelectedGameId(platformGames[0].id);
+    }
+  }, [platformGames, selectedGameId, setSelectedGameId]);
+
+  // 游戏库全键盘与手柄交互：平台切换、列表/图块网格导航、字母栏、右侧舞台操作、视图模式切换
+  useEffect(() => {
+    const onNav = (ev: Event) => {
+      const detail = (ev as CustomEvent<VitrineNavEventDetail>).detail;
+      if (!detail) return;
+
+      if (platformDropdownOpen) {
+        if (detail.kind === 'back') {
+          ev.preventDefault();
+          setPlatformDropdownOpen(false);
+          if (dropdownBtnRef.current) setNavFocus(dropdownBtnRef.current, { playSound: false });
+        }
+        return;
+      }
+
+      if (getTopNavScope()) return;
+
+      // R1/R2 或 [ / ] 快速切换上下平台
+      if (detail.kind === 'shoulder' && (detail.shoulder === 'r1' || detail.shoulder === 'r2')) {
+        if (visiblePlatforms.length > 1) {
+          ev.preventDefault();
+          const curPIdx = Math.max(
+            0,
+            visiblePlatforms.findIndex((p) => p.id === activePlatformId)
+          );
+          const delta = detail.shoulder === 'r1' ? 1 : -1;
+          const nextP = visiblePlatforms[(curPIdx + delta + visiblePlatforms.length) % visiblePlatforms.length];
+          if (nextP) {
+            sound.playSelect();
+            setSelectedPlatformId(nextP.id);
+            setActiveLetter('');
+          }
+        }
+        return;
+      }
+
+      // M / 手柄 X 快速切换 列表式 ↔ 图块式
+      if (detail.kind === 'more') {
+        ev.preventDefault();
+        sound.playSelect();
+        clearNavFocus();
+        updateGlobalSettings({ libraryViewMode: viewMode === 'list' ? 'grid' : 'list' });
+        return;
+      }
+
+      // V / R3 切换右侧演示视频 / Miximages
+      if (detail.kind === 'video' && viewMode === 'list' && previewGame) {
+        ev.preventDefault();
+        sound.playSelect();
+        if (previewGame.media?.video) {
+          setStageMode((m) => (m === 'video' ? 'miximage' : 'video'));
+        } else {
+          setStageMode((m) => (m === '3d' ? 'miximage' : '3d'));
+        }
+        return;
+      }
+
+      const cur = getCurrentNavFocus();
+      const inTopNav = Boolean(cur?.closest('.top-nav'));
+      const inPlatBar = Boolean(cur?.closest('.library-platform-bar'));
+      const inSubbar = Boolean(cur && subbarRef.current?.contains(cur));
+      const inAlpha = Boolean(cur?.closest('.artbook-alpha-bar'));
+      const inPreview = Boolean(cur && previewPaneRef.current?.contains(cur));
+
+      const activeAlphaBar = viewMode === 'grid' ? alphaBarGridRef.current : alphaBarListRef.current;
+
+      const focusActiveAlpha = () => {
+        if (!activeAlphaBar) return false;
+        const target =
+          activeAlphaBar.querySelector<HTMLElement>('.artbook-alpha-btn.is-active') ||
+          activeAlphaBar.querySelector<HTMLElement>('button:not(:disabled)');
+        if (target) {
+          setNavFocus(target);
+          return true;
+        }
+        return false;
+      };
+
+      const returnToItems = (indexOverride?: number) => {
+        clearNavFocus();
+        const itemContainer = viewMode === 'grid' ? gridRef.current : listRef.current;
+        if (!itemContainer) return;
+        const targetId =
+          typeof indexOverride === 'number'
+            ? platformGames[Math.max(0, Math.min(platformGames.length - 1, indexOverride))]?.id
+            : previewGame?.id || platformGames[0]?.id;
+        if (targetId) {
+          setSelectedGameId(targetId);
+          const itemEl = itemContainer.querySelector<HTMLElement>(`[data-game-id="${CSS.escape(targetId)}"]`);
+          itemEl?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+        }
+      };
+
+      if (detail.kind === 'back') {
+        if (inAlpha || inPreview || inSubbar || inPlatBar || inTopNav) {
+          ev.preventDefault();
+          returnToItems();
+        }
+        return;
+      }
+
+      if (detail.kind === 'dir' && detail.dir) {
+        if (inTopNav) {
+          if (detail.dir === 'down') {
+            ev.preventDefault();
+            const firstPlat =
+              platStripRef.current?.querySelector<HTMLElement>('.lib-plat-tab.is-active') ||
+              dropdownBtnRef.current;
+            if (firstPlat) setNavFocus(firstPlat);
+          }
+          return;
+        }
+
+        if (inPlatBar) {
+          if (detail.dir === 'down') {
+            ev.preventDefault();
+            const firstSub = subbarRef.current?.querySelector<HTMLElement>('button, input');
+            if (firstSub) setNavFocus(firstSub);
+          } else {
+            const moved = moveSpatialFocus(detail.dir);
+            if (moved) ev.preventDefault();
+          }
+          return;
+        }
+
+        if (inSubbar) {
+          if (detail.dir === 'down' && platformGames.length > 0) {
+            ev.preventDefault();
+            returnToItems();
+          } else if (detail.dir === 'up') {
+            ev.preventDefault();
+            const platBtn =
+              platStripRef.current?.querySelector<HTMLElement>('.lib-plat-tab.is-active') ||
+              dropdownBtnRef.current;
+            if (platBtn) setNavFocus(platBtn);
+          } else {
+            const moved = moveSpatialFocus(detail.dir);
+            if (moved) ev.preventDefault();
+          }
+          return;
+        }
+
+        if (inAlpha) {
+          if (detail.dir === 'right') {
+            ev.preventDefault();
+            returnToItems();
+          } else if (detail.dir === 'up' || detail.dir === 'down') {
+            ev.preventDefault();
+            moveSpatialFocus(detail.dir, activeAlphaBar);
+          }
+          return;
+        }
+
+        if (inPreview && previewPaneRef.current) {
+          if (detail.dir === 'left') {
+            const movedLeft = moveSpatialFocus('left', previewPaneRef.current);
+            if (!movedLeft) {
+              ev.preventDefault();
+              returnToItems();
+            } else {
+              ev.preventDefault();
+            }
+          } else if (detail.dir === 'up') {
+            const movedUp = moveSpatialFocus('up', previewPaneRef.current);
+            if (!movedUp) {
+              ev.preventDefault();
+              const modeBtn = subbarRef.current?.querySelector<HTMLElement>('.lib-mode-tab');
+              if (modeBtn) setNavFocus(modeBtn);
+            } else {
+              ev.preventDefault();
+            }
+          } else {
+            const moved = moveSpatialFocus(detail.dir, previewPaneRef.current);
+            if (moved) ev.preventDefault();
+          }
+          return;
+        }
+
+        // 当前位于主列表 / 主图块区域
+        if (platformGames.length === 0) {
+          if (detail.dir === 'up') {
+            ev.preventDefault();
+            const firstSub = subbarRef.current?.querySelector<HTMLElement>('button, input');
+            if (firstSub) setNavFocus(firstSub);
+          }
+          return;
+        }
+
+        const curIdx = Math.max(
+          0,
+          platformGames.findIndex((g) => g.id === (previewGame?.id || selectedGameId))
+        );
+
+        if (viewMode === 'list') {
+          if (detail.dir === 'up') {
+            ev.preventDefault();
+            if (curIdx > 0) {
+              sound.playSelect();
+              returnToItems(curIdx - 1);
+            } else {
+              const firstSub = subbarRef.current?.querySelector<HTMLElement>('button, input');
+              if (firstSub) setNavFocus(firstSub);
+            }
+            return;
+          }
+          if (detail.dir === 'down') {
+            ev.preventDefault();
+            if (curIdx < platformGames.length - 1) {
+              sound.playSelect();
+              returnToItems(curIdx + 1);
+            }
+            return;
+          }
+          if (detail.dir === 'left') {
+            ev.preventDefault();
+            focusActiveAlpha();
+            return;
+          }
+          if (detail.dir === 'right' && previewPaneRef.current) {
+            ev.preventDefault();
+            const primaryAction =
+              previewPaneRef.current.querySelector<HTMLElement>('.artbook-meta-actions button') ||
+              previewPaneRef.current.querySelector<HTMLElement>('button, a[href]');
+            if (primaryAction) setNavFocus(primaryAction);
+            return;
+          }
+        } else {
+          // 图块式 2D 网格
+          const cols = Math.max(1, gridCols);
+          if (detail.dir === 'left') {
+            ev.preventDefault();
+            if (curIdx % cols === 0) {
+              focusActiveAlpha();
+            } else {
+              sound.playSelect();
+              returnToItems(curIdx - 1);
+            }
+            return;
+          }
+          if (detail.dir === 'right') {
+            ev.preventDefault();
+            if (curIdx < platformGames.length - 1) {
+              sound.playSelect();
+              returnToItems(curIdx + 1);
+            }
+            return;
+          }
+          if (detail.dir === 'up') {
+            ev.preventDefault();
+            if (curIdx < cols) {
+              const firstSub = subbarRef.current?.querySelector<HTMLElement>('button, input');
+              if (firstSub) setNavFocus(firstSub);
+            } else {
+              sound.playSelect();
+              returnToItems(curIdx - cols);
+            }
+            return;
+          }
+          if (detail.dir === 'down') {
+            ev.preventDefault();
+            const nextIdx = Math.min(platformGames.length - 1, curIdx + cols);
+            if (nextIdx !== curIdx) {
+              sound.playSelect();
+              returnToItems(nextIdx);
+            }
+            return;
+          }
+        }
+        return;
+      }
+
+      if (detail.kind === 'confirm') {
+        if (!inTopNav && !inPlatBar && !inSubbar && !inAlpha && !inPreview && previewGame) {
+          ev.preventDefault();
+          launchGame(previewGame.id);
+        }
+      }
+    };
+
+    window.addEventListener('vitrine:nav', onNav);
+    return () => window.removeEventListener('vitrine:nav', onNav);
+  }, [
+    platformDropdownOpen,
+    visiblePlatforms,
+    activePlatformId,
+    setSelectedPlatformId,
+    viewMode,
+    updateGlobalSettings,
+    previewGame,
+    platformGames,
+    selectedGameId,
+    setSelectedGameId,
+    gridCols,
+    launchGame,
+  ]);
+
   const previewVisual =
     previewGame?.media?.miximage ||
     previewGame?.media?.cover ||
@@ -316,6 +660,7 @@ export const LibraryView: React.FC = () => {
       <div className="library-platform-bar">
         <div className="lib-plat-dropdown-wrap" ref={dropdownWrapRef}>
           <button
+            ref={dropdownBtnRef}
             type="button"
             className={`lib-plat-dropdown-btn ${platformDropdownOpen ? 'is-open' : ''}`}
             onClick={() => setPlatformDropdownOpen((v) => !v)}
@@ -328,7 +673,7 @@ export const LibraryView: React.FC = () => {
           </button>
 
           {platformDropdownOpen && (
-            <div className="lib-plat-dropdown-menu" role="menu">
+            <div ref={dropdownMenuRef} className="lib-plat-dropdown-menu" role="menu" data-nav-scope="popover">
               <div className="lib-plat-dropdown-head">
                 <span>选择游戏平台 ({visiblePlatforms.length})</span>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
@@ -430,7 +775,7 @@ export const LibraryView: React.FC = () => {
 
       {/* 下方游戏工作区外壳：单行筛选栏 + 右侧融合式 列表/图块 切换标签 */}
       <div className="library-workspace">
-        <div className="library-subbar">
+        <div className="library-subbar" ref={subbarRef}>
           <div className="library-subbar-left">
             <span className="library-subbar-title">
               {currentPlatform?.name || activePlatformId} ({platformGames.length})
@@ -495,7 +840,7 @@ export const LibraryView: React.FC = () => {
         {viewMode === 'list' ? (
           <div className="artbook-split">
             <div className="artbook-list-body">
-              <div className="artbook-alpha-bar" aria-label="排序与按字母快速跳转">
+              <div className="artbook-alpha-bar" ref={alphaBarListRef} aria-label="排序与按字母快速跳转">
                 <button
                   type="button"
                   className="artbook-alpha-btn is-dir"
@@ -535,9 +880,11 @@ export const LibraryView: React.FC = () => {
                   return (
                     <div
                       key={g.id}
+                      data-game-id={g.id}
                       data-letter={lt}
                       className={`artbook-row ${active ? 'is-active' : ''}`}
                       onClick={() => {
+                        clearNavFocus();
                         setActiveLetter(lt);
                         setSelectedGameId(g.id);
                       }}
@@ -566,7 +913,7 @@ export const LibraryView: React.FC = () => {
             </div>
 
             {previewGame && previewEff ? (
-              <div className="artbook-preview">
+              <div className="artbook-preview" ref={previewPaneRef}>
                 {previewFanartBg && (
                   <div
                     className="artbook-preview-fanart"
@@ -682,17 +1029,12 @@ export const LibraryView: React.FC = () => {
                         </button>
                       )}
                       {backendOnline && previewGame.releases[0] && (
-                        <a
+                        <button
                           className="btn-ghost btn-sm"
-                          style={{ textDecoration: 'none' }}
-                          href={vitrineClient.getRomDownloadUrl(
-                            previewGame.releases[0].id,
-                            Boolean(previewGame.releases[0].companionFiles?.length)
-                          )}
-                          download
+                          onClick={() => handleDownloadRom(previewGame.releases[0])}
                         >
                           ⬇ ROM
-                        </a>
+                        </button>
                       )}
                     </div>
                   </div>
@@ -728,7 +1070,7 @@ export const LibraryView: React.FC = () => {
         ) : (
           /* 2. 图块式（左侧竖向字母栏 + 封面比例自适应网格，无右侧大片留白） */
           <div className="library-grid-body">
-            <div className="artbook-alpha-bar" aria-label="排序与按字母快速跳转">
+            <div className="artbook-alpha-bar" ref={alphaBarGridRef} aria-label="排序与按字母快速跳转">
               <button
                 type="button"
                 className="artbook-alpha-btn is-dir"
@@ -780,9 +1122,11 @@ export const LibraryView: React.FC = () => {
                     return (
                       <div
                         key={g.id}
+                        data-game-id={g.id}
                         data-letter={lt}
                         className={`lib-grid-card ${focused ? 'is-active' : ''}`}
                         onClick={() => {
+                          clearNavFocus();
                           setActiveLetter(lt);
                           setSelectedGameId(g.id);
                           openGameDetail(g.id, 'library-list');

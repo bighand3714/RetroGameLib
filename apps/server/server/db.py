@@ -430,6 +430,21 @@ class LibraryDB:
             row = conn.execute("SELECT * FROM saves_index WHERE save_key = ?", (save_key,)).fetchone()
         return dict(row) if row else None
 
+    def list_save_records(self) -> List[Dict[str, Any]]:
+        """返回全部旧全局存档记录（仅用于一次性迁移到账户作用域）。"""
+        with self._lock, self._connect() as conn:
+            rows = conn.execute("SELECT * FROM saves_index ORDER BY updated_at ASC, save_key ASC").fetchall()
+        return [dict(row) for row in rows]
+
+    def list_legacy_playtime(self) -> List[Dict[str, Any]]:
+        """返回旧全局游玩时间统计（仅用于迁移给首个 owner）。"""
+        with self._lock, self._connect() as conn:
+            rows = conn.execute(
+                "SELECT work_key, play_seconds, last_played_at FROM works WHERE play_seconds > 0 "
+                "ORDER BY last_played_at ASC"
+            ).fetchall()
+        return [dict(row) for row in rows]
+
     def update_work_display(
         self,
         work_key: str,

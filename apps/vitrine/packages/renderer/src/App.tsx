@@ -9,10 +9,26 @@ import { GameDetailView } from './components/GameDetailView';
 import { GameMenuModal } from './components/GameMenuModal';
 import { SettingsModal } from './components/SettingsModal';
 import { LaunchOverlay, TaskTray, VersionModal } from './components/VersionAndLaunchModals';
+import { ConfirmModal } from './components/ConfirmModal';
 import { DualScreenView } from './components/DualScreenView';
+import { useAuth } from './store/authContext';
+import { RETRO_WASM_CORES } from './components/WebRetroPlayer';
 import { makeFallbackFanart } from './utils/coverArt';
 import { sound } from './utils/audioEngine';
 import { INPUT_HINTS, useInputModality, useInputModalityDetector } from './utils/inputModality';
+import {
+  type NavDir,
+  type NavSource,
+  activateNavElement,
+  clearNavFocus,
+  dispatchVitrineNav,
+  focusFirstInScope,
+  getCurrentNavFocus,
+  getTopNavScope,
+  moveSpatialFocus,
+  scrollActiveContainerWithStick,
+  setNavFocus,
+} from './utils/spatialNav';
 import {
   DualScreenBus,
   DualScreenRole,
@@ -140,6 +156,7 @@ const BackdropVideo: React.FC<BackdropVideoProps> = ({ videoUrl, playNonce, onPa
 };
 
 const VitrineShell: React.FC = () => {
+  const { activeProfile, openSwitcher } = useAuth();
   const {
     loading,
     backendOnline,
@@ -163,6 +180,7 @@ const VitrineShell: React.FC = () => {
     versionModal,
     gameMenu,
     settingsModal,
+    confirmState,
     launchOverlay,
     launcherVideoStatus,
     setLauncherVideoStatus,
@@ -170,6 +188,7 @@ const VitrineShell: React.FC = () => {
     closeVersionModal,
     closeGameMenu,
     closeSettings,
+    resolveConfirm,
     closeLaunchOverlay,
   } = useVitrine();
 
@@ -190,6 +209,24 @@ const VitrineShell: React.FC = () => {
   >([]);
   const busRef = useRef<DualScreenBus | null>(null);
   const autoAttachedRef = useRef<boolean>(false);
+  const searchModalRef = useRef<HTMLDivElement>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+
+  const isEmulatorPlaying = Boolean(
+    launchOverlay?.open &&
+      launchOverlay.game &&
+      (launchOverlay.prep?.mode === 'web_fc_wasm' ||
+        ((launchOverlay.prep?.mode as string) === 'web_retro_wasm' &&
+          RETRO_WASM_CORES[launchOverlay.game.platformId]))
+  );
+
+  const handleOpenAccountSwitcher = () => {
+    if (isEmulatorPlaying || launchOverlay?.open) {
+      showToast('请先退出正在运行的游戏，再切换用户');
+      return;
+    }
+    openSwitcher();
+  };
 
   // 全局搜索防抖（在线走 /api/v2/search，离线走本地内存检索）
   useEffect(() => {
@@ -376,6 +413,27 @@ const VitrineShell: React.FC = () => {
     }
   }, [selectedGameId]);
 
+  // 路由、启动页页签切换时清理残余方向焦点；鼠标点击时让位给指针体验
+  useEffect(() => {
+    clearNavFocus();
+  }, [route, launcherTab]);
+
+  useEffect(() => {
+    const onPointerDown = () => clearNavFocus();
+    window.addEventListener('pointerdown', onPointerDown, true);
+    return () => window.removeEventListener('pointerdown', onPointerDown, true);
+  }, []);
+
+  useEffect(() => {
+    if (!searchOpen) return;
+    const raf = requestAnimationFrame(() => {
+      if (searchInputRef.current) {
+        setNavFocus(searchInputRef.current, { playSound: false });
+      }
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [searchOpen]);
+
   const stepFocus = useCallback(
     (delta: 1 | -1) => {
       const ids: string[] =
@@ -398,11 +456,135 @@ const VitrineShell: React.FC = () => {
     [route, visibleLauncherGames, games, selectedGameId, setSelectedGameId]
   );
 
-  // 键盘映射（含 F10 双屏切换）
+  const handleBackAction = useCallback(
+    (source: NavSource) => {
+      if (dispatchVitrineNav({ kind: 'back', source })) return;
+      if (confirmState) return resolveConfirm(false);
+      if (searchOpen) return setSearchOpen(false);
+      if (launchOverlay?.open) return closeLaunchOverlay();
+      if (gameMenu) return closeGameMenu();
+      if (versionModal) return closeVersionModal();
+      if (settingsModal.open) return closeSettings();
+      if (dualRole !== 'single') return exitDualScreen();
+      if (getCurrentNavFocus()?.closest('.top-nav')) {
+        clearNavFocus();
+        return;
+      }
+      if (route === 'game-detail') return setRoute(detailBackRoute || 'launcher');
+      if (route === 'launcher-all' || route === 'library-list' || route === 'library-platforms') {
+        return setRoute('launcher');
+      }
+    },
+    [
+      confirmState,
+      resolveConfirm,
+      searchOpen,
+      launchOverlay,
+      closeLaunchOverlay,
+      gameMenu,
+      closeGameMenu,
+      versionModal,
+      closeVersionModal,
+      settingsModal.open,
+      closeSettings,
+      dualRole,
+      exitDualScreen,
+      route,
+      detailBackRoute,
+      setRoute,
+    ]
+  );
+
+  const handleDirAction = useCallback(
+    (dir: NavDir, source: NavSource) => {
+      if (dispatchVitrineNav({ kind: 'dir', dir, source })) return;
+      const scope = getTopNavScope();
+      if (
+        !scope &&
+        dualRole === 'single' &&
+        route === 'launcher' &&
+        launcherTab === 'games' &&
+        visibleLauncherGames.length > 0 &&
+        (dir === 'left' || dir === 'right') &&
+        !getCurrentNavFocus()
+      ) {
+        stepFocus(dir === 'right' ? 1 : -1);
+        return;
+      }
+      moveSpatialFocus(dir, scope?.el || null);
+    },
+    [dualRole, route, launcherTab, visibleLauncherGames.length, stepFocus]
+  );
+
+  const handleConfirmAction = useCallback(
+    (source: NavSource) => {
+      if (dispatchVitrineNav({ kind: 'confirm', source })) return;
+      const scope = getTopNavScope();
+      const cur = getCurrentNavFocus(scope?.el || null);
+      if (cur) {
+        activateNavElement(cur, source);
+        return;
+      }
+      if (scope?.el) {
+        const first = focusFirstInScope(scope.el);
+        if (first) activateNavElement(first, source);
+        return;
+      }
+      if (dualRole === 'single' && route === 'launcher' && launcherTab === 'games' && selectedGameId) {
+        if (selectedGameId === LAUNCHER_ALL_ID) {
+          setRoute('launcher-all');
+        } else {
+          launchGame(selectedGameId);
+        }
+      }
+    },
+    [dualRole, route, launcherTab, selectedGameId, setRoute, launchGame]
+  );
+
+  const handleShoulderAction = useCallback(
+    (shoulder: 'l1' | 'r1' | 'l2' | 'r2', source: NavSource) => {
+      if (dispatchVitrineNav({ kind: 'shoulder', shoulder, source })) return;
+      if (getTopNavScope() || dualRole !== 'single') return;
+      if (shoulder === 'l1') {
+        if (route === 'launcher') {
+          setLauncherTab(launcherTab === 'games' ? 'apps' : 'games');
+        } else {
+          setRoute('launcher');
+        }
+      } else if (shoulder === 'l2') {
+        setRoute(route === 'launcher' || route === 'launcher-all' ? 'library-list' : 'launcher');
+      }
+    },
+    [dualRole, route, launcherTab, setLauncherTab, setRoute]
+  );
+
+  const handleContextualAction = useCallback(
+    (kind: 'more' | 'detail' | 'menu' | 'video', source: NavSource) => {
+      if (dispatchVitrineNav({ kind, source })) return;
+      if (getTopNavScope() || dualRole !== 'single') return;
+      if (!selectedGameId || selectedGameId === LAUNCHER_ALL_ID) return;
+      if (kind === 'menu') {
+        openGameMenu(selectedGameId, 'menu');
+      } else if (kind === 'detail' && route !== 'game-detail') {
+        openGameDetail(selectedGameId, route);
+      }
+    },
+    [dualRole, selectedGameId, route, openGameMenu, openGameDetail]
+  );
+
+  // 全场景键盘映射（支持全界面 4 向焦点移动、确认、返回、搜素、设置、页签与双屏切换）
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (isEmulatorPlaying) return;
+
       const target = e.target as HTMLElement | null;
-      if (target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)) return;
+      const tagName = target?.tagName || '';
+      const isTextInput =
+        tagName === 'TEXTAREA' ||
+        (tagName === 'INPUT' &&
+          !['checkbox', 'radio', 'button', 'submit', 'color', 'file'].includes(
+            (target as HTMLInputElement).type
+          ));
 
       if (e.key === 'F10') {
         e.preventDefault();
@@ -415,194 +597,239 @@ const VitrineShell: React.FC = () => {
         return;
       }
 
-      if (e.key === 'Escape' || e.key === 'Backspace') {
-        if (searchOpen) return setSearchOpen(false);
-        if (launchOverlay?.open) return closeLaunchOverlay();
-        if (gameMenu) return closeGameMenu();
-        if (versionModal) return closeVersionModal();
-        if (settingsModal.open) return closeSettings();
-        if (dualRole === 'simulated') return setDualRole('single');
-        if (route === 'game-detail') return setRoute(detailBackRoute || 'launcher');
-        if (route === 'launcher-all') return setRoute('launcher');
-        if (route === 'library-list' || route === 'library-platforms') return setRoute('launcher');
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        handleBackAction('keyboard');
         return;
       }
 
-      if (e.key === '/' && !launchOverlay?.open && !gameMenu && !versionModal && !settingsModal.open) {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k' && !confirmState) {
+        e.preventDefault();
+        setSearchOpen((v) => !v);
+        return;
+      }
+
+      if (isTextInput) {
+        if (searchOpen && searchModalRef.current && e.key === 'ArrowDown') {
+          e.preventDefault();
+          moveSpatialFocus('down', searchModalRef.current, target);
+        } else if (searchOpen && e.key === 'Enter' && searchHits.length > 0 && target === searchInputRef.current) {
+          e.preventDefault();
+          setSearchOpen(false);
+          openGameDetail(searchHits[0].id, route);
+        }
+        return;
+      }
+
+      if (tagName === 'SELECT') {
+        if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+          e.preventDefault();
+          handleDirAction(e.key === 'ArrowLeft' ? 'left' : 'right', 'keyboard');
+        }
+        return;
+      }
+
+      if (e.key === 'Backspace') {
+        e.preventDefault();
+        handleBackAction('keyboard');
+        return;
+      }
+
+      if (e.key === 'ArrowUp' || e.key === 'ArrowDown' || e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+        e.preventDefault();
+        const dir: NavDir =
+          e.key === 'ArrowUp'
+            ? 'up'
+            : e.key === 'ArrowDown'
+              ? 'down'
+              : e.key === 'ArrowLeft'
+                ? 'left'
+                : 'right';
+        handleDirAction(dir, 'keyboard');
+        return;
+      }
+
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        handleConfirmAction('keyboard');
+        return;
+      }
+
+      if (e.key === '/' && !confirmState && !launchOverlay?.open && !gameMenu && !versionModal && !settingsModal.open) {
         e.preventDefault();
         setSearchOpen(true);
         return;
       }
 
-      if (dualRole !== 'single' || searchOpen || launchOverlay?.open || gameMenu || versionModal || settingsModal.open) return;
+      if ((e.key === 'F2' || e.key === ',') && !confirmState && !launchOverlay?.open) {
+        e.preventDefault();
+        if (!settingsModal.open) openSettings('global');
+        return;
+      }
+
+      if (e.key === '[' || e.key === ']') {
+        e.preventDefault();
+        const scope = getTopNavScope();
+        const isModalOrSubTab = Boolean(scope || dualRole !== 'single' || route === 'game-detail');
+        handleShoulderAction(e.key === ']' ? 'r1' : isModalOrSubTab ? 'l1' : 'r2', 'keyboard');
+        return;
+      }
+
+      if (getTopNavScope()) {
+        if (e.key === 'm' || e.key === 'M') {
+          handleContextualAction('more', 'keyboard');
+        }
+        return;
+      }
 
       if (!e.repeat && e.key === '1') {
         e.preventDefault();
-        // 启动页内切换游戏 / 应用；从游戏库或详情页按下时只返回启动页并保留当前页签
-        if (route === 'launcher') {
-          setLauncherTab(launcherTab === 'games' ? 'apps' : 'games');
-        } else {
-          setRoute('launcher');
-        }
+        handleShoulderAction('l1', 'keyboard');
         return;
       }
 
       if (!e.repeat && e.key === '2') {
         e.preventDefault();
-        setRoute(route === 'launcher' || route === 'launcher-all' ? 'library-list' : 'launcher');
+        handleShoulderAction('l2', 'keyboard');
         return;
       }
 
       if (e.key === 'p' || e.key === 'P' || e.key === '+' || e.key === '=') {
-        if (selectedGameId && selectedGameId !== LAUNCHER_ALL_ID) {
-          e.preventDefault();
-          openGameMenu(selectedGameId, 'menu');
-        }
+        e.preventDefault();
+        handleContextualAction('menu', 'keyboard');
         return;
       }
 
       if (e.key === 'i' || e.key === 'I' || e.key === 'y' || e.key === 'Y') {
-        if (selectedGameId && selectedGameId !== LAUNCHER_ALL_ID && route !== 'game-detail') {
-          e.preventDefault();
-          openGameDetail(selectedGameId);
-        }
+        e.preventDefault();
+        handleContextualAction('detail', 'keyboard');
         return;
       }
 
-      if (route === 'launcher' && launcherTab === 'games' && visibleLauncherGames.length > 0) {
-        if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
-          e.preventDefault();
-          stepFocus(e.key === 'ArrowRight' ? 1 : -1);
-          return;
-        }
-        if (e.key === 'Enter' && selectedGameId) {
-          e.preventDefault();
-          if (selectedGameId === LAUNCHER_ALL_ID) {
-            setRoute('launcher-all');
-          } else {
-            launchGame(selectedGameId);
-          }
-        }
+      if (e.key === 'm' || e.key === 'M' || e.key === '.') {
+        e.preventDefault();
+        handleContextualAction('more', 'keyboard');
+        return;
+      }
+
+      if (e.key === 'v' || e.key === 'V') {
+        e.preventDefault();
+        handleContextualAction('video', 'keyboard');
       }
     };
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
+    isEmulatorPlaying,
     dualRole,
     route,
-    launcherTab,
-    visibleLauncherGames,
-    selectedGameId,
-    detailBackRoute,
+    confirmState,
     searchOpen,
+    searchHits,
     launchOverlay,
     gameMenu,
     versionModal,
     settingsModal.open,
-    setRoute,
-    setLauncherTab,
-    stepFocus,
-    openGameMenu,
+    handleBackAction,
+    handleDirAction,
+    handleConfirmAction,
+    handleShoulderAction,
+    handleContextualAction,
     openGameDetail,
-    launchGame,
-    closeLaunchOverlay,
-    closeGameMenu,
-    closeVersionModal,
-    closeSettings,
+    openSettings,
     enterDualScreen,
     exitDualScreen,
   ]);
 
-  // Gamepad API 轮询（支持十字键 + 左摇杆 + 长按连发加速，对齐 PS5/PS4 横向丝滑移动）
+  // 全场景 Gamepad API 轮询（4 向十字键 + 左摇杆连发加速 + 右摇杆滚动 + 全功能键映射）
   useEffect(() => {
-    let holdDir: -1 | 0 | 1 = 0;
+    let holdDir: NavDir | null = null;
     let holdStartAt = 0;
     let lastRepeatAt = 0;
     let raf = 0;
-    const poll = () => {
-      const pads = navigator.getGamepads ? navigator.getGamepads() : [];
-      const pad = pads && pads[0];
-      if (pad) {
-        const pressed = pad.buttons.map((b) => b.pressed);
-        const lastBtns = gamepadButtonsRef.current;
-        const edge = (idx: number) => pressed[idx] && !lastBtns[idx];
-        const axisX = pad.axes?.[0] ?? 0;
-        const hatX = pad.axes?.[6] ?? 0;
-        const dirRight = pressed[15] || axisX > 0.55 || hatX > 0.55;
-        const dirLeft = pressed[14] || axisX < -0.55 || hatX < -0.55;
-        const curDir: -1 | 0 | 1 = dirRight && !dirLeft ? 1 : dirLeft && !dirRight ? -1 : 0;
 
-        if (dualRole === 'single' && !launchOverlay?.open && !gameMenu && !versionModal && !settingsModal.open) {
-          if (edge(4)) {
-            // 在启动页内切换游戏 / 应用；从游戏库或详情页返回时保留当前页签
-            if (route === 'launcher') {
-              setLauncherTab(launcherTab === 'games' ? 'apps' : 'games');
-            } else {
-              setRoute('launcher');
-            }
+    const poll = () => {
+      if (!isEmulatorPlaying) {
+        const pads = navigator.getGamepads ? navigator.getGamepads() : [];
+        const pad = Array.from(pads || []).find((p): p is Gamepad => Boolean(p && p.connected));
+        if (pad) {
+          const pressed = pad.buttons.map((b) => b.pressed || b.value > 0.55);
+          const lastBtns = gamepadButtonsRef.current;
+          const edge = (idx: number) => pressed[idx] && !lastBtns[idx];
+
+          const axisX = pad.axes?.[0] ?? 0;
+          const axisY = pad.axes?.[1] ?? 0;
+          const hatX = pad.axes?.[6] ?? 0;
+          const hatY = pad.axes?.[7] ?? 0;
+          const rStickX = pad.axes?.[2] ?? 0;
+          const rStickY = pad.axes?.[3] ?? 0;
+
+          const dirUp = pressed[12] || axisY < -0.55 || hatY < -0.55;
+          const dirDown = pressed[13] || axisY > 0.55 || hatY > 0.55;
+          const dirLeft = pressed[14] || axisX < -0.55 || hatX < -0.55;
+          const dirRight = pressed[15] || axisX > 0.55 || hatX > 0.55;
+
+          let curDir: NavDir | null = null;
+          if (dirUp && !dirDown) curDir = 'up';
+          else if (dirDown && !dirUp) curDir = 'down';
+          else if (dirLeft && !dirRight) curDir = 'left';
+          else if (dirRight && !dirLeft) curDir = 'right';
+
+          if (edge(1)) {
+            handleBackAction('gamepad');
+          } else if (edge(0)) {
+            handleConfirmAction('gamepad');
+          } else if (edge(2)) {
+            handleContextualAction('more', 'gamepad');
+          } else if (edge(3)) {
+            handleContextualAction('detail', 'gamepad');
+          } else if (edge(4)) {
+            handleShoulderAction('l1', 'gamepad');
+          } else if (edge(5)) {
+            handleShoulderAction('r1', 'gamepad');
           } else if (edge(6)) {
-            setRoute(route === 'launcher' || route === 'launcher-all' ? 'library-list' : 'launcher');
-          } else if (edge(9) && selectedGameId && selectedGameId !== LAUNCHER_ALL_ID) {
-            openGameMenu(selectedGameId, 'menu');
-          } else if (edge(0) && selectedGameId) {
-            if (selectedGameId === LAUNCHER_ALL_ID) {
-              setRoute('launcher-all');
-            } else {
-              launchGame(selectedGameId);
-            }
-          } else if (edge(3) && selectedGameId && selectedGameId !== LAUNCHER_ALL_ID) {
-            openGameDetail(selectedGameId);
-          } else if (curDir !== 0) {
+            handleShoulderAction('l2', 'gamepad');
+          } else if (edge(7)) {
+            handleShoulderAction('r2', 'gamepad');
+          } else if (edge(8) && !confirmState) {
+            setSearchOpen((v) => !v);
+          } else if (edge(9)) {
+            handleContextualAction('menu', 'gamepad');
+          } else if (edge(11)) {
+            handleContextualAction('video', 'gamepad');
+          } else if (curDir) {
             const now = performance.now();
             if (curDir !== holdDir) {
               holdDir = curDir;
               holdStartAt = now;
               lastRepeatAt = now;
-              stepFocus(curDir);
-            } else if (now - holdStartAt >= 210 && now - lastRepeatAt >= 85) {
+              handleDirAction(curDir, 'gamepad');
+            } else if (now - holdStartAt >= 210 && now - lastRepeatAt >= 90) {
               lastRepeatAt = now;
-              stepFocus(curDir);
+              handleDirAction(curDir, 'gamepad');
             }
           } else {
-            holdDir = 0;
+            holdDir = null;
           }
-        } else {
-          holdDir = 0;
-          if (edge(1)) {
-            closeLaunchOverlay();
-            closeGameMenu();
-            closeVersionModal();
-            closeSettings();
-          }
+
+          scrollActiveContainerWithStick(rStickX, rStickY);
+          gamepadButtonsRef.current = pressed;
         }
-        gamepadButtonsRef.current = pressed;
       }
       raf = requestAnimationFrame(poll);
     };
+
     raf = requestAnimationFrame(poll);
     return () => cancelAnimationFrame(raf);
   }, [
-    dualRole,
-    route,
-    launcherTab,
-    selectedGameId,
-    launchOverlay,
-    gameMenu,
-    versionModal,
-    settingsModal.open,
-    setRoute,
-    setLauncherTab,
-    stepFocus,
-    openGameMenu,
-    launchGame,
-    openGameDetail,
-    closeLaunchOverlay,
-    closeGameMenu,
-    closeVersionModal,
-    closeSettings,
-    enterDualScreen,
-    exitDualScreen,
+    isEmulatorPlaying,
+    confirmState,
+    handleBackAction,
+    handleConfirmAction,
+    handleContextualAction,
+    handleShoulderAction,
+    handleDirAction,
   ]);
 
   const preset = frontendState.theme || 'ps5-3d';
@@ -656,6 +883,7 @@ const VitrineShell: React.FC = () => {
         <GameMenuModal />
         <SettingsModal />
         <LaunchOverlay />
+        <ConfirmModal />
         <TaskTray />
         {toastText && (
           <div style={{ position: 'fixed', top: 18, left: '50%', transform: 'translateX(-50%)', zIndex: 130, padding: '8px 18px', borderRadius: 999, background: '#0f172a', border: '1px solid var(--accent)', color: '#fff', fontSize: 13, fontWeight: 600 }}>
@@ -771,24 +999,30 @@ const VitrineShell: React.FC = () => {
           <button
             type="button"
             className="nav-avatar-btn"
-            onClick={() => showToast('账户功能待实现（后续支持本地/NAS 个人存档与收藏同步）')}
-            title="账户中心（待实现）"
-            aria-label="账户头像（待实现）"
+            onClick={handleOpenAccountSwitcher}
+            title={activeProfile ? `${activeProfile.localName || activeProfile.displayName || activeProfile.handle} · 点击切换用户` : '账户'}
+            aria-label={activeProfile ? `当前用户 ${activeProfile.displayName || activeProfile.handle}，点击切换用户` : '打开账户'}
           >
-            <svg
-              viewBox="0 0 24 24"
-              width="18"
-              height="18"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.9"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              aria-hidden="true"
-            >
-              <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" />
-              <circle cx="12" cy="7" r="4" />
-            </svg>
+            {activeProfile ? (
+              <span style={{ fontSize: 13, fontWeight: 800 }}>
+                {activeProfile.localAvatar || activeProfile.avatar || [...(activeProfile.localName || activeProfile.displayName || activeProfile.handle || '?')][0]}
+              </span>
+            ) : (
+              <svg
+                viewBox="0 0 24 24"
+                width="18"
+                height="18"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.9"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" />
+                <circle cx="12" cy="7" r="4" />
+              </svg>
+            )}
           </button>
         </div>
       </header>
@@ -809,11 +1043,15 @@ const VitrineShell: React.FC = () => {
       </main>
 
       <footer className="bottom-legend">
+        <span><b>{inputHints.dpad}</b> 移动</span>
         <span><b>{inputHints.switchLauncherTab}</b> 游戏 ↔ 应用</span>
         <span><b>{inputHints.toggleLibrary}</b> 启动页 ↔ 游戏库</span>
-        <span><b>{inputHints.launch}</b> 启动</span>
+        <span><b>{inputHints.launch}</b> 确认/启动</span>
+        <span><b>{inputHints.more}</b> {isLibrary ? '列表/图块' : '更多菜单'}</span>
+        {isLibrary && <span><b>{inputHints.pageCycle}</b> 切换平台</span>}
         <span><b>{inputHints.detail}</b> 详情页</span>
-        <span><b>{inputHints.menu}</b> 独立设置与移除</span>
+        <span><b>{inputHints.menu}</b> 独立设置</span>
+        <span><b>{inputHints.back}</b> 返回</span>
         {inputHints.dualScreen && <span><b>{inputHints.dualScreen}</b> 双屏模式</span>}
       </footer>
 
@@ -821,11 +1059,12 @@ const VitrineShell: React.FC = () => {
       <GameMenuModal />
       <SettingsModal />
       <LaunchOverlay />
+      <ConfirmModal />
       <TaskTray />
 
       {searchOpen && (
-        <div className="modal-backdrop" onClick={() => setSearchOpen(false)}>
-          <div className="modal-panel" style={{ maxWidth: 640 }} onClick={(e) => e.stopPropagation()}>
+        <div className="modal-backdrop" data-nav-scope="search" onClick={() => setSearchOpen(false)}>
+          <div ref={searchModalRef} className="modal-panel" style={{ maxWidth: 640 }} onClick={(e) => e.stopPropagation()}>
             <div className="modal-head">
               <div>
                 <div style={{ fontSize: 11.5, color: 'var(--accent)', fontWeight: 700 }}>
@@ -839,6 +1078,7 @@ const VitrineShell: React.FC = () => {
             </div>
             <div className="modal-body">
               <input
+                ref={searchInputRef}
                 autoFocus
                 className="input-field"
                 value={searchQ}

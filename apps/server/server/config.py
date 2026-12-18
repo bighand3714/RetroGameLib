@@ -414,6 +414,11 @@ class ServerPaths:
         return self.server_dir / "library.db"
 
     @property
+    def accounts_db_file(self) -> Path:
+        """账户、设备、会话与用户数据（不可由馆藏重建，需随数据中心备份）。"""
+        return self.server_dir / "accounts.db"
+
+    @property
     def bindings_file(self) -> Path:
         return self.server_dir / "bindings.json"
 

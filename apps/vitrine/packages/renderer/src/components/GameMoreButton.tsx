@@ -1,6 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
 import type { LibraryGameItem } from '@vitrine/core';
 import { type AppRoute, useVitrine } from '../store/VitrineContext';
+import {
+  type VitrineNavEventDetail,
+  clearNavFocus,
+  focusFirstInScope,
+  getTopNavScope,
+} from '../utils/spatialNav';
 
 interface GameMoreButtonProps {
   game: LibraryGameItem;
@@ -10,6 +16,8 @@ interface GameMoreButtonProps {
   showVideoAction?: boolean;
   videoLabel?: string;
   onVideoClick?: () => void;
+  /** 是否响应全局 `M` / 手柄 `X` 快捷键打开菜单（当前焦点作品传 true） */
+  shortcutActive?: boolean;
 }
 
 /**
@@ -23,6 +31,7 @@ export const GameMoreButton: React.FC<GameMoreButtonProps> = ({
   showVideoAction = false,
   videoLabel,
   onVideoClick,
+  shortcutActive = false,
 }) => {
   const {
     getGameConfig,
@@ -34,28 +43,53 @@ export const GameMoreButton: React.FC<GameMoreButtonProps> = ({
 
   const [open, setOpen] = useState(false);
   const wrapRef = useRef<HTMLDivElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     setOpen(false);
   }, [game.id]);
 
   useEffect(() => {
-    if (!open) return;
+    if (open && menuRef.current) {
+      const raf = requestAnimationFrame(() => {
+        if (menuRef.current) focusFirstInScope(menuRef.current);
+      });
+      return () => cancelAnimationFrame(raf);
+    }
+    return undefined;
+  }, [open]);
+
+  useEffect(() => {
+    if (!open && !shortcutActive) return;
     const onPointerDown = (ev: PointerEvent) => {
-      if (wrapRef.current && !wrapRef.current.contains(ev.target as Node)) {
+      if (open && wrapRef.current && !wrapRef.current.contains(ev.target as Node)) {
         setOpen(false);
+        clearNavFocus();
       }
     };
-    const onKey = (ev: KeyboardEvent) => {
-      if (ev.key === 'Escape') setOpen(false);
+    const onNav = (ev: Event) => {
+      const detail = (ev as CustomEvent<VitrineNavEventDetail>).detail;
+      if (!detail) return;
+      if (open) {
+        if (detail.kind === 'back' || detail.kind === 'more') {
+          ev.preventDefault();
+          setOpen(false);
+          clearNavFocus();
+        }
+        return;
+      }
+      if (shortcutActive && detail.kind === 'more' && !getTopNavScope()) {
+        ev.preventDefault();
+        setOpen(true);
+      }
     };
     window.addEventListener('pointerdown', onPointerDown);
-    window.addEventListener('keydown', onKey);
+    window.addEventListener('vitrine:nav', onNav);
     return () => {
       window.removeEventListener('pointerdown', onPointerDown);
-      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('vitrine:nav', onNav);
     };
-  }, [open]);
+  }, [open, shortcutActive]);
 
   const gcfg = getGameConfig(game.id);
   const currentRel = game.releases.find((r) => r.id === gcfg.selectedReleaseId) || game.releases[0];
@@ -69,7 +103,7 @@ export const GameMoreButton: React.FC<GameMoreButtonProps> = ({
           e.stopPropagation();
           setOpen((v) => !v);
         }}
-        title="更多操作与独立设置"
+        title="更多操作与独立设置 (M / X)"
         aria-label="更多操作"
         aria-expanded={open}
       >
@@ -78,8 +112,10 @@ export const GameMoreButton: React.FC<GameMoreButtonProps> = ({
 
       {open && (
         <div
+          ref={menuRef}
           className={`hero-more-menu ${align === 'right' ? 'is-align-right' : ''}`}
           role="menu"
+          data-nav-scope="popover"
           onClick={(e) => e.stopPropagation()}
         >
           {showVideoAction && videoLabel && onVideoClick && (

@@ -3,6 +3,15 @@ import type { LibraryGameItem } from '@vitrine/core';
 import { LAUNCHER_ALL_ID, useVitrine } from '../store/VitrineContext';
 import { makeFallbackCover } from '../utils/coverArt';
 import { useInputHints } from '../utils/inputModality';
+import {
+  type VitrineNavEventDetail,
+  clearNavFocus,
+  focusFirstInScope,
+  getCurrentNavFocus,
+  getTopNavScope,
+  moveSpatialFocus,
+  setNavFocus,
+} from '../utils/spatialNav';
 import { GameMoreButton } from './GameMoreButton';
 import { MarqueeTitle } from './MarqueeTitle';
 import { SyncBadge } from './SyncBadge';
@@ -51,6 +60,8 @@ export const LauncherView: React.FC = () => {
   const railViewportRef = useRef<HTMLDivElement>(null);
   const railTrackRef = useRef<HTMLDivElement>(null);
   const lastRealGameIdRef = useRef<string>('');
+  const addAppModalRef = useRef<HTMLDivElement>(null);
+  const appsGridRef = useRef<HTMLDivElement>(null);
 
   const preset = frontendState.theme || 'ps5-3d';
   const limit = frontendState.global.launcherLimit || 10;
@@ -245,6 +256,133 @@ export const LauncherView: React.FC = () => {
           ? `▶ 立即播放 (${launcherVideoCountdown}s)`
           : '▶ 播放演示';
 
+  useEffect(() => {
+    if (addAppOpen && addAppModalRef.current) {
+      const raf = requestAnimationFrame(() => {
+        if (addAppModalRef.current) focusFirstInScope(addAppModalRef.current);
+      });
+      return () => cancelAnimationFrame(raf);
+    }
+    return undefined;
+  }, [addAppOpen]);
+
+  // 键盘与手柄：应用页磁贴 2D 导航、空状态按钮导航、以及游戏页 Rail ↔ CTA/顶栏过渡、演示视频快捷键
+  useEffect(() => {
+    const onNav = (ev: Event) => {
+      const detail = (ev as CustomEvent<VitrineNavEventDetail>).detail;
+      if (!detail) return;
+
+      if (addAppOpen) {
+        if (detail.kind === 'back') {
+          ev.preventDefault();
+          setAddAppOpen(false);
+          clearNavFocus();
+        }
+        return;
+      }
+
+      if (getTopNavScope()) return;
+
+      if (launcherTab === 'apps') {
+        const cur = getCurrentNavFocus();
+        if (detail.kind === 'dir' && detail.dir && !cur && appsGridRef.current) {
+          ev.preventDefault();
+          const firstTile = appsGridRef.current.querySelector<HTMLElement>('.metro-tile');
+          if (firstTile) setNavFocus(firstTile);
+        }
+        return;
+      }
+
+      if (detail.kind === 'video' && hasRealVideo && !isAllFocused) {
+        ev.preventDefault();
+        if (launcherVideoStatus === 'playing') {
+          setLauncherVideoStatus('idle');
+        } else {
+          triggerLauncherVideoPlay();
+        }
+        return;
+      }
+
+      if (visibleGames.length === 0) return;
+
+      const cur = getCurrentNavFocus();
+      const inTopNav = Boolean(cur?.closest('.top-nav'));
+      const inCtaOrDock = Boolean(
+        cur &&
+          (cur.closest('.frameless-hero') ||
+            cur.closest('.ps4-lower') ||
+            cur.closest('.ns-circle-dock') ||
+            cur.closest('.center-focus-bar') ||
+            cur.closest('.hero-cta-row'))
+      );
+
+      if (detail.kind === 'back' && (inTopNav || inCtaOrDock)) {
+        ev.preventDefault();
+        clearNavFocus();
+        return;
+      }
+
+      if (detail.kind === 'dir' && detail.dir) {
+        if (inTopNav) {
+          if (detail.dir === 'down') {
+            ev.preventDefault();
+            const moved = moveSpatialFocus('down');
+            if (moved && moved.closest('.focus-rail-track')) {
+              clearNavFocus();
+            }
+          }
+          return;
+        }
+
+        if (inCtaOrDock) {
+          if (detail.dir === 'down' || detail.dir === 'up') {
+            const next = moveSpatialFocus(detail.dir);
+            if (next) {
+              ev.preventDefault();
+              if (next.closest('.focus-rail-track')) {
+                clearNavFocus();
+              }
+              return;
+            }
+            if (detail.dir === 'down') {
+              // 从 Hero CTA 向下回到底部游戏队列
+              ev.preventDefault();
+              clearNavFocus();
+              return;
+            }
+          }
+          return;
+        }
+
+        // 当前焦点位于底部/中部游戏队列轨道时，上下方向键切到 CTA 按钮或顶栏，左右交由 App.tsx 滑动队列
+        if (detail.dir === 'up' || detail.dir === 'down') {
+          const focusedCard = railTrackRef.current?.querySelector<HTMLElement>('.is-focused');
+          if (focusedCard) {
+            const moved = moveSpatialFocus(detail.dir, null, focusedCard);
+            if (moved) {
+              ev.preventDefault();
+              if (moved.closest('.focus-rail-track')) {
+                clearNavFocus();
+              }
+            }
+          }
+        }
+      }
+    };
+
+    window.addEventListener('vitrine:nav', onNav);
+    return () => window.removeEventListener('vitrine:nav', onNav);
+  }, [
+    addAppOpen,
+    launcherTab,
+    hasRealVideo,
+    isAllFocused,
+    launcherVideoStatus,
+    setLauncherVideoStatus,
+    triggerLauncherVideoPlay,
+    visibleGames.length,
+  ]);
+
   // ---------------- 应用页（Windows 式磁贴模式） ----------------
   if (launcherTab === 'apps') {
     return (
@@ -261,10 +399,12 @@ export const LauncherView: React.FC = () => {
           </button>
         </div>
 
-        <div className="metro-grid">
+        <div className="metro-grid" ref={appsGridRef}>
           {frontendState.apps.map((app) => (
             <div
               key={app.id}
+              data-nav-item="true"
+              tabIndex={0}
               className="metro-tile"
               style={{ background: `linear-gradient(135deg, ${app.color}, #0f172a)` }}
               onClick={() => launchApp(app)}
@@ -292,8 +432,8 @@ export const LauncherView: React.FC = () => {
         </div>
 
         {addAppOpen && (
-          <div className="modal-backdrop" onClick={() => setAddAppOpen(false)}>
-            <div className="modal-panel" style={{ maxWidth: 460 }} onClick={(e) => e.stopPropagation()}>
+          <div className="modal-backdrop" data-nav-scope="add-app" onClick={() => setAddAppOpen(false)}>
+            <div ref={addAppModalRef} className="modal-panel" style={{ maxWidth: 460 }} onClick={(e) => e.stopPropagation()}>
               <div className="modal-head">
                 <h3>手动添加应用磁贴</h3>
                 <button className="btn-ghost btn-sm" onClick={() => setAddAppOpen(false)}>关闭</button>
@@ -533,7 +673,7 @@ export const LauncherView: React.FC = () => {
           </div>
 
           <div className="ps5-stats-pill">
-            <div><span>游玩时长</span><strong>{gcfg.playMinutes || 0} 分钟</strong></div>
+            <div><span>游玩时长</span><strong>{Math.max(Math.floor((focusedGame.playSeconds || 0) / 60), gcfg.playMinutes || 0)} 分钟</strong></div>
             <div><span>开发商</span><strong>{focusedGame.developer || '—'}</strong></div>
             <div><span>默认版本</span><strong>{currentRel?.region || 'WOR'}</strong></div>
           </div>
@@ -694,6 +834,7 @@ export const LauncherView: React.FC = () => {
                 showVideoAction={hasRealVideo}
                 videoLabel={videoButtonLabel}
                 onVideoClick={handleVideoButtonClick}
+                shortcutActive={!isAllFocused}
               />
             </div>
           </div>

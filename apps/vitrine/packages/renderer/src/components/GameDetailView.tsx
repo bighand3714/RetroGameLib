@@ -3,10 +3,17 @@ import type { ModelMode } from '@vitrine/core';
 import { type SaveResolvePayload, getApiBase, vitrineClient } from '../api/vitrineClient';
 import { useVitrine } from '../store/VitrineContext';
 import { makeFallbackCover, makeFallbackFanart } from '../utils/coverArt';
+import {
+  type VitrineNavEventDetail,
+  getCurrentNavFocus,
+  getTopNavScope,
+  setNavFocus,
+} from '../utils/spatialNav';
 import { CardBundleModal } from './CardBundleModal';
 import { ManualModal } from './ManualModal';
 import { Showcase3D } from './Showcase3D';
 import { SyncBadge } from './SyncBadge';
+import { triggerBlobDownload } from '../utils/download';
 
 export const GameDetailView: React.FC = () => {
   const {
@@ -66,6 +73,41 @@ export const GameDetailView: React.FC = () => {
     };
   }, [backendOnline, raw?.id, raw?.platformId, activeRelPreview?.relPath, activeRelPreview?.crc32]);
 
+  const launchBtnRef = React.useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    if (!raw) return;
+    const onNav = (ev: Event) => {
+      const detail = (ev as CustomEvent<VitrineNavEventDetail>).detail;
+      if (!detail || manualOpen || cardModalOpen || getTopNavScope()) return;
+
+      if (detail.kind === 'shoulder' && (detail.shoulder === 'r1' || detail.shoulder === 'r2')) {
+        if (raw.media?.miximage) {
+          ev.preventDefault();
+          setVisualMode((m) => (m === '3d' ? 'miximage' : '3d'));
+        } else {
+          ev.preventDefault();
+          const curM = localModelOverride || getEffectiveConfig(raw).modelMode;
+          setLocalModelOverride(curM === 'box' ? 'cart' : curM === 'cart' ? 'vc' : 'box');
+        }
+        return;
+      }
+
+      if (detail.kind === 'dir' && !getCurrentNavFocus() && launchBtnRef.current) {
+        ev.preventDefault();
+        setNavFocus(launchBtnRef.current);
+        return;
+      }
+
+      if (detail.kind === 'confirm' && !getCurrentNavFocus()) {
+        ev.preventDefault();
+        launchGame(raw.id);
+      }
+    };
+    window.addEventListener('vitrine:nav', onNav);
+    return () => window.removeEventListener('vitrine:nav', onNav);
+  }, [raw, manualOpen, cardModalOpen, localModelOverride, getEffectiveConfig, launchGame]);
+
   if (!raw) {
     return (
       <div className="scroll-page">
@@ -119,6 +161,30 @@ export const GameDetailView: React.FC = () => {
     }
   };
 
+  const handleDownloadSave = async () => {
+    if (!saveInfo) return;
+    try {
+      const blob = await vitrineClient.downloadSaveArchive(saveInfo.save_key);
+      triggerBlobDownload(blob, `${saveInfo.save_key}.zip`);
+      showToast('已下载云存档包');
+    } catch (err: unknown) {
+      showToast(`下载云存档失败: ${(err as Error).message}`);
+    }
+  };
+
+  const handleDownloadRom = async (rel: (typeof game.releases)[number]) => {
+    if (!backendOnline) return;
+    const archive = Boolean(rel.companionFiles?.length);
+    try {
+      showToast('正在准备 ROM 下载...');
+      const blob = await vitrineClient.downloadRomArchive(rel.id, archive);
+      const baseName = rel.filename || rel.label || rel.id;
+      triggerBlobDownload(blob, archive ? `${baseName.replace(/\.[^.]+$/, '')}.zip` : baseName);
+    } catch (err: unknown) {
+      showToast(`下载 ROM 失败: ${(err as Error).message}`);
+    }
+  };
+
   return (
     <div className="scroll-page">
       <div className="page-toolbar">
@@ -136,7 +202,7 @@ export const GameDetailView: React.FC = () => {
 
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
           <SyncBadge state={game.syncState} />
-          <button className="btn-primary" onClick={() => launchGame(game.id)}>
+          <button ref={launchBtnRef} data-nav-default="true" className="btn-primary" onClick={() => launchGame(game.id)}>
             ▶ 启动游戏
           </button>
           <button className="btn-secondary" onClick={() => openGameMenu(game.id, 'config')}>
@@ -199,7 +265,7 @@ export const GameDetailView: React.FC = () => {
             <img
               src={coverUrl}
               alt={game.title}
-              style={{ width: '100%', borderRadius: 8, border: '1px solid var(--border)' }}
+              style={{ width: '100%', display: 'block', objectFit: 'cover', borderRadius: 8, border: '1px solid var(--border)' }}
             />
             <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
               <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>启动页队列与浏览器缓存</div>
@@ -285,9 +351,7 @@ export const GameDetailView: React.FC = () => {
             <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
               {game.releases.map((rel) => {
                 const isDef = activeRel?.id === rel.id;
-                const dlUrl = backendOnline
-                  ? vitrineClient.getRomDownloadUrl(rel.id, Boolean(rel.companionFiles?.length))
-                  : '';
+                const canDownload = backendOnline;
                 return (
                   <div key={rel.id} className={`release-row ${isDef ? 'is-selected' : ''}`}>
                     <div style={{ minWidth: 0 }}>
@@ -304,10 +368,10 @@ export const GameDetailView: React.FC = () => {
                     </div>
                     <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
                       {isDef && <span className="pill-badge synced">默认</span>}
-                      {dlUrl && (
-                        <a className="btn-secondary btn-sm" style={{ textDecoration: 'none' }} href={dlUrl} download>
+                      {canDownload && (
+                        <button className="btn-secondary btn-sm" onClick={() => handleDownloadRom(rel)}>
                           ⬇ 下载
-                        </a>
+                        </button>
                       )}
                       <button className="btn-primary btn-sm" onClick={() => launchGame(game.id, rel.id)}>
                         ▶ 启动
@@ -324,7 +388,7 @@ export const GameDetailView: React.FC = () => {
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
               <h3 style={{ fontSize: 15 }}>云存档与说明书</h3>
               {backendOnline && activeRel && (
-                <label className="btn-ghost btn-sm" style={{ cursor: 'pointer' }}>
+                <label data-nav-item="true" tabIndex={0} className="btn-ghost btn-sm" style={{ cursor: 'pointer' }}>
                   ☁ 上传本地存档 (.srm/.sav)
                   <input
                     type="file"
@@ -340,17 +404,15 @@ export const GameDetailView: React.FC = () => {
                 <div>
                   <strong>服务端云存档 v{saveInfo.meta?.version ?? 1}</strong>
                   <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
-                    设备: {saveInfo.meta?.last_device_id || '—'} · 累计 {Math.round((saveInfo.meta?.play_seconds || 0) / 60)} 分钟
+                    设备: {saveInfo.meta?.last_device_id || '—'} · 归属当前账户 · 更新于 {saveInfo.meta?.updated_at || '—'}
                   </div>
                 </div>
-                <a
+                <button
                   className="btn-secondary btn-sm"
-                  style={{ textDecoration: 'none' }}
-                  href={vitrineClient.getSaveDownloadUrl(saveInfo.save_key)}
-                  download
+                  onClick={handleDownloadSave}
                 >
                   ⬇ 下载存档包
-                </a>
+                </button>
               </div>
             ) : (
               <div style={{ fontSize: 12.5, color: 'var(--text-muted)' }}>

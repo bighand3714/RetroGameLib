@@ -12,10 +12,7 @@ from server.fsutil import safe_child
 
 PROTECTED_DATA_PATHS = {
     "_server",
-    "_server/library.db",
-    "_server/library.db-wal",
-    "_server/library.db-shm",
-    "_server/.env",
+    "_src",
 }
 INVALID_NAME_RE = re.compile(r'[\\/\x00-\x1f]')
 
@@ -41,22 +38,27 @@ def _get_base(paths: ServerPaths, root_name: str) -> Path:
 
 def _resolve_path(paths: ServerPaths, root_name: str, rel_path: str, *, allow_root: bool = False) -> Tuple[Path, str]:
     base = _get_base(paths, root_name)
+    base_resolved = base.resolve()
     norm = _normalize_rel(rel_path)
     if not norm:
         if allow_root:
-            return base.resolve(), ""
+            return base_resolved, ""
         raise FileManagerError("路径不能为空", 400)
     target = safe_child(base, norm)
     if target is None:
         raise FileManagerError("非法路径（越界）", 400)
-    return target, norm
+    try:
+        canonical_rel = target.resolve().relative_to(base_resolved).as_posix()
+    except ValueError as exc:
+        raise FileManagerError("非法路径（越界）", 400) from exc
+    return target, canonical_rel
 
 
 def _is_protected(root_name: str, norm_rel: str) -> bool:
     if root_name != "data":
         return False
-    low = norm_rel.lower()
-    return low in PROTECTED_DATA_PATHS or low.startswith("_src")
+    low = norm_rel.lower().strip("/")
+    return any(low == p or low.startswith(p + "/") for p in PROTECTED_DATA_PATHS)
 
 
 def detect_affected_platform(root_name: str, norm_rel: str) -> Optional[str]:
@@ -75,6 +77,8 @@ def _validate_entry_name(name: str) -> str:
 
 def list_directory(paths: ServerPaths, root_name: str, rel_path: str = "", query: str = "") -> Dict[str, Any]:
     target, norm = _resolve_path(paths, root_name, rel_path, allow_root=True)
+    if _is_protected(root_name, norm):
+        raise FileManagerError("受保护的系统目录禁止浏览", 403)
     if not target.exists():
         raise FileManagerError("目录不存在", 404)
     if not target.is_dir():
@@ -117,6 +121,8 @@ def list_directory(paths: ServerPaths, root_name: str, rel_path: str = "", query
 
 def make_directory(paths: ServerPaths, root_name: str, parent_rel: str, name: str) -> Dict[str, Any]:
     parent, norm_parent = _resolve_path(paths, root_name, parent_rel, allow_root=True)
+    if _is_protected(root_name, norm_parent):
+        raise FileManagerError("受保护的系统目录禁止新建内容", 403)
     if not parent.exists() or not parent.is_dir():
         raise FileManagerError("父目录不存在", 404)
     clean_name = _validate_entry_name(name)
@@ -170,8 +176,8 @@ def delete_entry(paths: ServerPaths, root_name: str, rel_path: str) -> Dict[str,
 
 def resolve_download_entry(paths: ServerPaths, root_name: str, rel_path: str) -> Path:
     target, norm = _resolve_path(paths, root_name, rel_path, allow_root=False)
-    if norm.lower() == "_server/.env":
-        raise FileManagerError("受保护的凭据文件禁止下载", 403)
+    if _is_protected(root_name, norm):
+        raise FileManagerError("受保护的服务器文件禁止下载", 403)
     if not target.exists() or not target.is_file():
         raise FileManagerError("文件不存在", 404)
     return target

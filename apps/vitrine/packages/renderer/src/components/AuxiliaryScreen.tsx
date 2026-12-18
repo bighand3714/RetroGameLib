@@ -1,8 +1,9 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import type { LibraryGameItem, ModelMode } from '@vitrine/core';
 import { useVitrine } from '../store/VitrineContext';
 import { makeFallbackCover } from '../utils/coverArt';
 import { sound } from '../utils/audioEngine';
+import { type VitrineNavEventDetail, getTopNavScope } from '../utils/spatialNav';
 import { SyncBadge } from './SyncBadge';
 import {
   AndroidHostConfigSnapshot,
@@ -93,6 +94,30 @@ export const AuxiliaryScreen: React.FC<AuxiliaryScreenProps> = ({
     sound.playSelect();
     setAuxTab(next);
   };
+
+  useEffect(() => {
+    const onNav = (ev: Event) => {
+      const detail = (ev as CustomEvent<VitrineNavEventDetail>).detail;
+      if (!detail || getTopNavScope()) return;
+
+      if (detail.kind === 'shoulder' && (detail.shoulder === 'l1' || detail.shoulder === 'r1')) {
+        ev.preventDefault();
+        const order: AuxTab[] = ['catalog', 'manual', 'launch', 'topology'];
+        const cur = Math.max(0, order.indexOf(auxTab));
+        const delta = detail.shoulder === 'r1' ? 1 : -1;
+        sound.playSelect();
+        setAuxTab(order[(cur + delta + order.length) % order.length]);
+      } else if (detail.kind === 'more') {
+        ev.preventDefault();
+        onToggleModelMode();
+      } else if (detail.kind === 'detail') {
+        ev.preventDefault();
+        openGameMenu(game.id, 'config');
+      }
+    };
+    window.addEventListener('vitrine:nav', onNav);
+    return () => window.removeEventListener('vitrine:nav', onNav);
+  }, [auxTab, game.id, onToggleModelMode, openGameMenu]);
 
   return (
     <div className="ds-aux-root">

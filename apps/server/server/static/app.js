@@ -4079,7 +4079,7 @@
       const tokenVal = getToken();
       let html = "";
       if (authPrompt) {
-        html += `<div class="lan-tip-box">服务端已开启访问鉴权（401），请在下方填入读/管理 Token 后保存。</div>`;
+        html += `<div class="lan-tip-box">服务端需要登录。请打开 <a href="/account" target="_blank" rel="noopener">账户中心</a> 登录账户；下面的旧共享 Token 仅用于兼容和自动化脚本。</div>`;
       }
       html += `<div><b>当前监听</b>：<code>${net.bind_host}:${net.port}</code>（主机名：<code>${net.hostname || "-"}</code>）</div>`;
       if (net.lan_enabled && urls.length) {
@@ -4098,8 +4098,9 @@
       html += `
         <div><b>客户端同步入口</b>：<code>${net.primary_lan_url || net.local_url}/api/v2/sync/manifest</code></div>
         <div style="border-top:1px solid var(--border); padding-top:10px;">
+          <div style="margin-bottom:8px;"><a href="/account" target="_blank" rel="noopener">打开账户中心（登录 / 切换档案 / 查看已登记设备）</a></div>
           <label style="display:flex; flex-direction:column; gap:6px;">
-            <span>访问 Token（仅服务端配置了 RETRO_READ_TOKEN / RETRO_ADMIN_TOKEN 时需要）</span>
+            <span>旧共享访问 Token（兼容模式；账户模式登录后不需要填写）</span>
             <div class="inline-row">
               <input id="lan-token-input" class="input" type="password" value="${tokenVal}" placeholder="未开启鉴权可留空" />
               <button id="btn-save-token" class="btn btn-primary" type="button">保存并重连</button>

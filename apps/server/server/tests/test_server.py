@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import base64
+import http.cookiejar
 import io
 import json
 import os
@@ -43,7 +44,47 @@ def _make_png(path: Path, size: tuple[int, int], color: tuple[int, int, int, int
     Image.new("RGBA", size, color).save(path, format="PNG")
 
 
+def _http_json(
+    url: str,
+    method: str = "GET",
+    payload: object | None = None,
+    token: str = "",
+    headers: dict[str, str] | None = None,
+) -> tuple[int, object]:
+    request_headers = dict(headers or {})
+    if token:
+        request_headers["Authorization"] = f"Bearer {token}"
+    body = None
+    if payload is not None:
+        body = json.dumps(payload).encode("utf-8")
+        request_headers.setdefault("Content-Type", "application/json")
+    req = urllib.request.Request(url, data=body, method=method, headers=request_headers)
+    try:
+        with urllib.request.urlopen(req) as resp:
+            raw = resp.read()
+            status = resp.status
+    except urllib.error.HTTPError as exc:
+        status = exc.code
+        raw = exc.read()
+    try:
+        data = json.loads(raw.decode("utf-8")) if raw else {}
+    except Exception:
+        data = raw
+    return status, data
+
+
 class RetroServerTests(unittest.TestCase):
+    def setUp(self) -> None:
+        # 旧集成测试覆盖的是无账户的单机本地模式；账户模式由专门的测试验证。
+        self._old_insecure = os.environ.get("RETRO_ALLOW_INSECURE_LOCAL")
+        os.environ["RETRO_ALLOW_INSECURE_LOCAL"] = "1"
+
+    def tearDown(self) -> None:
+        if self._old_insecure is None:
+            os.environ.pop("RETRO_ALLOW_INSECURE_LOCAL", None)
+        else:
+            os.environ["RETRO_ALLOW_INSECURE_LOCAL"] = self._old_insecure
+
     def test_scan_roms_example_readonly(self) -> None:
         roms_example = ROMS_EXAMPLE_DIR
         self.assertTrue(roms_example.exists())
@@ -336,7 +377,7 @@ class RetroServerTests(unittest.TestCase):
                 )
                 with self.assertRaises(urllib.error.HTTPError) as e_read_admin:
                     urllib.request.urlopen(scan_with_read)
-                self.assertEqual(e_read_admin.exception.code, 401)
+                self.assertEqual(e_read_admin.exception.code, 403)
 
                 # 管理 Token 可以触发 POST /api/v2/scan
                 scan_with_admin = urllib.request.Request(
@@ -494,6 +535,13 @@ class RetroServerTests(unittest.TestCase):
                 with self.assertRaises(urllib.error.HTTPError) as e_prot:
                     urllib.request.urlopen(f"{base_url}/api/v2/fs/download?root=data&path=_server/.env")
                 self.assertEqual(e_prot.exception.code, 403)
+                # 规范化路径（./、.）不能绕过 _server 保护
+                with self.assertRaises(urllib.error.HTTPError) as e_prot_norm:
+                    urllib.request.urlopen(f"{base_url}/api/v2/fs/download?root=data&path=_server/./.env")
+                self.assertEqual(e_prot_norm.exception.code, 403)
+                with self.assertRaises(urllib.error.HTTPError) as e_prot_list:
+                    urllib.request.urlopen(f"{base_url}/api/v2/fs/list?root=data&path=_server")
+                self.assertEqual(e_prot_list.exception.code, 403)
 
                 prot_del = urllib.request.Request(
                     f"{base_url}/api/v2/fs/delete",
@@ -504,6 +552,15 @@ class RetroServerTests(unittest.TestCase):
                 with self.assertRaises(urllib.error.HTTPError) as e_db:
                     urllib.request.urlopen(prot_del)
                 self.assertEqual(e_db.exception.code, 403)
+                prot_del_norm = urllib.request.Request(
+                    f"{base_url}/api/v2/fs/delete",
+                    data=json.dumps({"root": "data", "path": "_server/."}).encode("utf-8"),
+                    method="POST",
+                    headers={"Content-Type": "application/json"},
+                )
+                with self.assertRaises(urllib.error.HTTPError) as e_db_norm:
+                    urllib.request.urlopen(prot_del_norm)
+                self.assertEqual(e_db_norm.exception.code, 403)
 
                 # 越界路径拦截
                 with self.assertRaises(urllib.error.HTTPError) as e_trav:
@@ -3345,6 +3402,461 @@ class RetroServerTests(unittest.TestCase):
             self.assertIsNone(calls[1]["region_priority"])
             self.assertIn("eu", calls[1]["target_regs"])
             self.assertIn("wor", calls[1]["target_regs"])
+
+    def test_account_system_devices_playtime_and_saves_are_scoped(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            roms_root = root / "ROMs"
+            data_root = root / "RetroGameLib"
+            (roms_root / "famicom").mkdir(parents=True)
+            rom_bytes = b"ACCOUNT_SYSTEM_ROM"
+            (roms_root / "famicom" / "Account Test [账户测试][EN].zip").write_bytes(
+                _make_zip_bytes("account_test.nes", rom_bytes)
+            )
+            httpd, ctx = create_server("127.0.0.1", 0, roms_root=roms_root, data_root=data_root)
+            t = threading.Thread(target=httpd.serve_forever, daemon=True)
+            t.start()
+            base_url = f"http://127.0.0.1:{httpd.server_address[1]}"
+            try:
+                scan_platform(ctx.paths, ctx.db, "famicom", enable_scrape=False)
+                work = ctx.db.list_works("famicom")[0]
+                wk = work["work_key"]
+                rel = work["releases"][0]
+                rel_path = rel["rel_path"]
+                rom_crc = rel["crc32"]
+
+                # 0) 旧单机模式：先产生一个全局存档与 600 秒游玩时间，稍后应整体归首个 owner。
+                legacy_zip = _make_zip_bytes("legacy.srm", b"LEGACY_ACCOUNT_SAVE")
+                status, legacy_up = _http_json(
+                    f"{base_url}/api/v2/saves/upload",
+                    "POST",
+                    {
+                        "platform_id": "famicom",
+                        "work_key": wk,
+                        "release_key": rel["id"],
+                        "rom_rel_path": rel_path,
+                        "rom_crc32": rom_crc,
+                        "device_id": "old-pc",
+                        "base_version": 0,
+                        "play_seconds": 600,
+                        "archive_base64": base64.b64encode(legacy_zip).decode("ascii"),
+                    },
+                )
+                self.assertEqual(status, 200, legacy_up)
+                self.assertEqual(legacy_up["save"]["version"], 1)
+
+                # 1) 首次初始化只允许本机。
+                owner_payload = {
+                    "handle": "owner",
+                    "password": "owner-pass-1",
+                    "display_name": "馆主",
+                }
+                status, remote_setup = _http_json(
+                    f"{base_url}/api/v2/auth/setup-owner",
+                    "POST",
+                    owner_payload,
+                    headers={"X-Forwarded-For": "203.0.113.9"},
+                )
+                self.assertEqual(status, 403, remote_setup)
+                self.assertEqual(remote_setup["code"], "local_setup_only")
+
+                status, setup = _http_json(
+                    f"{base_url}/api/v2/auth/setup-owner", "POST", owner_payload
+                )
+                self.assertEqual(status, 201, setup)
+                owner_token = setup["access_token"]
+                owner_id = setup["owner"]["id"]
+                self.assertEqual(setup["owner"]["role"], "owner")
+                self.assertEqual(setup["legacy_claimed"]["saves"], 1)
+                self.assertGreaterEqual(setup["legacy_claimed"]["playtime_games"], 1)
+                shared_device = setup["device"]
+                self.assertIn("secret", shared_device)
+                self.assertTrue(shared_device["secret"])
+
+                # 再次初始化被拒绝。
+                status, again = _http_json(f"{base_url}/api/v2/auth/setup-owner", "POST", owner_payload)
+                self.assertEqual(status, 409, again)
+
+                # 旧存档/旧时长已归属 owner，owner 的新存档 key 与原全局存档不同。
+                q = urllib.parse.urlencode({"platform": "famicom", "rom_rel_path": rel_path, "rom_crc32": rom_crc})
+                status, resolved = _http_json(f"{base_url}/api/v2/saves/resolve?{q}", token=owner_token)
+                self.assertEqual(status, 200, resolved)
+                self.assertIsNotNone(resolved["save"])
+                self.assertEqual(resolved["save"]["account_id"], owner_id)
+                self.assertEqual(resolved["save"]["meta"]["save_key"], resolved["save"]["save_key"])
+                status, owner_detail = _http_json(
+                    f"{base_url}/api/v2/works/{urllib.parse.quote(wk, safe='')}", token=owner_token
+                )
+                self.assertEqual(status, 200, owner_detail)
+                self.assertEqual(owner_detail["work"]["play_seconds"], 600)
+                self.assertTrue(owner_detail["work"]["has_save"])
+                self.assertEqual(len(owner_detail["work"]["saves"]), 1)
+
+                # 2) 管理员在服务端创建账户；随后成员可以登录。
+                for handle, password in (("alice", "alice-pass-1"), ("bob", "bob-pass-1")):
+                    status, created = _http_json(
+                        f"{base_url}/api/v2/admin/accounts",
+                        "POST",
+                        {"handle": handle, "password": password, "display_name": handle.title()},
+                        token=owner_token,
+                    )
+                    self.assertEqual(status, 201, created)
+                alice_id = ctx.accounts.get_account_by_handle("alice")["id"]
+
+                def login(handle: str, password: str, device: dict | None = None):
+                    payload = {"handle": handle, "password": password}
+                    if device:
+                        payload["device"] = device
+                    return _http_json(f"{base_url}/api/v2/auth/login", "POST", payload)
+
+                shared_login_device = {
+                    "id": shared_device["id"],
+                    "secret": shared_device["secret"],
+                    "name": "客厅 PC",
+                    "platform": "windows",
+                    "client_version": "test",
+                }
+                status, alice_login = login("alice", "alice-pass-1", shared_login_device)
+                self.assertEqual(status, 200, alice_login)
+                self.assertEqual(alice_login["device"]["id"], shared_device["id"])
+                alice_token = alice_login["access_token"]
+
+                # 同一设备的第二个档案由另一账户登录，不创建新设备。
+                status, bob_login = login("bob", "bob-pass-1", shared_login_device)
+                self.assertEqual(status, 200, bob_login)
+                bob_token = bob_login["access_token"]
+                self.assertEqual(bob_login["device"]["id"], shared_device["id"])
+
+                # alice 的第二个设备。
+                status, alice_phone = login(
+                    "alice",
+                    "alice-pass-1",
+                    {"name": "Alice Phone", "platform": "android", "client_version": "test"},
+                )
+                self.assertEqual(status, 200, alice_phone)
+                self.assertTrue(alice_phone["new_device"])
+                self.assertNotEqual(alice_phone["device"]["id"], shared_device["id"])
+                alice_phone_token = alice_phone["access_token"]
+
+                # 账户模式启用后，未登录请求被拒绝。
+                status, unauth = _http_json(f"{base_url}/api/v2/platforms")
+                self.assertEqual(status, 401, unauth)
+
+                # 3) 游玩时间：会话台账幂等累加、同账户同游戏租约互斥、按账户隔离。
+                status, play_start = _http_json(
+                    f"{base_url}/api/v2/plays/start",
+                    "POST",
+                    {"client_play_id": "play-a-1", "work_key": wk},
+                    token=alice_token,
+                )
+                self.assertEqual(status, 200, play_start)
+                status, play_done = _http_json(
+                    f"{base_url}/api/v2/plays/finish",
+                    "POST",
+                    {"client_play_id": "play-a-1", "active_seconds": 60},
+                    token=alice_token,
+                )
+                self.assertEqual(status, 200, play_done)
+                self.assertTrue(play_done["updated"])
+                # 重试不重复计时。
+                status, play_retry = _http_json(
+                    f"{base_url}/api/v2/plays/finish",
+                    "POST",
+                    {"client_play_id": "play-a-1", "active_seconds": 60},
+                    token=alice_token,
+                )
+                self.assertEqual(status, 200, play_retry)
+                self.assertFalse(play_retry["updated"])
+
+                status, lease_start = _http_json(
+                    f"{base_url}/api/v2/plays/start",
+                    "POST",
+                    {"client_play_id": "play-a-2", "work_key": wk},
+                    token=alice_token,
+                )
+                self.assertEqual(status, 200, lease_start)
+                status, lease_blocked = _http_json(
+                    f"{base_url}/api/v2/plays/start",
+                    "POST",
+                    {"client_play_id": "play-a-other-device", "work_key": wk},
+                    token=alice_phone_token,
+                )
+                self.assertEqual(status, 409, lease_blocked)
+                self.assertEqual(lease_blocked["code"], "play_lease_conflict")
+                status, lease_done = _http_json(
+                    f"{base_url}/api/v2/plays/finish",
+                    "POST",
+                    {"client_play_id": "play-a-2", "active_seconds": 12},
+                    token=alice_token,
+                )
+                self.assertEqual(status, 200, lease_done)
+
+                status, stats_alice = _http_json(f"{base_url}/api/v2/me/play-stats", token=alice_token)
+                self.assertEqual(status, 200, stats_alice)
+                self.assertEqual(stats_alice["total_play_seconds"], 72)
+                self.assertEqual(stats_alice["stats"][0]["play_seconds"], 72)
+                status, stats_bob = _http_json(f"{base_url}/api/v2/me/play-stats", token=bob_token)
+                self.assertEqual(status, 200, stats_bob)
+                self.assertEqual(stats_bob["total_play_seconds"], 0)
+
+                # 4) 存档按账户隔离；不能用另一个账户的 save_key 下载。
+                alice_zip = _make_zip_bytes("alice.srm", b"ALICE_SAVE_V1")
+                status, alice_up = _http_json(
+                    f"{base_url}/api/v2/saves/upload",
+                    "POST",
+                    {
+                        "platform_id": "famicom",
+                        "work_key": wk,
+                        "release_key": rel["id"],
+                        "rom_rel_path": rel_path,
+                        "rom_crc32": rom_crc,
+                        "device_id": "spoofed-device",
+                        "base_version": 0,
+                        "play_seconds": 99999,
+                        "archive_base64": base64.b64encode(alice_zip).decode("ascii"),
+                    },
+                    token=alice_token,
+                )
+                self.assertEqual(status, 200, alice_up)
+                alice_save = alice_up["save"]
+                self.assertEqual(alice_save["version"], 1)
+                self.assertEqual(alice_save["account_id"], alice_id)
+                self.assertEqual(alice_save["last_device_id"], shared_device["id"])
+                self.assertNotEqual(alice_save["save_key"], legacy_up["save"]["save_key"])
+
+                status, bob_resolve = _http_json(f"{base_url}/api/v2/saves/resolve?{q}", token=bob_token)
+                self.assertEqual(status, 200, bob_resolve)
+                self.assertIsNone(bob_resolve["save"])
+                status, stolen = _http_json(
+                    f"{base_url}/api/v2/saves/{urllib.parse.quote(alice_save['save_key'], safe='')}/download",
+                    token=bob_token,
+                )
+                self.assertEqual(status, 404, stolen)
+
+                bob_zip = _make_zip_bytes("bob.srm", b"BOB_SAVE_V1")
+                status, bob_up = _http_json(
+                    f"{base_url}/api/v2/saves/upload",
+                    "POST",
+                    {
+                        "platform_id": "famicom",
+                        "work_key": wk,
+                        "release_key": rel["id"],
+                        "rom_rel_path": rel_path,
+                        "rom_crc32": rom_crc,
+                        "base_version": 0,
+                        "archive_base64": base64.b64encode(bob_zip).decode("ascii"),
+                    },
+                    token=bob_token,
+                )
+                self.assertEqual(status, 200, bob_up)
+                self.assertEqual(bob_up["save"]["version"], 1)
+                self.assertNotEqual(bob_up["save"]["save_key"], alice_save["save_key"])
+                status, alice_conflict = _http_json(
+                    f"{base_url}/api/v2/saves/upload",
+                    "POST",
+                    {
+                        "platform_id": "famicom",
+                        "work_key": wk,
+                        "release_key": rel["id"],
+                        "rom_rel_path": rel_path,
+                        "rom_crc32": rom_crc,
+                        "base_version": 0,
+                        "archive_base64": base64.b64encode(alice_zip).decode("ascii"),
+                    },
+                    token=alice_token,
+                )
+                self.assertEqual(status, 409, alice_conflict)
+                # 账户模式下客户端不能通过 force=true 绕过版本冲突。
+                status, alice_force_conflict = _http_json(
+                    f"{base_url}/api/v2/saves/upload",
+                    "POST",
+                    {
+                        "platform_id": "famicom",
+                        "work_key": wk,
+                        "release_key": rel["id"],
+                        "rom_rel_path": rel_path,
+                        "rom_crc32": rom_crc,
+                        "base_version": 0,
+                        "force": True,
+                        "archive_base64": base64.b64encode(alice_zip).decode("ascii"),
+                    },
+                    token=alice_token,
+                )
+                self.assertEqual(status, 409, alice_force_conflict)
+
+                status, alice_detail = _http_json(
+                    f"{base_url}/api/v2/works/{urllib.parse.quote(wk, safe='')}", token=alice_token
+                )
+                self.assertEqual(status, 200, alice_detail)
+                self.assertEqual(alice_detail["work"]["play_seconds"], 72)
+                self.assertEqual(alice_detail["work"]["save_count"], 1)
+                status, bob_detail = _http_json(
+                    f"{base_url}/api/v2/works/{urllib.parse.quote(wk, safe='')}", token=bob_token
+                )
+                self.assertEqual(status, 200, bob_detail)
+                self.assertEqual(bob_detail["work"]["play_seconds"], 0)
+                self.assertTrue(bob_detail["work"]["has_save"])
+                status, alice_works = _http_json(
+                    f"{base_url}/api/v2/platforms/famicom/works", token=alice_token
+                )
+                self.assertEqual(status, 200, alice_works)
+                alice_work_row = next(w for w in alice_works["works"] if w["work_key"] == wk)
+                self.assertEqual(alice_work_row["play_seconds"], 72)
+                self.assertEqual(alice_work_row["save_count"], 1)
+                status, bob_works = _http_json(
+                    f"{base_url}/api/v2/platforms/famicom/works", token=bob_token
+                )
+                self.assertEqual(status, 200, bob_works)
+                bob_work_row = next(w for w in bob_works["works"] if w["work_key"] == wk)
+                self.assertEqual(bob_work_row["play_seconds"], 0)
+
+                # refresh token 可换取新的访问会话，并保持原刷新会话有效。
+                status, refreshed = _http_json(
+                    f"{base_url}/api/v2/auth/refresh",
+                    "POST",
+                    {"refresh_token": alice_login["refresh_token"]},
+                )
+                self.assertEqual(status, 200, refreshed)
+                self.assertTrue(refreshed["access_token"])
+                status, refreshed_me = _http_json(f"{base_url}/api/v2/me", token=refreshed["access_token"])
+                self.assertEqual(status, 200, refreshed_me)
+                alice_token = refreshed["access_token"]
+
+                # 5) 设备登记：同一设备挂多个账户；可按设备/会话撤销。
+                status, admin_devices = _http_json(f"{base_url}/api/v2/admin/devices", token=owner_token)
+                self.assertEqual(status, 200, admin_devices)
+                shared_row = next(d for d in admin_devices["devices"] if d["id"] == shared_device["id"])
+                self.assertTrue({"owner", "alice", "bob"}.issubset(set(shared_row["accounts"])))
+                self.assertIn(alice_phone["device"]["id"], {d["id"] for d in admin_devices["devices"]})
+
+                status, alice_devices = _http_json(f"{base_url}/api/v2/me/devices", token=alice_token)
+                self.assertEqual(status, 200, alice_devices)
+                self.assertEqual({d["id"] for d in alice_devices["devices"]}, {shared_device["id"], alice_phone["device"]["id"]})
+                self.assertEqual(alice_devices["current_device_id"], shared_device["id"])
+
+                status, renamed = _http_json(
+                    f"{base_url}/api/v2/me/devices/{shared_device['id']}",
+                    "PATCH",
+                    {"name": "客厅主机"},
+                    token=alice_token,
+                )
+                self.assertEqual(status, 200, renamed)
+                self.assertEqual(renamed["device"]["name"], "客厅主机")
+                status, alice_devices_renamed = _http_json(f"{base_url}/api/v2/me/devices", token=alice_token)
+                self.assertIn("客厅主机", {d["name"] for d in alice_devices_renamed["devices"]})
+                # 只能修改自己会话关联的设备。
+                status, foreign_rename = _http_json(
+                    f"{base_url}/api/v2/me/devices/{alice_phone['device']['id']}",
+                    "PATCH",
+                    {"name": "别人的设备"},
+                    token=bob_token,
+                )
+                self.assertEqual(status, 404, foreign_rename)
+
+                status, revoked_phone = _http_json(
+                    f"{base_url}/api/v2/admin/devices/{alice_phone['device']['id']}", "DELETE", token=owner_token
+                )
+                self.assertEqual(status, 200, revoked_phone)
+                status, phone_after = _http_json(f"{base_url}/api/v2/me", token=alice_phone_token)
+                self.assertEqual(status, 401, phone_after)
+                status, shared_after = _http_json(f"{base_url}/api/v2/me", token=alice_token)
+                self.assertEqual(status, 200, shared_after)
+
+                # 成员不能管理账户；管理员可重置成员密码并撤销旧会话。
+                status, forbidden = _http_json(f"{base_url}/api/v2/admin/accounts", token=bob_token)
+                self.assertEqual(status, 403, forbidden)
+                status, reset = _http_json(
+                    f"{base_url}/api/v2/admin/accounts/{alice_id}/password",
+                    "POST",
+                    {"password": "alice-new-pass"},
+                    token=owner_token,
+                )
+                self.assertEqual(status, 200, reset)
+                status, _ = login("alice", "alice-pass-1", shared_login_device)
+                self.assertEqual(status, 401)
+                status, new_login = login("alice", "alice-new-pass", shared_login_device)
+                self.assertEqual(status, 200, new_login)
+                status, old_session = _http_json(f"{base_url}/api/v2/me", token=alice_token)
+                self.assertEqual(status, 401, old_session)
+            finally:
+                httpd.shutdown()
+                httpd.server_close()
+
+    def test_account_cookie_login_and_admin_page(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            roms_root = root / "ROMs"
+            data_root = root / "RetroGameLib"
+            roms_root.mkdir(parents=True)
+            httpd, ctx = create_server("127.0.0.1", 0, roms_root=roms_root, data_root=data_root)
+            t = threading.Thread(target=httpd.serve_forever, daemon=True)
+            t.start()
+            base_url = f"http://127.0.0.1:{httpd.server_address[1]}"
+            try:
+                with urllib.request.urlopen(f"{base_url}/account") as page:
+                    html = page.read().decode("utf-8")
+                self.assertIn("ACCOUNT CENTER", html)
+                self.assertIn("accountRows", html)
+
+                status, auth_status = _http_json(f"{base_url}/api/v2/auth/status")
+                self.assertEqual(status, 200, auth_status)
+                self.assertTrue(auth_status["setup_required"])
+                self.assertTrue(auth_status["local_setup_allowed"])
+
+                jar = http.cookiejar.CookieJar()
+                opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
+
+                def call(path: str, method: str = "GET", body: object | None = None):
+                    data = json.dumps(body).encode("utf-8") if body is not None else None
+                    req = urllib.request.Request(
+                        f"{base_url}{path}",
+                        data=data,
+                        method=method,
+                        headers={"Content-Type": "application/json"} if data is not None else {},
+                    )
+                    try:
+                        with opener.open(req) as resp:
+                            return resp.status, json.loads(resp.read() or b"{}")
+                    except urllib.error.HTTPError as exc:
+                        raw = exc.read()
+                        return exc.code, json.loads(raw) if raw else {}
+
+                status, setup = call(
+                    "/api/v2/auth/setup-owner",
+                    "POST",
+                    {"handle": "owner", "password": "owner-pass-1", "display_name": "馆主"},
+                )
+                self.assertEqual(status, 201, setup)
+                self.assertTrue(any(c.name == "rgl_access" for c in jar))
+                status, who = call("/api/v2/auth/me")
+                self.assertEqual(status, 200, who)
+                self.assertEqual(who["account"]["handle"], "owner")
+                status, accounts = call("/api/v2/admin/accounts")
+                self.assertEqual(status, 200, accounts)
+                self.assertEqual(accounts["accounts"][0]["handle"], "owner")
+
+                # Cookie 会话撤销后回到未登录状态。
+                status, _ = call("/api/v2/auth/logout", "POST", {})
+                self.assertEqual(status, 200)
+                status, after_logout = call("/api/v2/auth/me")
+                self.assertEqual(status, 401, after_logout)
+
+                # 用 cookie 重新登录后，服务端账户中心的请求可正常访问。
+                status, login_res = call(
+                    "/api/v2/auth/login",
+                    "POST",
+                    {"handle": "owner", "password": "owner-pass-1"},
+                )
+                self.assertEqual(status, 200, login_res)
+                status, who_again = call("/api/v2/auth/me")
+                self.assertEqual(status, 200, who_again)
+
+                # 密码重置/会话撤销接口不泄露密码哈希。
+                status, accounts = call("/api/v2/admin/accounts")
+                self.assertNotIn("password_hash", json.dumps(accounts))
+            finally:
+                httpd.shutdown()
+                httpd.server_close()
 
 
 if __name__ == "__main__":

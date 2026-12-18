@@ -1,6 +1,8 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import type { BackgroundMetaTier, ModelMode } from '@vitrine/core';
 import { useVitrine } from '../store/VitrineContext';
+import { sound } from '../utils/audioEngine';
+import { type VitrineNavEventDetail, focusFirstInScope } from '../utils/spatialNav';
 import { SyncBadge } from './SyncBadge';
 import { RETRO_WASM_CORES } from './WebRetroPlayer';
 
@@ -24,7 +26,9 @@ export const GameMenuModal: React.FC = () => {
     launcherVideoStatus,
     setLauncherVideoStatus,
     triggerLauncherVideoPlay,
+    confirmAction,
   } = useVitrine();
+  const panelRef = useRef<HTMLDivElement>(null);
 
   const gameRaw = gameMenu ? games.find((g) => g.id === gameMenu.gameId) : undefined;
   const game = gameRaw ? getMergedGameDisplay(gameRaw) : undefined;
@@ -57,14 +61,39 @@ export const GameMenuModal: React.FC = () => {
     setSynInput(ov.synopsis || gameRaw.synopsis);
   }, [gameMenu, gameRaw, getGameConfig]);
 
+  useEffect(() => {
+    if (!gameMenu) return;
+    const raf = requestAnimationFrame(() => {
+      if (panelRef.current) focusFirstInScope(panelRef.current);
+    });
+    const onNav = (ev: Event) => {
+      const detail = (ev as CustomEvent<VitrineNavEventDetail>).detail;
+      if (!detail) return;
+      if (detail.kind === 'shoulder' && (detail.shoulder === 'l1' || detail.shoulder === 'r1')) {
+        ev.preventDefault();
+        sound.playSelect();
+        setTab((t) => (t === 'menu' ? 'config' : 'menu'));
+      }
+    };
+    window.addEventListener('vitrine:nav', onNav);
+    return () => {
+      cancelAnimationFrame(raf);
+      window.removeEventListener('vitrine:nav', onNav);
+    };
+  }, [gameMenu]);
+
   if (!gameMenu || !gameRaw || !game) return null;
 
   const cfg = getGameConfig(game.id);
   const locked = Boolean(cfg.configLocked);
 
-  const handleToggleLauncher = () => {
+  const handleToggleLauncher = async () => {
     if (cfg.inLauncher) {
-      if (!window.confirm(`确认将「${game.title}」从启动页清除吗？（不会删除游戏库记录）`)) return;
+      const ok = await confirmAction(
+        `确认将「${game.title}」从启动页清除吗？（不会删除游戏库记录）`,
+        '移出启动页'
+      );
+      if (!ok) return;
       updateGameConfig(game.id, { inLauncher: false });
     } else {
       updateGameConfig(game.id, {
@@ -109,8 +138,8 @@ export const GameMenuModal: React.FC = () => {
   };
 
   return (
-    <div className="modal-backdrop" onClick={closeGameMenu}>
-      <div className="modal-panel" style={{ maxWidth: 760 }} onClick={(e) => e.stopPropagation()}>
+    <div className="modal-backdrop" data-nav-scope="game-menu" onClick={closeGameMenu}>
+      <div ref={panelRef} className="modal-panel" style={{ maxWidth: 760 }} onClick={(e) => e.stopPropagation()}>
         <div className="modal-head">
           <div>
             <div style={{ fontSize: 11.5, color: 'var(--accent)', fontWeight: 700 }}>
@@ -203,8 +232,12 @@ export const GameMenuModal: React.FC = () => {
               {game.syncState === 'synced' && (
                 <button
                   className="btn-danger"
-                  onClick={() => {
-                    if (window.confirm('确认只删除本地 ROM 副本以释放空间？（NAS 源仍保留）')) {
+                  onClick={async () => {
+                    const ok = await confirmAction(
+                      '确认只删除本地 ROM 副本以释放空间？（NAS 源仍保留）',
+                      '释放本地缓存'
+                    );
+                    if (ok) {
                       closeGameMenu();
                       removeLocalCopy(game.id);
                     }
@@ -380,8 +413,12 @@ export const GameMenuModal: React.FC = () => {
               <button
                 className="btn-danger"
                 disabled={locked}
-                onClick={() => {
-                  if (window.confirm(`确认清空「${game.title}」的独立配置并恢复继承？`)) {
+                onClick={async () => {
+                  const ok = await confirmAction(
+                    `确认清空「${game.title}」的独立配置并恢复继承？`,
+                    '清空独立配置'
+                  );
+                  if (ok) {
                     clearGameOverride(game.id);
                     closeGameMenu();
                   }

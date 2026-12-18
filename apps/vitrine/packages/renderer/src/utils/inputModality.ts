@@ -15,12 +15,22 @@ export interface InputHints {
   switchLauncherTab: string;
   /** 启动页 ↔ 游戏库 */
   toggleLibrary: string;
-  /** 启动选中项 */
+  /** 启动 / 确认选中项 */
   launch: string;
+  /** 返回 / 关闭 */
+  back: string;
   /** 打开详情页 */
   detail: string;
+  /** 快捷菜单 ⋯ / 列表图块切换 */
+  more: string;
   /** 打开独立设置 / 游戏菜单 */
   menu: string;
+  /** 平台/页签左右切换 */
+  pageCycle: string;
+  /** 全局搜索 */
+  search: string;
+  /** 方向移动 */
+  dpad: string;
   /** 双屏模式（仅键盘支持） */
   dualScreen: string | null;
 }
@@ -30,16 +40,26 @@ export const INPUT_HINTS: Record<InputModality, InputHints> = {
     switchLauncherTab: '1',
     toggleLibrary: '2',
     launch: 'Enter',
+    back: 'Esc',
     detail: 'I',
+    more: 'M',
     menu: 'P',
+    pageCycle: '[ / ]',
+    search: '/',
+    dpad: '方向键',
     dualScreen: 'F10',
   },
   gamepad: {
     switchLauncherTab: 'L1',
     toggleLibrary: 'L2',
     launch: 'A',
+    back: 'B',
     detail: 'Y',
+    more: 'X',
     menu: '+',
+    pageCycle: 'R1 / R2',
+    search: 'Select',
+    dpad: '十字键/摇杆',
     dualScreen: null,
   },
 };

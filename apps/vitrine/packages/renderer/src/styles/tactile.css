@@ -962,8 +962,8 @@ button:disabled {
 .c-tile-art img {
   width: 100%;
   height: 100%;
-  object-fit: contain;
-  padding: 4px;
+  object-fit: cover;
+  padding: 0;
   display: block;
 }
 .c-tile.size-large.is-focused {
@@ -1115,8 +1115,8 @@ button:disabled {
 .ns-tile-card img {
   width: 100%;
   height: 100%;
-  object-fit: contain;
-  padding: 4px;
+  object-fit: cover;
+  padding: 0;
   display: block;
 }
 .ns-tile-card.size-large.is-focused {
@@ -1218,8 +1218,8 @@ button:disabled {
 .ps5-tile img {
   width: 100%;
   height: 100%;
-  object-fit: contain;
-  padding: 4px;
+  object-fit: cover;
+  padding: 0;
   display: block;
 }
 .ps5-tile.size-large.is-focused {
@@ -1292,6 +1292,7 @@ button:disabled {
   flex: 0 0 auto;
   aspect-ratio: 1 / 1;
   border-radius: var(--tile-radius);
+  overflow: hidden;
   border: 2px solid rgba(255, 255, 255, 0.22);
   background: radial-gradient(circle at 50% 42%, #0d2b66, #061436);
   cursor: pointer;
@@ -1325,8 +1326,8 @@ button:disabled {
 .ps4-card img {
   width: 100%;
   height: 100%;
-  object-fit: contain;
-  padding: 4px;
+  object-fit: cover;
+  padding: 0;
   display: block;
 }
 .ps4-card.size-large.is-focused {
@@ -2206,7 +2207,7 @@ button:disabled {
   font-size: 13.5px;
 }
 
-/* ---------------- 启动页「全部」页面（直角正方形卡片） ---------------- */
+/* ---------------- 启动页「全部」页面（圆角卡片 + 1:1 正方形封面） ---------------- */
 .launcher-all-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(185px, 1fr));
@@ -2217,7 +2218,7 @@ button:disabled {
   position: relative;
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: 0;
+  border-radius: 14px;
   display: flex;
   flex-direction: column;
   transition: border-color 0.16s ease, box-shadow 0.16s ease;
@@ -2232,7 +2233,7 @@ button:disabled {
 .launcher-all-cover {
   aspect-ratio: 1 / 1;
   width: 100%;
-  border-radius: 0;
+  border-radius: 13px 13px 0 0;
   overflow: hidden;
   background: radial-gradient(circle at 50% 42%, #1d263b, #090d16);
   cursor: pointer;
@@ -2242,8 +2243,8 @@ button:disabled {
 .launcher-all-cover img {
   width: 100%;
   height: 100%;
-  object-fit: contain;
-  padding: 6px;
+  object-fit: cover;
+  padding: 0;
   display: block;
 }
 
@@ -2834,4 +2835,38 @@ button:disabled {
   font-size: 12.5px;
   line-height: 1.55;
   color: #334155;
+}
+
+/* ==================== 键盘 / 手柄全场景方向导航高亮 ==================== */
+[data-knav-focus="true"] {
+  outline: 2px solid #38bdf8 !important;
+  outline-offset: 2px;
+  box-shadow: 0 0 0 4px rgba(56, 189, 248, 0.25), 0 8px 20px rgba(0, 0, 0, 0.45);
+}
+
+.lib-plat-tab[data-knav-focus="true"] {
+  transform: translateY(-2px);
+  z-index: 196 !important;
+  opacity: 1 !important;
+}
+
+.lib-plat-tab[data-knav-focus="true"] .lib-plat-tab-inner {
+  opacity: 1 !important;
+}
+
+.metro-tile[data-knav-focus="true"],
+.ds-aux-item[data-knav-focus="true"] {
+  transform: translateY(-3px) scale(1.02);
+  border-color: #7dd3fc !important;
+}
+
+.artbook-alpha-btn[data-knav-focus="true"] {
+  background: rgba(56, 189, 248, 0.28);
+  color: #ffffff;
+}
+
+.hero-more-item[data-knav-focus="true"],
+.lib-plat-dropdown-item[data-knav-focus="true"] {
+  background: rgba(56, 189, 248, 0.22);
+  color: #ffffff;
 }

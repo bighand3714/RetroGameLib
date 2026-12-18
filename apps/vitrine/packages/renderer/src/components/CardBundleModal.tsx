@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import type { LibraryGameItem, LibraryReleaseItem } from '@vitrine/core';
 import { vitrineClient } from '../api/vitrineClient';
 import {
@@ -8,6 +8,7 @@ import {
 } from '../utils/cardBundle';
 import { getCachedRom } from '../utils/opfsCache';
 import { makeFallbackCover } from '../utils/coverArt';
+import { type VitrineNavEventDetail, focusFirstInScope } from '../utils/spatialNav';
 
 interface CardBundleModalProps {
   game?: LibraryGameItem;
@@ -30,6 +31,29 @@ export const CardBundleModal: React.FC<CardBundleModalProps> = ({
   const [busy, setBusy] = useState(false);
   const [statusMsg, setStatusMsg] = useState('');
   const [imported, setImported] = useState<ParsedCardBundle | null>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const raf = requestAnimationFrame(() => {
+      if (panelRef.current) focusFirstInScope(panelRef.current);
+    });
+    const onNav = (ev: Event) => {
+      const detail = (ev as CustomEvent<VitrineNavEventDetail>).detail;
+      if (!detail) return;
+      if (detail.kind === 'back') {
+        ev.preventDefault();
+        onClose();
+      } else if (detail.kind === 'more') {
+        ev.preventDefault();
+        setFlipped((f) => !f);
+      }
+    };
+    window.addEventListener('vitrine:nav', onNav);
+    return () => {
+      cancelAnimationFrame(raf);
+      window.removeEventListener('vitrine:nav', onNav);
+    };
+  }, [onClose]);
 
   const displayTitle = imported ? imported.metadata.title : game?.title || 'VITRINE 卡牌包';
   const displayEn = imported ? imported.metadata.titleEn : game?.titleEn || '';
@@ -90,8 +114,8 @@ export const CardBundleModal: React.FC<CardBundleModalProps> = ({
   };
 
   return (
-    <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal-panel" style={{ maxWidth: 820 }} onClick={(e) => e.stopPropagation()}>
+    <div className="modal-backdrop" data-nav-scope="card-bundle" onClick={onClose}>
+      <div ref={panelRef} className="modal-panel" style={{ maxWidth: 820 }} onClick={(e) => e.stopPropagation()}>
         <div className="modal-head">
           <div>
             <div style={{ fontSize: 11.5, color: 'var(--accent)', fontWeight: 700 }}>
@@ -108,6 +132,8 @@ export const CardBundleModal: React.FC<CardBundleModalProps> = ({
           <div style={{ display: 'grid', gridTemplateColumns: '280px minmax(0, 1fr)', gap: 24, alignItems: 'center' }}>
             {/* 3D 倾斜全息卡片 */}
             <div
+              data-nav-item="true"
+              tabIndex={0}
               onMouseMove={(e) => {
                 const r = e.currentTarget.getBoundingClientRect();
                 const nx = (e.clientX - r.left) / r.width;
@@ -144,7 +170,7 @@ export const CardBundleModal: React.FC<CardBundleModalProps> = ({
                     <img
                       src={coverSrc}
                       alt={displayTitle}
-                      style={{ width: '100%', height: '72%', objectFit: 'contain', padding: 12, background: '#090d16' }}
+                      style={{ width: '100%', height: '72%', objectFit: 'cover', padding: 0, display: 'block', background: '#090d16' }}
                     />
                   )}
                   <div style={{ padding: '10px 14px' }}>
@@ -205,7 +231,7 @@ export const CardBundleModal: React.FC<CardBundleModalProps> = ({
                 </>
               )}
 
-              <label className="btn-secondary" style={{ cursor: 'pointer' }}>
+              <label data-nav-item="true" tabIndex={0} className="btn-secondary" style={{ cursor: 'pointer' }}>
                 📥 导入本地 .vitrine.jpg 卡牌包预览
                 <input
                   type="file"

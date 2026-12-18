@@ -39,6 +39,17 @@ $env:ROMS_ROOT = "D:\roms"
 $env:DATA_ROOT = "D:\RetroGameLib"
 ```
 
+### 账户与设备
+
+账户只在服务端创建；客户端只负责登录与本机档案切换。首次创建 owner 只能在本机访问 `http://127.0.0.1:8780/account`，或运行：
+
+```powershell
+cd apps/server
+python -m server.accounts create-owner --handle owner --password "至少6位密码"
+```
+
+创建后，服务端账户中心 `http://127.0.0.1:8780/account` 管理账户、角色、密码与已登记设备。客户端登录后，游玩时间、最近游玩和云存档按账户隔离；设备记录来自登录会话。账户详情与已知边界见 [账户系统设计](docs/design/account-system.md)。
+
 ### 测试
 
 ```powershell
@@ -65,6 +76,7 @@ powershell -File apps/server/scripts/deploy_unraid.ps1 -UnraidHost <IP>
 
 - [仓库布局与归属规则](docs/REPO_LAYOUT.md)
 - [架构决策（ADR）](docs/decisions/)
+- [账户系统设计](docs/design/account-system.md)
 - [VITRINE 完整方案（历史版）](docs/archive/legacy-design/VITRINE-完整方案.md)
 - [服务端游戏库设计](docs/design/backlog/服务端游戏库设计方案.md)
 - [文档总入口](docs/README.md)

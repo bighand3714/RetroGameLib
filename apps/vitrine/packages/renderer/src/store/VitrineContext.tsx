@@ -19,6 +19,7 @@ import {
   LaunchPrepareResponse,
   ScreenScraperSourceStatus,
   getApiBase,
+  getApiToken,
   vitrineClient,
 } from '../api/vitrineClient';
 import { sound } from '../utils/audioEngine';
@@ -26,14 +27,113 @@ import { makeFallbackCover, makeFallbackFanart, makeFallbackScreenshot } from '.
 import { deleteCachedRom, listCachedRoms, putCachedRom } from '../utils/opfsCache';
 import type { ParsedCardBundle } from '../utils/cardBundle';
 import { RETRO_WASM_CORES } from '../components/WebRetroPlayer';
+import { getActiveProfile } from '../api/authStorage';
+import { useAuth } from './authContext';
 
 export type AppRoute = 'launcher' | 'launcher-all' | 'library-platforms' | 'library-list' | 'game-detail';
 export const LAUNCHER_ALL_ID = '__ALL__';
 export type LauncherTab = 'games' | 'apps';
 export type SettingsTab = 'libraries' | 'global' | 'platforms' | 'custom' | 'screenscraper' | 'cleanup';
 
+export interface ConfirmDialogState {
+  title?: string;
+  message: string;
+  confirmLabel?: string;
+}
+
 const STATE_STORAGE_KEY_V2 = 'vitrine_web_state_v2';
+const STATE_FIRST_PROFILE_CLAIM_KEY = 'vitrine_web_state_v2::first_profile';
 const LEGACY_STATE_KEY_V1 = 'vitrine_offline_state_v1';
+const PLAY_QUEUE_PREFIX = 'vitrine_play_queue_v1::';
+
+interface PendingPlayPayload {
+  client_play_id: string;
+  work_key: string;
+  release_key: string;
+  started_at: string;
+  ended_at: string;
+  active_seconds: number;
+  source: 'offline';
+}
+
+interface ActiveServerPlay {
+  clientPlayId: string;
+  workKey: string;
+  releaseKey: string;
+  startedAt: string;
+  profileId: string;
+  serverActive: boolean;
+}
+
+function frontendStateStorageKey(): string {
+  const profile = getActiveProfile();
+  return profile ? `${STATE_STORAGE_KEY_V2}::${profile.id}` : STATE_STORAGE_KEY_V2;
+}
+
+function playQueueStorageKey(profileId: string): string {
+  return `${PLAY_QUEUE_PREFIX}${profileId}`;
+}
+
+function readPlayQueue(profileId: string): PendingPlayPayload[] {
+  try {
+    const raw = localStorage.getItem(playQueueStorageKey(profileId));
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function writePlayQueue(profileId: string, items: PendingPlayPayload[]): void {
+  try {
+    if (items.length) localStorage.setItem(playQueueStorageKey(profileId), JSON.stringify(items));
+    else localStorage.removeItem(playQueueStorageKey(profileId));
+  } catch {
+    // ignore storage failures
+  }
+}
+
+function enqueuePlay(profileId: string, payload: PendingPlayPayload): void {
+  const queue = readPlayQueue(profileId).filter((item) => item.client_play_id !== payload.client_play_id);
+  queue.push(payload);
+  writePlayQueue(profileId, queue.slice(-300));
+}
+
+function finalizeActivePlayBestEffort(active: ActiveServerPlay): void {
+  // 页面关闭或组件卸载时先落本机队列，再尝试 keepalive 上报；即使请求成功，
+  // 下次进入该档案时同步接口的幂等性也会安全消化这条队列记录。
+  const payload: PendingPlayPayload = {
+    client_play_id: active.clientPlayId,
+    work_key: active.workKey,
+    release_key: active.releaseKey,
+    started_at: active.startedAt,
+    ended_at: new Date().toISOString(),
+    active_seconds: Math.max(0, Math.round((Date.now() - new Date(active.startedAt).getTime()) / 1000)),
+    source: 'offline',
+  };
+  enqueuePlay(active.profileId, payload);
+  if (!active.serverActive) return;
+  try {
+    void fetch(`${getApiBase()}/api/v2/plays/finish`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(getApiToken() ? { Authorization: `Bearer ${getApiToken()}` } : {}),
+      },
+      body: JSON.stringify({
+        client_play_id: payload.client_play_id,
+        active_seconds: payload.active_seconds,
+        work_key: payload.work_key,
+        release_key: payload.release_key,
+        started_at: payload.started_at,
+        ended_at: payload.ended_at,
+      }),
+      keepalive: true,
+    }).catch(() => {});
+  } catch {
+    // 队列已保留，联网后补传。
+  }
+}
 
 const THEME_DEFAULT_ICON_SIZE: Record<FrontendTheme, IconSizeTier> = {
   'ps5-3d': 'medium',
@@ -239,7 +339,22 @@ const DEFAULT_FRONTEND_STATE: FrontendStatePayload = {
 
 function loadLocalFrontendState(): FrontendStatePayload {
   try {
-    const rawV2 = localStorage.getItem(STATE_STORAGE_KEY_V2);
+    const profile = getActiveProfile();
+    const scopedKey = frontendStateStorageKey();
+    let rawV2 = localStorage.getItem(scopedKey);
+    if (!rawV2 && profile) {
+      // 首次升级到账户体系时，把设备上的旧单用户配置交给第一个登录的档案，
+      // 避免旧游玩记录/配置被所有账户共享。
+      const claimed = localStorage.getItem(STATE_FIRST_PROFILE_CLAIM_KEY);
+      if (!claimed) {
+        const legacy = localStorage.getItem(STATE_STORAGE_KEY_V2);
+        if (legacy) {
+          localStorage.setItem(scopedKey, legacy);
+          localStorage.setItem(STATE_FIRST_PROFILE_CLAIM_KEY, profile.id);
+          rawV2 = legacy;
+        }
+      }
+    }
     if (rawV2) {
       const parsed = JSON.parse(rawV2) as Partial<FrontendStatePayload>;
       const g = { ...DEFAULT_FRONTEND_STATE.global, ...(parsed.global || {}) };
@@ -274,7 +389,10 @@ function loadLocalFrontendState(): FrontendStatePayload {
         gameConfigs: cleanedConfigs,
         apps: parsed.apps || DEFAULT_FRONTEND_STATE.apps,
       };
-      localStorage.setItem(STATE_STORAGE_KEY_V2, JSON.stringify(migrated));
+      localStorage.setItem(scopedKey, JSON.stringify(migrated));
+      if (profile && !localStorage.getItem(STATE_FIRST_PROFILE_CLAIM_KEY)) {
+        localStorage.setItem(STATE_FIRST_PROFILE_CLAIM_KEY, profile.id);
+      }
       return migrated;
     }
   } catch {
@@ -361,6 +479,10 @@ interface VitrineContextValue {
   openSettings: (tab?: SettingsTab) => void;
   closeSettings: () => void;
 
+  confirmState: ConfirmDialogState | null;
+  confirmAction: (message: string, title?: string, confirmLabel?: string) => Promise<boolean>;
+  resolveConfirm: (ok: boolean) => void;
+
   launchOverlay: LaunchOverlayState | null;
   launcherVideoStatus: LauncherVideoStatus;
   launcherVideoCountdown: number;
@@ -397,6 +519,7 @@ interface VitrineContextValue {
 const VitrineContext = createContext<VitrineContextValue | null>(null);
 
 export const VitrineProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const { mode: authMode } = useAuth();
   const [loading, setLoading] = useState(true);
   const [backendOnline, setBackendOnline] = useState(false);
   const [backendError, setBackendError] = useState<string | null>(null);
@@ -423,7 +546,10 @@ export const VitrineProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const [versionModal, setVersionModal] = useState<{ gameId: string; launchAfterPick: boolean } | null>(null);
   const [gameMenu, setGameMenu] = useState<{ gameId: string; tab: 'menu' | 'config' } | null>(null);
   const [settingsModal, setSettingsModal] = useState<{ open: boolean; tab: SettingsTab }>({ open: false, tab: 'libraries' });
+  const [confirmState, setConfirmState] = useState<ConfirmDialogState | null>(null);
+  const confirmResolverRef = useRef<((ok: boolean) => void) | null>(null);
   const [launchOverlay, setLaunchOverlay] = useState<LaunchOverlayState | null>(null);
+  const activePlayRef = useRef<ActiveServerPlay | null>(null);
   const [launcherVideoStatus, setLauncherVideoStatus] = useState<LauncherVideoStatus>('idle');
   const [launcherVideoCountdown, setLauncherVideoCountdown] = useState<number>(15);
   const [launcherVideoPlayNonce, setLauncherVideoPlayNonce] = useState<number>(0);
@@ -494,10 +620,101 @@ export const VitrineProvider: React.FC<{ children: React.ReactNode }> = ({ child
     toastTimerRef.current = window.setTimeout(() => setToastText(null), 3000);
   }, []);
 
+  const flushPlayQueue = useCallback(async () => {
+    if (authMode !== 'accounts') return;
+    const profile = getActiveProfile();
+    if (!profile) return;
+    const pending = readPlayQueue(profile.id);
+    if (!pending.length) return;
+    try {
+      const res = await vitrineClient.syncPlays(pending);
+      const failedIds = new Set(
+        (res.results || []).filter((item) => !item.ok).map((item) => String(item.client_play_id || ''))
+      );
+      const failed = pending.filter((item) => failedIds.has(item.client_play_id));
+      writePlayQueue(profile.id, failed);
+    } catch {
+      // 离线时保留队列，下次进入该档案时重试。
+    }
+  }, [authMode]);
+
+  const startAccountPlay = useCallback(async (gameId: string, releaseId?: string): Promise<boolean> => {
+    if (authMode !== 'accounts') return true;
+    const profile = getActiveProfile();
+    if (!profile) {
+      showToast('请先登录账户');
+      return false;
+    }
+    const clientPlayId = `play_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
+    const startedAt = new Date().toISOString();
+    const active: ActiveServerPlay = {
+      clientPlayId,
+      workKey: gameId,
+      releaseKey: releaseId || '',
+      startedAt,
+      profileId: profile.id,
+      serverActive: false,
+    };
+    try {
+      const res = await vitrineClient.startPlay(clientPlayId, gameId, releaseId || '');
+      active.serverActive = Boolean(res.ok);
+      activePlayRef.current = active;
+      return true;
+    } catch (err) {
+      const apiErr = err as Error & { status?: number; code?: string };
+      if (apiErr.code === 'play_lease_conflict' || apiErr.status === 409) {
+        showToast('该账户正在另一台设备上运行这款游戏，请先在原设备结束游戏');
+        return false;
+      }
+      if (apiErr.status === 401) {
+        showToast('登录已失效，请重新登录后再开始游戏');
+        return false;
+      }
+      // 网络不可用时保持本地优先：先开始游戏，退出后作为离线记录进入该账户队列。
+      activePlayRef.current = active;
+      return true;
+    }
+  }, [authMode, showToast]);
+
+  useEffect(() => {
+    if (authMode !== 'accounts') return;
+    void flushPlayQueue();
+    const onOnline = () => {
+      void flushPlayQueue();
+    };
+    window.addEventListener('online', onOnline);
+    return () => window.removeEventListener('online', onOnline);
+  }, [authMode, flushPlayQueue]);
+
+  useEffect(() => {
+    if (!launchOverlay?.open || authMode !== 'accounts') return;
+    const timer = window.setInterval(() => {
+      const active = activePlayRef.current;
+      if (!active?.serverActive) return;
+      vitrineClient.heartbeatPlay(active.clientPlayId).catch(() => {});
+    }, 60000);
+    return () => window.clearInterval(timer);
+  }, [launchOverlay?.open, authMode]);
+
+  useEffect(() => {
+    if (authMode !== 'accounts') return;
+    const onHide = () => {
+      const active = activePlayRef.current;
+      if (!active) return;
+      activePlayRef.current = null;
+      finalizeActivePlayBestEffort(active);
+    };
+    window.addEventListener('pagehide', onHide);
+    return () => {
+      window.removeEventListener('pagehide', onHide);
+      onHide();
+    };
+  }, [authMode]);
+
   const persistFrontendState = useCallback((nextState: FrontendStatePayload) => {
     setFrontendState(nextState);
     try {
-      localStorage.setItem(STATE_STORAGE_KEY_V2, JSON.stringify(nextState));
+      localStorage.setItem(frontendStateStorageKey(), JSON.stringify(nextState));
     } catch {
       // ignore
     }
@@ -921,6 +1138,28 @@ export const VitrineProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const closeSettings = useCallback(() => setSettingsModal((s) => ({ ...s, open: false })), []);
 
+  const resolveConfirm = useCallback((ok: boolean) => {
+    setConfirmState(null);
+    const fn = confirmResolverRef.current;
+    confirmResolverRef.current = null;
+    if (fn) fn(ok);
+  }, []);
+
+  const confirmAction = useCallback(
+    (message: string, title?: string, confirmLabel?: string): Promise<boolean> => {
+      if (confirmResolverRef.current) {
+        confirmResolverRef.current(false);
+        confirmResolverRef.current = null;
+      }
+      sound.playModalOpen();
+      setConfirmState({ title, message, confirmLabel });
+      return new Promise<boolean>((resolve) => {
+        confirmResolverRef.current = resolve;
+      });
+    },
+    []
+  );
+
   const launchGame = useCallback(
     async (gameId: string, overrideReleaseId?: string) => {
       const game = games.find((g) => g.id === gameId);
@@ -954,6 +1193,7 @@ export const VitrineProvider: React.FC<{ children: React.ReactNode }> = ({ child
       }
 
       if (game.platformId === 'famicom') {
+        if (!(await startAccountPlay(game.id, targetRel?.id))) return;
         setLaunchOverlay({
           open: true,
           game,
@@ -969,6 +1209,7 @@ export const VitrineProvider: React.FC<{ children: React.ReactNode }> = ({ child
       }
 
       if (RETRO_WASM_CORES[game.platformId]) {
+        if (!(await startAccountPlay(game.id, targetRel?.id))) return;
         setLaunchOverlay({
           open: true,
           game,
@@ -996,7 +1237,7 @@ export const VitrineProvider: React.FC<{ children: React.ReactNode }> = ({ child
         },
       });
     },
-    [games, getGameConfig, showToast, updateGameConfig]
+    [games, getGameConfig, showToast, startAccountPlay, updateGameConfig]
   );
 
   const launchCardBundleRom = useCallback(
@@ -1045,7 +1286,7 @@ export const VitrineProvider: React.FC<{ children: React.ReactNode }> = ({ child
   );
 
   const finishWebPlaySession = useCallback(
-    (gameId: string, playedSeconds: number) => {
+    async (gameId: string, playedSeconds: number) => {
       const cfg = getGameConfig(gameId);
       const addMins = playedSeconds >= 10 ? Math.max(1, Math.round(playedSeconds / 60)) : 0;
       updateGameConfig(gameId, {
@@ -1053,9 +1294,39 @@ export const VitrineProvider: React.FC<{ children: React.ReactNode }> = ({ child
         lastTouchAt: new Date().toISOString().replace('T', ' ').slice(0, 19),
         playMinutes: (cfg.playMinutes || 0) + addMins,
       });
+      const active = activePlayRef.current;
+      activePlayRef.current = null;
       setLaunchOverlay(null);
       if (addMins > 0) {
         showToast(`已退出游戏并返回展柜（本次记录 ${addMins} 分钟）`);
+      }
+      const currentProfile = getActiveProfile();
+      if (active && currentProfile && active.profileId === currentProfile.id) {
+        const payload: PendingPlayPayload = {
+          client_play_id: active.clientPlayId,
+          work_key: active.workKey,
+          release_key: active.releaseKey,
+          started_at: active.startedAt,
+          ended_at: new Date().toISOString(),
+          active_seconds: Math.max(0, Math.round(playedSeconds)),
+          source: 'offline',
+        };
+        if (active.serverActive) {
+          try {
+            await vitrineClient.finishPlay({
+              client_play_id: payload.client_play_id,
+              active_seconds: payload.active_seconds,
+              work_key: payload.work_key,
+              release_key: payload.release_key,
+              started_at: payload.started_at,
+              ended_at: payload.ended_at,
+            });
+          } catch {
+            enqueuePlay(active.profileId, payload);
+          }
+        } else {
+          enqueuePlay(active.profileId, payload);
+        }
       }
     },
     [getGameConfig, showToast, updateGameConfig]
@@ -1263,6 +1534,9 @@ export const VitrineProvider: React.FC<{ children: React.ReactNode }> = ({ child
     settingsModal,
     openSettings,
     closeSettings,
+    confirmState,
+    confirmAction,
+    resolveConfirm,
     launchOverlay,
     launcherVideoStatus,
     launcherVideoCountdown,
