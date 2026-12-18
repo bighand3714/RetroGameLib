@@ -718,6 +718,16 @@ const VitrineShell: React.FC = () => {
       if (e.key === 'v' || e.key === 'V') {
         e.preventDefault();
         handleContextualAction('video', 'keyboard');
+        return;
+      }
+
+      if ((e.key === 'q' || e.key === 'Q' || e.key === 'e' || e.key === 'E') && !confirmState && !launchOverlay?.open) {
+        e.preventDefault();
+        dispatchVitrineNav({
+          kind: 'game_step',
+          delta: e.key === 'q' || e.key === 'Q' ? -1 : 1,
+          source: 'keyboard',
+        });
       }
     };
 

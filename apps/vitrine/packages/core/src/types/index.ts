@@ -163,6 +163,12 @@ export interface LibraryPlatformSummary {
   nasCount: number;
 }
 
+export interface ReleaseTextDocItem {
+  name: string;
+  source?: string;
+  text: string;
+}
+
 export interface LibraryReleaseItem {
   id: string;
   label: string;
@@ -181,6 +187,8 @@ export interface LibraryReleaseItem {
   innerName?: string;
   editionTags?: string[];
   companionFiles?: string[];
+  releaseDocs?: ReleaseTextDocItem[];
+  guides?: ReleaseTextDocItem[];
 }
 
 export interface WorkDocumentItem {
@@ -208,6 +216,26 @@ export interface WorkSaveSummary {
   has_archive?: boolean;
 }
 
+export interface GameCommunityStats {
+  rating?: string | number | null;
+  difficulty?: string | null;
+  lengthHours?: string | number | null;
+}
+
+export interface AlsoPlayingItem {
+  title: string;
+  platform?: string;
+  coverUrl?: string;
+  gamefaqsId?: string;
+  titles?: Record<string, string>;
+}
+
+export interface MediaGalleryItem {
+  type: string;
+  region: string;
+  url: string;
+}
+
 export interface LibraryGameItem {
   id: string;
   ssGameId?: string;
@@ -225,12 +253,16 @@ export interface LibraryGameItem {
   developer: string;
   publisher: string;
   releaseDate: string;
+  releaseDates?: Record<string, string>;
   genre: string;
   players: string;
   synopsis: string;
   ratingSs?: string;
   ratingGf?: number | null;
   metascore?: number | null;
+  gfStats?: GameCommunityStats;
+  alsoPlaying?: AlsoPlayingItem[];
+  mediaGallery?: MediaGalleryItem[];
   bindStatus?: string;
   defaultRegion?: string;
   regions?: string[];

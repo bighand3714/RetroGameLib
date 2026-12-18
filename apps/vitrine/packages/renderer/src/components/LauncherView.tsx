@@ -13,7 +13,9 @@ import {
   setNavFocus,
 } from '../utils/spatialNav';
 import { GameMoreButton } from './GameMoreButton';
+import { HeroLaunchVersionButton } from './HeroLaunchVersionButton';
 import { Icons } from './Icons';
+import { LauncherInlineDetail } from './LauncherInlineDetail';
 import { MarqueeTitle } from './MarqueeTitle';
 import { SyncBadge } from './SyncBadge';
 
@@ -57,7 +59,25 @@ export const LauncherView: React.FC = () => {
   const [railOffset, setRailOffset] = useState(0);
   const [railWindow, setRailWindow] = useState<{ start: number; count: number }>({ start: 0, count: 99 });
   const [railExtra, setRailExtra] = useState(18);
+  const [detailTier, setDetailTier] = useState<0 | 1 | 2>(0);
+  const [stageMetrics, setStageMetrics] = useState({
+    stageH: 720,
+    bottomY: 480,
+    heroPadBottom: 210,
+    detailPadTop: 210,
+    focusedTileYOffset: -36,
+  });
   const longPressRef = useRef<number | null>(null);
+  const stageRef = useRef<HTMLDivElement>(null);
+  const queueWrapRef = useRef<HTMLDivElement>(null);
+  const scrollerRef = useRef<HTMLDivElement>(null);
+  const detailSheetRef = useRef<HTMLDivElement>(null);
+  const snapLockUntilRef = useRef<number>(0);
+  const tier1SettledAtRef = useRef<number>(0);
+  const wheelCooldownRef = useRef<number>(0);
+  const wheelAccumRef = useRef<number>(0);
+  const detailTierRef = useRef<0 | 1 | 2>(0);
+  detailTierRef.current = detailTier;
   const railViewportRef = useRef<HTMLDivElement>(null);
   const railTrackRef = useRef<HTMLDivElement>(null);
   const lastRealGameIdRef = useRef<string>('');
@@ -79,6 +99,7 @@ export const LauncherView: React.FC = () => {
   const focusedGame = focusedRaw ? getMergedGameDisplay(focusedRaw) : undefined;
   const eff = focusedGame ? getEffectiveConfig(focusedGame) : null;
   const isCenter = frontendState.global.queuePos === 'center';
+  const useLayeredDetail = !isCenter && preset !== 'ns' && preset !== 'ps5' && preset !== 'ps4';
   const effectiveSize = isCenter ? 'large' : frontendState.global.iconSize;
   const tileSizeClass = `size-${effectiveSize}`;
   const hasRealVideo = Boolean(focusedGame?.media?.video);
@@ -89,8 +110,66 @@ export const LauncherView: React.FC = () => {
         visibleGames.findIndex((g) => g.id === focusedGame?.id)
       );
 
+  useEffect(() => {
+    if (!useLayeredDetail || launcherTab !== 'games' || isAllFocused) {
+      setDetailTier(0);
+      if (scrollerRef.current) scrollerRef.current.scrollTop = 0;
+    }
+  }, [useLayeredDetail, launcherTab, isAllFocused]);
+
+  useEffect(() => {
+    const active = useLayeredDetail && launcherTab === 'games' && detailTier > 0;
+    document.body.classList.toggle('launcher-detail-open', active);
+    return () => {
+      document.body.classList.remove('launcher-detail-open');
+    };
+  }, [useLayeredDetail, launcherTab, detailTier]);
+
+  const enterDetailTier1 = React.useCallback(() => {
+    if (!useLayeredDetail || isAllFocused) return;
+    const scroller = scrollerRef.current;
+    snapLockUntilRef.current = performance.now() + 260;
+    tier1SettledAtRef.current = performance.now();
+    if (scroller) scroller.scrollTop = 0;
+    setDetailTier(1);
+    clearNavFocus();
+  }, [useLayeredDetail, isAllFocused]);
+
+  const returnToHeroTop = React.useCallback((instant = false) => {
+    const scroller = scrollerRef.current;
+    snapLockUntilRef.current = performance.now() + (instant ? 60 : 280);
+    setDetailTier(0);
+    clearNavFocus();
+    if (scroller) {
+      scroller.scrollTop = 0;
+    }
+  }, []);
+
+  const stepGameAndReturnTop = React.useCallback(
+    (delta: -1 | 1) => {
+      if (visibleGames.length === 0) return;
+      const curIdx = visibleGames.findIndex((g) => g.id === focusedGame?.id);
+      const baseIdx = curIdx >= 0 ? curIdx : 0;
+      const nextIdx = (baseIdx + delta + visibleGames.length) % visibleGames.length;
+      setSelectedGameId(visibleGames[nextIdx].id);
+      if (detailTierRef.current > 0) {
+        // 下屏状态下切换游戏：保持在下屏，光标随 selectedGameId 移至新游戏，滚动回到下屏顶端（极小图标同步恢复正常大小）
+        const scroller = scrollerRef.current;
+        snapLockUntilRef.current = performance.now() + 280;
+        tier1SettledAtRef.current = performance.now();
+        setDetailTier(1);
+        clearNavFocus();
+        if (scroller) {
+          scroller.scrollTop = 0;
+        }
+      }
+    },
+    [visibleGames, focusedGame?.id, setSelectedGameId]
+  );
+
   // PS4/PS5 等距平滑焦点轨道：
   // 保持所有卡片间距严格相等（不预留双倍空白），聚焦卡片放大时由纯 GPU translate3d 对右侧卡片平滑让位，零抖动且无裁切。
+  // 在默认主题（useLayeredDetail）中支持 3 阶形态：底部完整 → 顶部正常 → 顶部极小。
   useLayoutEffect(() => {
     const viewport = railViewportRef.current;
     const track = railTrackRef.current;
@@ -102,21 +181,62 @@ export const LauncherView: React.FC = () => {
       const innerVw = Math.max(240, viewport.clientWidth - padX);
       const vh = window.innerHeight || 900;
 
-      const scale = effectiveSize === 'large' ? 1.12 : effectiveSize === 'small' ? 1.38 : 1.24;
+      const rawScale = effectiveSize === 'large' ? 1.12 : effectiveSize === 'small' ? 1.38 : 1.24;
       const preferredW =
         effectiveSize === 'large'
           ? Math.min(260, Math.max(120, Math.round(vh * 0.25)))
           : effectiveSize === 'small'
             ? Math.min(92, Math.max(54, Math.round(vh * 0.095)))
             : Math.min(164, Math.max(92, Math.round(vh * 0.165)));
-      const gap = effectiveSize === 'small' ? 10 : effectiveSize === 'large' ? 18 : 14;
+      const rawGap = effectiveSize === 'small' ? 10 : effectiveSize === 'large' ? 18 : 14;
 
-      const visibleCount = Math.max(3, Math.round((innerVw + gap) / (preferredW + gap)));
-      const fittedTileW = Math.max(
+      const rawVisibleCount = Math.max(3, Math.round((innerVw + rawGap) / (preferredW + rawGap)));
+      const rawFittedTileW = Math.max(
         52,
-        Math.floor((innerVw - (visibleCount - 1) * gap) / (visibleCount + (scale - 1)))
+        Math.floor((innerVw - (rawVisibleCount - 1) * rawGap) / (rawVisibleCount + (rawScale - 1)))
       );
-      const extra = Number((((scale - 1) * fittedTileW) / 2).toFixed(2));
+
+      const isMini = useLayeredDetail && detailTier === 2;
+      const scale = isMini ? 1 : rawScale;
+      const gap = isMini ? 8 : rawGap;
+      const fittedTileW = isMini ? 38 : rawFittedTileW;
+      const visibleCount = isMini
+        ? Math.max(6, Math.floor((innerVw + gap) / (fittedTileW + gap)))
+        : rawVisibleCount;
+      const extra = isMini ? 0 : Number((((scale - 1) * fittedTileW) / 2).toFixed(2));
+
+      if (useLayeredDetail) {
+        const stageH = Math.max(360, stageRef.current?.clientHeight || vh - 96);
+        const titleReserve = eff?.showText ? 24 : 0;
+        // 以封面区 .c-tile-art 底部与未选中封面底边严格齐平为基准计算向上突出偏移
+        const nextFocusedTileYOffset = -Number(((rawScale - 1) * rawFittedTileW).toFixed(2));
+        const tier0TopPad = Math.max(58, Math.ceil(-nextFocusedTileYOffset) + 18);
+        const tier0StripH = tier0TopPad + rawFittedTileW + titleReserve + 16;
+        const tier1TopPad = 12;
+        const tier1IconEnd = tier1TopPad + rawFittedTileW;
+        const tier1BottomPad = Math.max(56, Math.ceil((rawScale - 1) * rawFittedTileW) + 38);
+        const nextBottomY = Math.max(0, stageH - tier0StripH - 4);
+        const nextHeroPadBottom = Math.ceil(rawFittedTileW * rawScale + titleReserve) + 46;
+        const nextDetailPadTop = tier1TopPad + Math.ceil(rawFittedTileW * rawScale) + 28;
+        queueWrapRef.current?.style.setProperty('--tier0-top-pad', `${tier0TopPad}px`);
+        queueWrapRef.current?.style.setProperty('--tier1-bottom-pad', `${tier1BottomPad}px`);
+        queueWrapRef.current?.style.setProperty('--tier1-icon-end', `${tier1IconEnd}px`);
+        setStageMetrics((prev) =>
+          prev.stageH === stageH &&
+          prev.bottomY === nextBottomY &&
+          prev.heroPadBottom === nextHeroPadBottom &&
+          prev.detailPadTop === nextDetailPadTop &&
+          prev.focusedTileYOffset === nextFocusedTileYOffset
+            ? prev
+            : {
+                stageH,
+                bottomY: nextBottomY,
+                heroPadBottom: nextHeroPadBottom,
+                detailPadTop: nextDetailPadTop,
+                focusedTileYOffset: nextFocusedTileYOffset,
+              }
+        );
+      }
 
       track.style.setProperty('--rail-tile-w', `${fittedTileW}px`);
       track.style.setProperty('--rail-gap', `${gap}px`);
@@ -166,18 +286,32 @@ export const LauncherView: React.FC = () => {
     recalc();
     const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(recalc) : null;
     ro?.observe(viewport);
+    if (stageRef.current) ro?.observe(stageRef.current);
     window.addEventListener('resize', recalc);
     return () => {
       ro?.disconnect();
       window.removeEventListener('resize', recalc);
     };
-  }, [activeRailIndex, selectedGameId, focusedGame?.id, preset, isCenter, effectiveSize, tileSizeClass, visibleGames.length, eff?.showText]);
+  }, [
+    activeRailIndex,
+    selectedGameId,
+    focusedGame?.id,
+    preset,
+    isCenter,
+    useLayeredDetail,
+    detailTier,
+    effectiveSize,
+    tileSizeClass,
+    visibleGames.length,
+    eff?.showText,
+  ]);
 
   // 背景演示视频状态机（仅当存在实机 video 时启用；默认关闭自动播放，开启后等待 5~60s，默认 15s）
   useEffect(() => {
     if (
       launcherTab !== 'games' ||
       isAllFocused ||
+      detailTier > 0 ||
       !focusedGame ||
       !focusedGame.media?.video ||
       !eff ||
@@ -217,6 +351,7 @@ export const LauncherView: React.FC = () => {
   }, [
     launcherTab,
     isAllFocused,
+    detailTier,
     focusedGame?.id,
     focusedGame?.media?.video,
     eff?.metaTier,
@@ -306,8 +441,28 @@ export const LauncherView: React.FC = () => {
 
       if (visibleGames.length === 0) return;
 
+      // Q / E 快速切换游戏：在详情/极小列表状态时自动回到首屏顶端并恢复图标大小
+      if (detail.kind === 'game_step') {
+        ev.preventDefault();
+        stepGameAndReturnTop(detail.delta || 1);
+        return;
+      }
+
+      // 手柄 L / R（L1 / R1）在详情浏览状态下切换游戏并回到顶端
+      if (
+        useLayeredDetail &&
+        detail.kind === 'shoulder' &&
+        (detail.shoulder === 'l1' || detail.shoulder === 'r1') &&
+        detailTierRef.current > 0
+      ) {
+        ev.preventDefault();
+        stepGameAndReturnTop(detail.shoulder === 'l1' ? -1 : 1);
+        return;
+      }
+
       const cur = getCurrentNavFocus();
       const inTopNav = Boolean(cur?.closest('.top-nav'));
+      const inDetailSheet = Boolean(cur && detailSheetRef.current?.contains(cur));
       const inCtaOrDock = Boolean(
         cur &&
           (cur.closest('.frameless-hero') ||
@@ -317,13 +472,61 @@ export const LauncherView: React.FC = () => {
             cur.closest('.hero-cta-row'))
       );
 
-      if (detail.kind === 'back' && (inTopNav || inCtaOrDock)) {
-        ev.preventDefault();
-        clearNavFocus();
-        return;
+      if (detail.kind === 'back') {
+        if (inTopNav || inCtaOrDock) {
+          ev.preventDefault();
+          clearNavFocus();
+          return;
+        }
+        if (useLayeredDetail && detailTierRef.current > 0) {
+          ev.preventDefault();
+          returnToHeroTop(false);
+          return;
+        }
       }
 
       if (detail.kind === 'dir' && detail.dir) {
+        if (useLayeredDetail && detailTierRef.current > 0) {
+          const scroller = scrollerRef.current;
+          if (inTopNav && detail.dir === 'down') {
+            ev.preventDefault();
+            if (detailSheetRef.current) focusFirstInScope(detailSheetRef.current);
+            return;
+          }
+          if (detail.dir === 'down') {
+            ev.preventDefault();
+            const moved = detailSheetRef.current ? moveSpatialFocus('down', detailSheetRef.current) : null;
+            if (!moved && scroller) {
+              scroller.scrollBy({ top: 240, behavior: 'smooth' });
+            }
+            return;
+          }
+          if (detail.dir === 'up') {
+            ev.preventDefault();
+            if (inDetailSheet && detailSheetRef.current) {
+              const moved = moveSpatialFocus('up', detailSheetRef.current);
+              if (moved) return;
+            }
+            if (scroller && scroller.scrollTop > 24) {
+              clearNavFocus();
+              scroller.scrollBy({ top: -240, behavior: 'smooth' });
+            } else {
+              returnToHeroTop(false);
+            }
+            return;
+          }
+          if ((detail.dir === 'left' || detail.dir === 'right') && detailSheetRef.current) {
+            ev.preventDefault();
+            if (inDetailSheet) {
+              moveSpatialFocus(detail.dir, detailSheetRef.current);
+            } else {
+              focusFirstInScope(detailSheetRef.current);
+            }
+            return;
+          }
+          return;
+        }
+
         if (inTopNav) {
           if (detail.dir === 'down') {
             ev.preventDefault();
@@ -355,7 +558,13 @@ export const LauncherView: React.FC = () => {
           return;
         }
 
-        // 当前焦点位于底部/中部游戏队列轨道时，上下方向键切到 CTA 按钮或顶栏，左右交由 App.tsx 滑动队列
+        // 当前焦点位于底部游戏队列轨道时：默认主题按下键直接展开启动页详情（列表动效上移）；上键切到 Hero CTA
+        if (detail.dir === 'down' && useLayeredDetail && !isAllFocused) {
+          ev.preventDefault();
+          enterDetailTier1();
+          return;
+        }
+
         if (detail.dir === 'up' || detail.dir === 'down') {
           const focusedCard = railTrackRef.current?.querySelector<HTMLElement>('.is-focused');
           if (focusedCard) {
@@ -378,10 +587,15 @@ export const LauncherView: React.FC = () => {
     launcherTab,
     hasRealVideo,
     isAllFocused,
+    useLayeredDetail,
+    stageMetrics.stageH,
     launcherVideoStatus,
     setLauncherVideoStatus,
     triggerLauncherVideoPlay,
     visibleGames.length,
+    enterDetailTier1,
+    returnToHeroTop,
+    stepGameAndReturnTop,
   ]);
 
   // ---------------- 应用页（纯净磁贴模式） ----------------
@@ -825,11 +1039,200 @@ export const LauncherView: React.FC = () => {
     );
   }
 
-  // ==================== 方案 4（默认）：PS5 × 无框展柜（Logo → 游戏信息 → 底部游戏列表） ====================
+  // ==================== 方案 4（默认）：PS5 × 无框展柜（Logo → 游戏信息 → 底部队列 + 下滑上移详情） ====================
+  if (isCenter) {
+    return (
+      <div className={`stage-ps5-3d pos-${frontendState.global.queuePos}`}>
+        <div className="console-queue-wrap">
+          <div className="center-focus-bar">
+            <strong style={{ fontSize: 15, color: 'var(--text)' }}>{focusedGame.title}</strong>
+            <button className="btn-primary btn-sm" onClick={() => launchGame(focusedGame.id)}>
+              <Icons.Play size={12} fill="currentColor" />
+              <span>启动</span>
+            </button>
+            <button className="btn-secondary btn-sm" onClick={() => openGameDetail(focusedGame.id, 'launcher')}>详情</button>
+          </div>
+
+          <div className="console-queue-strip" ref={railViewportRef}>
+            <div
+              className="focus-rail-track"
+              ref={railTrackRef}
+              style={{ transform: `translate3d(${-railOffset}px, 0, 0)` }}
+            >
+              {visibleGames.map((raw, idx) => {
+                const g = getMergedGameDisplay(raw);
+                const focused = !isAllFocused && g.id === focusedGame.id;
+                const offRail = idx < railWindow.start || idx >= railWindow.start + railWindow.count;
+                const shiftPx = idx === activeRailIndex ? railExtra : idx > activeRailIndex ? railExtra * 2 : 0;
+                const cover = g.media?.cover || makeFallbackCover(g.title, g.titleEn, g.platformShort, g.accent);
+                return (
+                  <div
+                    key={g.id}
+                    className={`c-tile ${tileSizeClass} ${focused ? 'is-focused' : ''} ${offRail ? 'is-rail-hidden' : ''}`}
+                    style={{ '--tile-shift': `${shiftPx}px` } as React.CSSProperties}
+                    onClick={() => (focused ? openGameDetail(g.id, 'launcher') : setSelectedGameId(g.id))}
+                    onDoubleClick={() => launchGame(g.id)}
+                    onPointerDown={() => handleCardPointerDown(g.id)}
+                    onPointerUp={cancelLongPress}
+                    onPointerLeave={cancelLongPress}
+                  >
+                    <div className="c-tile-art">
+                      <img src={cover} alt={g.title} loading="lazy" />
+                    </div>
+                    {eff.showText && <MarqueeTitle text={g.title} active={focused} className="c-tile-title" />}
+                  </div>
+                );
+              })}
+
+              <button
+                type="button"
+                className={`c-tile c-tile-more-tile ${tileSizeClass} ${isAllFocused ? 'is-focused' : ''} ${
+                  visibleGames.length < railWindow.start ||
+                  visibleGames.length >= railWindow.start + railWindow.count
+                    ? 'is-rail-hidden'
+                    : ''
+                }`}
+                style={
+                  {
+                    '--tile-shift': `${
+                      visibleGames.length === activeRailIndex
+                        ? railExtra
+                        : visibleGames.length > activeRailIndex
+                          ? railExtra * 2
+                          : 0
+                    }px`,
+                  } as React.CSSProperties
+                }
+                onClick={() => setRoute('launcher-all')}
+                title="打开启动页全部库"
+              >
+                <div className="c-tile-art c-tile-more-art">
+                  <Icons.More size={22} />
+                  <span style={{ fontSize: 11.5 }}>全部 ({launcherGames.length})</span>
+                </div>
+                {eff.showText && <div className="c-tile-title">全部</div>}
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  const railTranslateY = detailTier === 0 ? stageMetrics.bottomY : 0;
+
   return (
-    <div className={`stage-ps5-3d pos-${frontendState.global.queuePos}`}>
-      {!isCenter && (
-        <section className="frameless-hero">
+    <div
+      ref={stageRef}
+      className={`stage-ps5-3d is-layered pos-${frontendState.global.queuePos} tier-${detailTier}`}
+      onWheel={(e) => {
+        if (getTopNavScope()) return;
+        if (detailTierRef.current === 0 && e.deltaY > 4 && !isAllFocused) {
+          e.preventDefault();
+          enterDetailTier1();
+        }
+      }}
+    >
+      {/* 1. 底部与顶部之间平滑位移动画的游戏列表轨道 */}
+      <div
+        ref={queueWrapRef}
+        className={`console-queue-wrap is-floating ${detailTier >= 1 ? 'is-docked-top' : ''} ${
+          detailTier === 2 ? 'is-mini' : ''
+        }`}
+        style={{ transform: `translate3d(0, ${railTranslateY}px, 0)` }}
+      >
+        <div className="console-queue-strip" ref={railViewportRef}>
+          <div
+            className="focus-rail-track"
+            ref={railTrackRef}
+            style={{ transform: `translate3d(${-railOffset}px, 0, 0)` }}
+          >
+            {visibleGames.map((raw, idx) => {
+              const g = getMergedGameDisplay(raw);
+              const focused = !isAllFocused && g.id === focusedGame.id;
+              const offRail = idx < railWindow.start || idx >= railWindow.start + railWindow.count;
+              const shiftPx = idx === activeRailIndex ? railExtra : idx > activeRailIndex ? railExtra * 2 : 0;
+              const cover = g.media?.cover || makeFallbackCover(g.title, g.titleEn, g.platformShort, g.accent);
+              return (
+                <div
+                  key={g.id}
+                  className={`c-tile ${tileSizeClass} ${focused ? 'is-focused' : ''} ${offRail ? 'is-rail-hidden' : ''}`}
+                  style={
+                    {
+                      '--tile-shift': `${shiftPx}px`,
+                      '--tile-y': `${detailTier === 0 && focused ? stageMetrics.focusedTileYOffset : 0}px`,
+                    } as React.CSSProperties
+                  }
+                  onClick={() => {
+                    if (detailTier > 0) {
+                      if (!focused) {
+                        setSelectedGameId(g.id);
+                        snapLockUntilRef.current = performance.now() + 280;
+                        tier1SettledAtRef.current = performance.now();
+                        setDetailTier(1);
+                        if (scrollerRef.current) scrollerRef.current.scrollTop = 0;
+                      } else {
+                        returnToHeroTop(false);
+                      }
+                    } else if (focused) {
+                      enterDetailTier1();
+                    } else {
+                      setSelectedGameId(g.id);
+                    }
+                  }}
+                  onDoubleClick={() => launchGame(g.id)}
+                  onPointerDown={() => handleCardPointerDown(g.id)}
+                  onPointerUp={cancelLongPress}
+                  onPointerLeave={cancelLongPress}
+                >
+                  <div className="c-tile-art">
+                    <img src={cover} alt={g.title} loading="lazy" />
+                  </div>
+                  {eff.showText && <MarqueeTitle text={g.title} active={focused} className="c-tile-title" />}
+                </div>
+              );
+            })}
+
+            <button
+              type="button"
+              className={`c-tile c-tile-more-tile ${tileSizeClass} ${isAllFocused ? 'is-focused' : ''} ${
+                visibleGames.length < railWindow.start ||
+                visibleGames.length >= railWindow.start + railWindow.count
+                  ? 'is-rail-hidden'
+                  : ''
+              }`}
+              style={
+                {
+                  '--tile-shift': `${
+                    visibleGames.length === activeRailIndex
+                      ? railExtra
+                      : visibleGames.length > activeRailIndex
+                        ? railExtra * 2
+                        : 0
+                  }px`,
+                  '--tile-y': `${detailTier === 0 && isAllFocused ? stageMetrics.focusedTileYOffset : 0}px`,
+                } as React.CSSProperties
+              }
+              onClick={() => setRoute('launcher-all')}
+              title="打开启动页全部库"
+            >
+              <div className="c-tile-art c-tile-more-art">
+                <Icons.More size={detailTier === 2 ? 15 : 22} />
+                {detailTier < 2 && <span style={{ fontSize: 11.5 }}>全部 ({launcherGames.length})</span>}
+              </div>
+              {eff.showText && <div className="c-tile-title">全部</div>}
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* 2. Tier 0 独立首屏层：彻底隔离滚动，绝不与上移列表重叠 */}
+      <section
+        className={`launcher-hero-screen ${detailTier > 0 ? 'is-receded' : ''}`}
+        style={{ paddingBottom: `${stageMetrics.heroPadBottom}px` }}
+        aria-hidden={detailTier > 0}
+      >
+        <div className="frameless-hero">
           <div className="frameless-left">
             {renderHeroLogo()}
 
@@ -863,10 +1266,7 @@ export const LauncherView: React.FC = () => {
             )}
 
             <div className="hero-cta-row">
-              <button className="btn-primary" onClick={() => launchGame(focusedGame.id)}>
-                <Icons.Play size={14} fill="currentColor" />
-                <span>开始游玩</span>
-              </button>
+              <HeroLaunchVersionButton game={focusedGame} dropdownPlacement="up" />
               <GameMoreButton
                 game={focusedGame}
                 detailBackRoute="launcher"
@@ -875,86 +1275,126 @@ export const LauncherView: React.FC = () => {
                 showVideoAction={hasRealVideo}
                 videoLabel={videoButtonLabel}
                 onVideoClick={handleVideoButtonClick}
-                shortcutActive={!isAllFocused}
+                shortcutActive={!isAllFocused && detailTier === 0}
               />
+              {!isAllFocused && (
+                <button
+                  type="button"
+                  className="btn-hero-down-hint"
+                  onClick={enterDetailTier1}
+                  title="向下浏览游戏详情 (↓ / 滚轮向下)"
+                >
+                  <Icons.ChevronDown size={15} />
+                  <span>游戏详情</span>
+                </button>
+              )}
             </div>
           </div>
-        </section>
-      )}
-
-      <div className="console-queue-wrap">
-        {isCenter && (
-          <div className="center-focus-bar">
-            <strong style={{ fontSize: 15, color: 'var(--text)' }}>{focusedGame.title}</strong>
-            <button className="btn-primary btn-sm" onClick={() => launchGame(focusedGame.id)}>
-              <Icons.Play size={12} fill="currentColor" />
-              <span>启动</span>
-            </button>
-            <button className="btn-secondary btn-sm" onClick={() => openGameDetail(focusedGame.id, 'launcher')}>详情</button>
-          </div>
-        )}
-
-        <div className="console-queue-strip" ref={railViewportRef}>
-          <div
-            className="focus-rail-track"
-            ref={railTrackRef}
-            style={{ transform: `translate3d(${-railOffset}px, 0, 0)` }}
-          >
-            {visibleGames.map((raw, idx) => {
-              const g = getMergedGameDisplay(raw);
-              const focused = !isAllFocused && g.id === focusedGame.id;
-              const offRail = idx < railWindow.start || idx >= railWindow.start + railWindow.count;
-              const shiftPx = idx === activeRailIndex ? railExtra : idx > activeRailIndex ? railExtra * 2 : 0;
-              const cover = g.media?.cover || makeFallbackCover(g.title, g.titleEn, g.platformShort, g.accent);
-              return (
-                <div
-                  key={g.id}
-                  className={`c-tile ${tileSizeClass} ${focused ? 'is-focused' : ''} ${offRail ? 'is-rail-hidden' : ''}`}
-                  style={{ '--tile-shift': `${shiftPx}px` } as React.CSSProperties}
-                  onClick={() => (focused ? openGameDetail(g.id, 'launcher') : setSelectedGameId(g.id))}
-                  onDoubleClick={() => launchGame(g.id)}
-                  onPointerDown={() => handleCardPointerDown(g.id)}
-                  onPointerUp={cancelLongPress}
-                  onPointerLeave={cancelLongPress}
-                >
-                  <div className="c-tile-art">
-                    <img src={cover} alt={g.title} loading="lazy" />
-                  </div>
-                  {eff.showText && <MarqueeTitle text={g.title} active={focused} className="c-tile-title" />}
-                </div>
-              );
-            })}
-
-            <button
-              type="button"
-              className={`c-tile c-tile-more-tile ${tileSizeClass} ${isAllFocused ? 'is-focused' : ''} ${
-                visibleGames.length < railWindow.start ||
-                visibleGames.length >= railWindow.start + railWindow.count
-                  ? 'is-rail-hidden'
-                  : ''
-              }`}
-              style={
-                {
-                  '--tile-shift': `${
-                    visibleGames.length === activeRailIndex
-                      ? railExtra
-                      : visibleGames.length > activeRailIndex
-                        ? railExtra * 2
-                        : 0
-                  }px`,
-                } as React.CSSProperties
-              }
-              onClick={() => setRoute('launcher-all')}
-              title="打开启动页全部库"
-            >
-              <div className="c-tile-art c-tile-more-art">
-                <Icons.More size={22} />
-                <span style={{ fontSize: 11.5 }}>全部 ({launcherGames.length})</span>
-              </div>
-              {eff.showText && <div className="c-tile-title">全部</div>}
-            </button>
-          </div>
         </div>
+      </section>
+
+      {/* 3. Tier 1/2 独立详情滚动层：scrollTop 永远从 0 起步，丝滑无干扰 */}
+      <div
+        ref={scrollerRef}
+        className={`launcher-detail-scroller vitrine-scroll ${detailTier > 0 ? 'is-active' : ''}`}
+        aria-hidden={detailTier === 0}
+        onWheel={(e) => {
+          if (getTopNavScope()) return;
+          const scroller = scrollerRef.current;
+          if (!scroller || detailTierRef.current === 0) return;
+
+          // 若鼠标位于独立纵向说明文档预留框内且尚未滚到边缘，放行内部滚动
+          const nestedPre = (e.target as HTMLElement | null)?.closest('.ld-doc-pre') as HTMLElement | null;
+          if (nestedPre && nestedPre.scrollHeight > nestedPre.clientHeight + 2) {
+            const atTop = nestedPre.scrollTop <= 0 && e.deltaY < 0;
+            const atBot = nestedPre.scrollTop + nestedPre.clientHeight >= nestedPre.scrollHeight - 1 && e.deltaY > 0;
+            if (!atTop && !atBot) return;
+          }
+
+          e.preventDefault();
+          const now = performance.now();
+          if (now < wheelCooldownRef.current) return;
+
+          // 兼容触控板细微连续滚轮与桌面端逐格滚轮：积攒到一档后执行“一顿一顿”步进
+          const isTrackpadTiny = e.deltaMode === 0 && Math.abs(e.deltaY) < 40;
+          if (isTrackpadTiny) {
+            wheelAccumRef.current += e.deltaY;
+            if (Math.abs(wheelAccumRef.current) < 42) return;
+          } else {
+            wheelAccumRef.current = e.deltaY;
+          }
+          const dir = wheelAccumRef.current > 0 ? 1 : -1;
+          wheelAccumRef.current = 0;
+
+          const tier2SnapY = Math.max(108, stageMetrics.detailPadTop - 70);
+          const st = scroller.scrollTop;
+
+          if (detailTierRef.current === 1) {
+            if (dir < 0) {
+              if (now - tier1SettledAtRef.current > 240 && now > snapLockUntilRef.current) {
+                wheelCooldownRef.current = now + 280;
+                returnToHeroTop(false);
+              }
+              return;
+            }
+            // Tier 1 向下滚动一格：清脆进入 Tier 2 极小栏并吸附至紧凑顶部位置
+            wheelCooldownRef.current = now + 180;
+            snapLockUntilRef.current = now + 420;
+            setDetailTier(2);
+            scroller.scrollTo({ top: tier2SnapY, behavior: 'smooth' });
+            return;
+          }
+
+          // Tier 2 内上下“一顿一顿”步进滚动
+          wheelCooldownRef.current = now + 120;
+          const stepPx = 230;
+          if (dir > 0) {
+            const maxScroll = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+            const nextTop = Math.min(maxScroll, st + stepPx);
+            scroller.scrollTo({ top: nextTop, behavior: 'smooth' });
+          } else {
+            const nextTop = st - stepPx;
+            if (nextTop <= tier2SnapY - 24) {
+              // 回到接近顶部的临界区域时，直接吸着回 Tier 1 顶端并把图标队列恢复放大
+              snapLockUntilRef.current = now + 420;
+              tier1SettledAtRef.current = now;
+              setDetailTier(1);
+              scroller.scrollTo({ top: 0, behavior: 'smooth' });
+            } else {
+              scroller.scrollTo({ top: nextTop, behavior: 'smooth' });
+            }
+          }
+        }}
+        onScroll={() => {
+          const scroller = scrollerRef.current;
+          if (!scroller || detailTierRef.current === 0) return;
+          if (performance.now() < snapLockUntilRef.current) return;
+          const tier2SnapY = Math.max(108, stageMetrics.detailPadTop - 70);
+          const expandThreshold = Math.min(80, Math.round(tier2SnapY * 0.6));
+          const st = scroller.scrollTop;
+          if (detailTierRef.current === 1 && st >= 48) {
+            setDetailTier(2);
+          } else if (detailTierRef.current === 2 && st <= expandThreshold) {
+            tier1SettledAtRef.current = performance.now();
+            setDetailTier(1);
+          }
+        }}
+      >
+        <section
+          ref={detailSheetRef}
+          className="launcher-detail-sheet"
+          style={{ paddingTop: `${stageMetrics.detailPadTop}px` }}
+        >
+          <LauncherInlineDetail
+            game={focusedGame}
+            active={detailTier >= 1}
+            onSelectGameAndReturnTop={(gid) => {
+              setSelectedGameId(gid);
+              returnToHeroTop(true);
+            }}
+            onBackToTop={() => returnToHeroTop(false)}
+          />
+        </section>
       </div>
     </div>
   );

@@ -120,6 +120,8 @@ interface RawServerRelease {
   title_zh?: string;
   edition_tags?: string[];
   companion_files?: string[];
+  documents?: Array<{ name?: string; source?: string; text?: string }>;
+  guides?: Array<{ name?: string; source?: string; text?: string }>;
 }
 
 interface RawServerWork {
@@ -152,6 +154,28 @@ interface RawServerWork {
   releases?: RawServerRelease[];
   documents?: WorkDocumentItem[];
   saves?: WorkSaveSummary[];
+  ss_metadata?: {
+    release_dates?: Record<string, string>;
+    media_inventory?: Array<{ type?: string; region?: string; url?: string; downloaded?: boolean }>;
+  } | null;
+  gamefaqs_data?: {
+    game?: {
+      community_stats?: {
+        rating?: { score?: string | number };
+        difficulty?: { level?: string };
+        length?: { hours?: string | number };
+      };
+      also_playing?: Array<{
+        title?: string;
+        platform?: string;
+        gamefaqs_id?: string;
+        cover_url?: string;
+        local_cover_url?: string;
+        cover_url_fallback?: string;
+        titles?: Record<string, string>;
+      }>;
+    };
+  } | null;
 }
 
 const STORAGE_KEY_API_BASE = 'vitrine_api_base';
@@ -499,6 +523,16 @@ export function mapServerWorkToGame(
       innerName: r.inner_name || undefined,
       editionTags: r.edition_tags || [],
       companionFiles: r.companion_files || [],
+      releaseDocs: Array.isArray(r.documents)
+        ? r.documents
+            .filter((d) => d && d.text)
+            .map((d) => ({ name: d.name || '附带文档', source: d.source, text: String(d.text || '') }))
+        : undefined,
+      guides: Array.isArray(r.guides)
+        ? r.guides
+            .filter((d) => d && d.text)
+            .map((d) => ({ name: d.name || '攻略文档', source: d.source, text: String(d.text || '') }))
+        : undefined,
     };
   });
 
@@ -506,6 +540,43 @@ export function mapServerWorkToGame(
   const title = decodeHtmlEntities(w.title_zh || w.title_en || w.title_jp || w.sort_title || w.work_key);
   const titleEn = decodeHtmlEntities(w.title_en || w.title_jp || title);
   const releaseDate = w.release_date || (w.year ? String(w.year) : '');
+
+  const gfStatsRaw = w.gamefaqs_data?.game?.community_stats;
+  const gfStats = gfStatsRaw
+    ? {
+        rating: gfStatsRaw.rating?.score ?? null,
+        difficulty: gfStatsRaw.difficulty?.level ?? null,
+        lengthHours: gfStatsRaw.length?.hours ?? null,
+      }
+    : undefined;
+
+  const alsoPlayingRaw = w.gamefaqs_data?.game?.also_playing;
+  const alsoPlaying = Array.isArray(alsoPlayingRaw)
+    ? alsoPlayingRaw
+        .filter((it) => it && it.title)
+        .map((it) => ({
+          title: decodeHtmlEntities(it.title || ''),
+          platform: it.platform || undefined,
+          coverUrl:
+            toFullUrl(base, it.local_cover_url || it.cover_url || it.cover_url_fallback) ||
+            it.cover_url ||
+            undefined,
+          gamefaqsId: it.gamefaqs_id || undefined,
+          titles: it.titles || undefined,
+        }))
+    : undefined;
+
+  const mediaInventory = w.ss_metadata?.media_inventory;
+  const mediaGallery = Array.isArray(mediaInventory)
+    ? mediaInventory
+        .filter((m) => m && m.downloaded && m.url && m.type && ['screenshot', 'box2dfront', 'box2dback', 'box3d', 'support', 'fanart', 'miximage'].includes(m.type))
+        .map((m) => ({
+          type: String(m.type || ''),
+          region: String(m.region || 'wor').toUpperCase(),
+          url: toFullUrl(base, m.url) || String(m.url || ''),
+        }))
+        .filter((m) => Boolean(m.url))
+    : undefined;
 
   return {
     id: w.work_key,
@@ -524,12 +595,16 @@ export function mapServerWorkToGame(
     developer: decodeHtmlEntities(w.developer),
     publisher: decodeHtmlEntities(w.publisher),
     releaseDate,
+    releaseDates: w.ss_metadata?.release_dates || undefined,
     genre: Array.isArray(w.genres) ? w.genres.map((x) => decodeHtmlEntities(x)).join(' / ') : '',
     players: decodeHtmlEntities(w.players) || '1 人',
     synopsis: decodeHtmlEntities(w.synopsis),
     ratingSs: w.rating_ss || undefined,
     ratingGf: w.rating_gf ?? undefined,
     metascore: w.metascore ?? undefined,
+    gfStats,
+    alsoPlaying,
+    mediaGallery,
     bindStatus: w.bind_status || 'unbound',
     defaultRegion: w.default_region || 'wor',
     regions: w.regions || [],

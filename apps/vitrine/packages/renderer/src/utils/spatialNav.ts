@@ -4,9 +4,10 @@ export type NavDir = 'up' | 'down' | 'left' | 'right';
 export type NavSource = 'keyboard' | 'gamepad';
 
 export interface VitrineNavEventDetail {
-  kind: 'dir' | 'confirm' | 'back' | 'more' | 'detail' | 'menu' | 'shoulder' | 'video' | 'search';
+  kind: 'dir' | 'confirm' | 'back' | 'more' | 'detail' | 'menu' | 'shoulder' | 'video' | 'search' | 'game_step';
   dir?: NavDir;
   shoulder?: 'l1' | 'r1' | 'l2' | 'r2';
+  delta?: -1 | 1;
   source: NavSource;
 }
 
@@ -321,7 +322,7 @@ export function scrollActiveContainerWithStick(dx: number, dy: number): void {
     candidates.push(
       ...Array.from(
         document.querySelectorAll<HTMLElement>(
-          '.library-grid-scroll, .artbook-list, .scroll-page, .ds-aux-grid, .modal-body'
+          '.launcher-detail-scroller, .library-grid-scroll, .artbook-list, .scroll-page, .ds-aux-grid, .modal-body'
         )
       )
     );
