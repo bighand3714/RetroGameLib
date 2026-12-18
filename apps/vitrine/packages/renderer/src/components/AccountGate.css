@@ -7,28 +7,27 @@
   justify-content: center;
   padding: 28px;
   overflow: auto;
-  color: #e5edf8;
-  font-family: "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
+  color: #f8fafc;
+  font-family: "Inter", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
   background:
-    radial-gradient(900px 520px at 15% 10%, rgba(59, 130, 246, .28), transparent 60%),
-    radial-gradient(850px 560px at 85% 90%, rgba(124, 58, 237, .2), transparent 60%),
-    #080d15;
+    radial-gradient(60% 50% at 50% 25%, rgba(255, 255, 255, 0.045), transparent 65%),
+    #090b0f;
 }
 
 .account-gate.is-overlay {
-  background: rgba(3, 7, 13, .74);
-  backdrop-filter: blur(12px);
+  background: rgba(4, 6, 10, 0.82);
+  backdrop-filter: blur(10px);
 }
 
 .account-gate-panel {
-  width: min(920px, 100%);
+  width: min(880px, 100%);
   max-height: calc(100vh - 56px);
   overflow: auto;
-  padding: 30px;
-  border-radius: 22px;
-  border: 1px solid rgba(148, 163, 184, .2);
-  background: linear-gradient(180deg, rgba(24, 34, 51, .97), rgba(12, 19, 31, .97));
-  box-shadow: 0 32px 80px rgba(0, 0, 0, .42);
+  padding: 32px;
+  border-radius: 18px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: #12151e;
+  box-shadow: 0 32px 80px rgba(0, 0, 0, 0.65);
 }
 
 .account-gate-panel.is-narrow {
@@ -43,59 +42,65 @@
 }
 
 .account-gate-brand {
-  color: #7dd3fc;
+  color: rgba(248, 250, 252, 0.56);
   font-size: 11px;
-  font-weight: 800;
-  letter-spacing: .16em;
+  font-weight: 700;
+  letter-spacing: 0.18em;
   margin-bottom: 6px;
 }
 
-.account-gate-brand span { color: #94a3b8; font-weight: 600; }
+.account-gate-brand span {
+  color: rgba(248, 250, 252, 0.36);
+  font-weight: 600;
+}
 
 .account-gate h2 {
   margin: 0;
-  font-size: 26px;
+  font-size: 24px;
   font-weight: 800;
-  letter-spacing: .01em;
+  letter-spacing: -0.01em;
 }
 
 .account-gate p {
   margin: 12px 0 16px;
-  color: #93a4bc;
+  color: rgba(248, 250, 252, 0.6);
   font-size: 13.5px;
-  line-height: 1.7;
+  line-height: 1.65;
 }
 
 .account-gate-close {
-  width: 36px;
-  height: 36px;
+  width: 34px;
+  height: 34px;
   border-radius: 50%;
-  border: 1px solid rgba(148, 163, 184, .24);
-  background: rgba(15, 23, 42, .65);
-  color: #cbd5e1;
-  font-size: 22px;
-  line-height: 1;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.05);
+  color: #f8fafc;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   cursor: pointer;
 }
 
-.account-gate-close:hover { background: rgba(30, 41, 59, .9); color: #fff; }
+.account-gate-close:hover {
+  background: rgba(255, 255, 255, 0.14);
+}
 
 .account-gate-device {
-  margin: 14px 0 18px;
-  color: #8ea0b9;
+  margin: 12px 0 18px;
+  color: rgba(248, 250, 252, 0.52);
   font-size: 12.5px;
 }
 
 .account-gate-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
-  gap: 16px;
-  margin: 22px 0;
+  grid-template-columns: repeat(auto-fill, minmax(176px, 1fr));
+  gap: 14px;
+  margin: 20px 0;
 }
 
 .account-profile-card {
   position: relative;
-  border-radius: 18px;
+  border-radius: 16px;
   min-height: 154px;
 }
 
@@ -109,50 +114,52 @@
   justify-content: center;
   gap: 7px;
   padding: 18px 12px 14px;
-  border-radius: 18px;
-  border: 2px solid transparent;
-  background: rgba(30, 41, 59, .55);
-  color: #e5edf8;
+  border-radius: 16px;
+  border: 1.5px solid rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.03);
+  color: #f8fafc;
   cursor: pointer;
-  transition: transform .15s ease, border-color .15s ease, background .15s ease;
+  transition: transform 0.15s ease, border-color 0.15s ease, background 0.15s ease;
 }
 
 .account-profile-main:hover,
 .account-profile-add:hover {
   transform: translateY(-2px);
-  border-color: rgba(99, 179, 255, .6);
-  background: rgba(37, 53, 78, .8);
+  border-color: rgba(255, 255, 255, 0.45);
+  background: rgba(255, 255, 255, 0.07);
 }
 
 .account-profile-card.is-current .account-profile-main {
-  border-color: rgba(99, 179, 255, .85);
-  box-shadow: 0 0 0 4px rgba(99, 179, 255, .12);
+  border-color: #ffffff;
+  background: rgba(255, 255, 255, 0.08);
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.45);
 }
 
 .account-profile-avatar {
-  width: 62px;
-  height: 62px;
+  width: 60px;
+  height: 60px;
   border-radius: 50%;
   display: grid;
   place-items: center;
-  background: linear-gradient(145deg, #2563eb, #7c3aed);
-  border: 2px solid rgba(255, 255, 255, .28);
-  font-size: 24px;
+  background: #1d222e;
+  border: 1.5px solid rgba(255, 255, 255, 0.22);
+  color: #ffffff;
+  font-size: 22px;
   font-weight: 800;
   line-height: 1;
 }
 
 .account-profile-avatar.is-add {
-  background: rgba(15, 23, 42, .5);
+  background: rgba(255, 255, 255, 0.04);
   border-style: dashed;
-  color: #93c5fd;
-  font-size: 30px;
+  color: rgba(248, 250, 252, 0.72);
+  font-size: 24px;
   font-weight: 400;
 }
 
 .account-profile-name {
-  font-size: 15px;
-  font-weight: 800;
+  font-size: 14.5px;
+  font-weight: 700;
   max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -160,7 +167,7 @@
 }
 
 .account-profile-handle {
-  color: #8294ad;
+  color: rgba(248, 250, 252, 0.5);
   font-size: 11.5px;
   max-width: 100%;
   overflow: hidden;
@@ -170,25 +177,31 @@
 
 .account-profile-role {
   font-size: 10.5px;
-  letter-spacing: .04em;
-  color: #93c5fd;
-  border: 1px solid rgba(96, 165, 250, .3);
+  letter-spacing: 0.04em;
+  color: rgba(248, 250, 252, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.14);
   border-radius: 999px;
   padding: 2px 8px;
 }
 
-.account-profile-role.role-owner { color: #c4b5fd; border-color: rgba(167, 139, 250, .4); }
-.account-profile-role.role-member { color: #94a3b8; border-color: rgba(148, 163, 184, .28); }
+.account-profile-role.role-owner {
+  color: #ffffff;
+  border-color: rgba(255, 255, 255, 0.3);
+}
+.account-profile-role.role-member {
+  color: rgba(248, 250, 252, 0.58);
+}
 
 .account-profile-current {
   position: absolute;
   top: 9px;
   right: 9px;
   font-size: 10px;
+  font-weight: 700;
   padding: 2px 7px;
   border-radius: 999px;
-  background: rgba(37, 99, 235, .85);
-  color: #fff;
+  background: #ffffff;
+  color: #090b0f;
 }
 
 .account-profile-remove {
@@ -198,19 +211,25 @@
   width: 24px;
   height: 24px;
   border-radius: 50%;
-  border: 1px solid rgba(148, 163, 184, .18);
-  background: rgba(2, 6, 23, .5);
-  color: #94a3b8;
-  font-size: 15px;
-  line-height: 1;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(9, 11, 15, 0.7);
+  color: rgba(248, 250, 252, 0.65);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   cursor: pointer;
   opacity: 0;
-  transition: opacity .15s ease;
+  transition: opacity 0.15s ease;
 }
 
 .account-profile-card:hover .account-profile-remove,
-.account-profile-remove:focus-visible { opacity: 1; }
-.account-profile-remove:hover { color: #ff8f8f; border-color: rgba(255, 107, 107, .45); }
+.account-profile-remove:focus-visible {
+  opacity: 1;
+}
+.account-profile-remove:hover {
+  color: #fca5a5;
+  border-color: rgba(248, 113, 113, 0.45);
+}
 
 .account-gate-form {
   display: flex;
@@ -222,7 +241,7 @@
 .account-gate-form label {
   display: block;
   margin: 12px 0 6px;
-  color: #8fa2ba;
+  color: rgba(248, 250, 252, 0.6);
   font-size: 12px;
 }
 
@@ -231,16 +250,15 @@
   box-sizing: border-box;
   padding: 11px 13px;
   border-radius: 10px;
-  border: 1px solid rgba(148, 163, 184, .22);
-  background: rgba(2, 6, 23, .5);
-  color: #e5edf8;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: #090b0f;
+  color: #f8fafc;
   font-size: 14px;
   outline: none;
 }
 
 .account-gate-form input:focus {
-  border-color: rgba(99, 179, 255, .75);
-  box-shadow: 0 0 0 3px rgba(99, 179, 255, .12);
+  border-color: #ffffff;
 }
 
 .account-gate-actions {
@@ -252,75 +270,67 @@
 }
 
 .account-gate-btn {
-  border: 1px solid rgba(148, 163, 184, .25);
-  background: rgba(30, 41, 59, .75);
-  color: #e5edf8;
-  border-radius: 10px;
-  padding: 10px 16px;
+  padding: 9px 18px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.08);
+  color: #f8fafc;
   font-size: 13px;
-  font-weight: 600;
+  font-weight: 700;
   cursor: pointer;
   text-decoration: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
 }
 
-.account-gate-btn:hover { border-color: rgba(99, 179, 255, .6); }
+.account-gate-btn:hover {
+  background: rgba(255, 255, 255, 0.16);
+}
 
 .account-gate-btn.is-primary {
-  border-color: transparent;
-  background: linear-gradient(135deg, #3b82f6, #2563eb);
-  color: #fff;
+  background: #ffffff;
+  color: #090b0f;
+  border-color: #ffffff;
 }
 
-.account-gate-btn.is-ghost { background: transparent; color: #94a3b8; }
-.account-gate-btn:disabled { opacity: .55; cursor: not-allowed; }
+.account-gate-btn.is-ghost {
+  background: transparent;
+  color: rgba(248, 250, 252, 0.68);
+}
 
 .account-gate-link {
-  margin-left: auto;
-  color: #7db8f5;
-  font-size: 12px;
+  color: rgba(248, 250, 252, 0.72);
+  font-size: 12.5px;
   text-decoration: none;
+  margin-left: auto;
 }
-
-.account-gate-link:hover { text-decoration: underline; }
-
-.account-gate-hint {
-  margin-top: 16px;
-  color: #7e90a8;
-  font-size: 12px;
-  line-height: 1.7;
+.account-gate-link:hover {
+  color: #ffffff;
+  text-decoration: underline;
 }
-
-.account-gate-hint code {
-  display: inline-block;
-  margin-top: 6px;
-  padding: 3px 6px;
-  border-radius: 5px;
-  background: rgba(2, 6, 23, .55);
-  color: #b6c7dc;
-  white-space: pre-wrap;
-  word-break: break-all;
-}
-
-.account-gate-hint a { color: #7db8f5; margin-left: 4px; }
 
 .account-gate-alert,
 .account-gate-error {
-  margin-top: 14px;
-  border-radius: 10px;
+  margin-top: 12px;
   padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(248, 113, 113, 0.35);
+  background: rgba(248, 113, 113, 0.12);
+  color: #fecaca;
   font-size: 12.5px;
-  line-height: 1.6;
-  color: #ffe3e3;
-  background: rgba(127, 29, 29, .35);
-  border: 1px solid rgba(255, 107, 107, .35);
 }
 
-@media (max-width: 640px) {
-  .account-gate { padding: 14px; align-items: flex-start; }
-  .account-gate-panel { padding: 20px; border-radius: 16px; }
-  .account-gate h2 { font-size: 22px; }
-  .account-gate-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
-  .account-profile-main, .account-profile-add, .account-profile-card { min-height: 136px; }
-  .account-profile-remove { opacity: 1; }
-  .account-gate-link { margin-left: 0; }
+.account-gate-hint {
+  margin-top: 18px;
+  padding-top: 14px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  color: rgba(248, 250, 252, 0.5);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.account-gate-hint a {
+  color: #f8fafc;
+  margin-left: 6px;
 }

@@ -97,7 +97,7 @@ export const Showcase3D: React.FC<Showcase3DProps> = ({
     key.position.set(2.5, 3.2, 3.8);
     scene.add(key);
 
-    const spatialRig = spatialBg ? buildSpatialBackdrop('#38bdf8') : null;
+    const spatialRig = spatialBg ? buildSpatialBackdrop('#cbd5e1') : null;
     if (spatialRig) {
       scene.add(spatialRig.group);
     }
@@ -105,9 +105,9 @@ export const Showcase3D: React.FC<Showcase3DProps> = ({
     if (showRing) {
       const ringGeo = new THREE.TorusGeometry(0.98, 0.01, 12, 64);
       const ringMat = new THREE.MeshBasicMaterial({
-        color: new THREE.Color('#38bdf8'),
+        color: new THREE.Color('#e2e8f0'),
         transparent: true,
-        opacity: 0.65,
+        opacity: 0.42,
       });
       ringMatRef.current = ringMat;
       const ring = new THREE.Mesh(ringGeo, ringMat);
@@ -208,7 +208,7 @@ export const Showcase3D: React.FC<Showcase3DProps> = ({
     group.clear();
 
     if (ringMatRef.current) {
-      ringMatRef.current.color.set(game.accent || '#38bdf8');
+      ringMatRef.current.color.set('#e2e8f0');
     }
 
     const dim = PLATFORM_DIMENSIONS[game.platformId] || {

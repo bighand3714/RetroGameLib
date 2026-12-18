@@ -14,6 +14,7 @@ import {
   setNavFocus,
 } from '../utils/spatialNav';
 import { Showcase3D } from './Showcase3D';
+import { Icons } from './Icons';
 import { MarqueeTitle } from './MarqueeTitle';
 import { SyncBadge } from './SyncBadge';
 import { RETRO_WASM_CORES } from './WebRetroPlayer';
@@ -96,8 +97,6 @@ export const LibraryView: React.FC = () => {
   const [gridCols, setGridCols] = useState(6);
   const [gridGap, setGridGap] = useState(16);
   const [coverRatios, setCoverRatios] = useState<Record<string, number>>({});
-  const [platTabW, setPlatTabW] = useState<number>(104);
-  const [platOverlapPx, setPlatOverlapPx] = useState<number>(0);
 
   const listRef = useRef<HTMLDivElement>(null);
   const gridRef = useRef<HTMLDivElement>(null);
@@ -223,51 +222,14 @@ export const LibraryView: React.FC = () => {
     };
   }, [platformDropdownOpen]);
 
-  // 计算统一平台标签宽度（严格以最长缩写名称宽度 + 左右内边距为准）与非当前平台堆叠重叠量
-  useLayoutEffect(() => {
+  // 切换平台时将当前平台胶囊滚动到可视区域
+  useEffect(() => {
     const strip = platStripRef.current;
     if (!strip) return;
-
-    const recalcTabs = () => {
-      const inners = Array.from(strip.querySelectorAll<HTMLElement>('.lib-plat-tab-inner'));
-      let maxW = 48;
-      inners.forEach((el) => {
-        const w = Math.ceil(el.getBoundingClientRect().width) + 24;
-        if (w > maxW) maxW = w;
-      });
-      setPlatTabW(maxW);
-
-      const stripW = Math.max(200, strip.clientWidth - 6);
-      const count = visiblePlatforms.length;
-      if (count <= 1) {
-        setPlatOverlapPx(0);
-        return;
-      }
-      const normalGap = 6;
-      if (count * maxW + (count - 1) * normalGap <= stripW) {
-        setPlatOverlapPx(-normalGap);
-      } else {
-        const availForStacked = Math.max(0, stripW - 2 * maxW - 8);
-        const step = Math.floor(availForStacked / Math.max(1, count - 2));
-        const minExposedStep = 20;
-        const clampedStep = Math.max(minExposedStep, Math.min(maxW + normalGap, step));
-        setPlatOverlapPx(maxW - clampedStep);
-      }
-    };
-
-    recalcTabs();
     const activeTab = strip.querySelector<HTMLElement>('.lib-plat-tab.is-active');
     if (activeTab) {
       activeTab.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'smooth' });
     }
-
-    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(recalcTabs) : null;
-    ro?.observe(strip);
-    window.addEventListener('resize', recalcTabs);
-    return () => {
-      ro?.disconnect();
-      window.removeEventListener('resize', recalcTabs);
-    };
   }, [visiblePlatforms, activePlatformId]);
 
   // 右侧媒体舞台自适应高度（列表式）
@@ -510,7 +472,7 @@ export const LibraryView: React.FC = () => {
             const movedUp = moveSpatialFocus('up', previewPaneRef.current);
             if (!movedUp) {
               ev.preventDefault();
-              const modeBtn = subbarRef.current?.querySelector<HTMLElement>('.lib-mode-tab');
+              const modeBtn = subbarRef.current?.querySelector<HTMLElement>('.lib-mode-btn');
               if (modeBtn) setNavFocus(modeBtn);
             } else {
               ev.preventDefault();
@@ -645,198 +607,172 @@ export const LibraryView: React.FC = () => {
     previewGame?.media?.cover ||
     (previewGame ? makeFallbackCover(previewGame.title, previewGame.titleEn, previewGame.platformShort, previewGame.accent) : '');
 
-  const previewFanartBg = previewGame
-    ? previewGame.media?.fanart ||
-      previewGame.media?.screenshot ||
-      previewGame.media?.miximage ||
-      makeFallbackFanart(previewGame.title, previewGame.platformShort, previewGame.accent)
-    : '';
-
-  const isWebPlayable = activePlatformId === 'famicom' || Boolean(RETRO_WASM_CORES[activePlatformId]);
-
   return (
     <div className="library-shell">
-      {/* 顶部天马式横向平台栏：最左侧平台下拉按钮 + 全称横向标签（溢出平台右侧堆叠呈现） */}
-      <div className="library-platform-bar">
-        <div className="lib-plat-dropdown-wrap" ref={dropdownWrapRef}>
-          <button
-            ref={dropdownBtnRef}
-            type="button"
-            className={`lib-plat-dropdown-btn ${platformDropdownOpen ? 'is-open' : ''}`}
-            onClick={() => setPlatformDropdownOpen((v) => !v)}
-            title="下拉选择所有平台"
-            aria-expanded={platformDropdownOpen}
-          >
-            <span className="lib-plat-menu-icon">☰</span>
-            <span>{currentPlatform?.name || activePlatformId}</span>
-            <span className="lib-plat-caret">▾</span>
-          </button>
+      {/* 合并为单行纯净主机筛选条：左侧平台选择 + 右侧过滤/搜索/视图切换 */}
+      <div className="library-topbar">
+        <div className="library-platform-bar">
+          <div className="lib-plat-dropdown-wrap" ref={dropdownWrapRef}>
+            <button
+              ref={dropdownBtnRef}
+              type="button"
+              className={`lib-plat-dropdown-btn ${platformDropdownOpen ? 'is-open' : ''}`}
+              onClick={() => setPlatformDropdownOpen((v) => !v)}
+              title="选择游戏平台"
+              aria-expanded={platformDropdownOpen}
+            >
+              <span>{currentPlatform?.name || activePlatformId}</span>
+              <span style={{ color: 'var(--text-muted)', fontWeight: 600 }}>({platformGames.length})</span>
+              <Icons.ChevronDown size={13} />
+            </button>
 
-          {platformDropdownOpen && (
-            <div ref={dropdownMenuRef} className="lib-plat-dropdown-menu" role="menu" data-nav-scope="popover">
-              <div className="lib-plat-dropdown-head">
-                <span>选择游戏平台 ({visiblePlatforms.length})</span>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                  <label style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 12, cursor: 'pointer' }}>
-                    <input
-                      type="checkbox"
-                      checked={showEmptyPlatforms}
-                      onChange={(e) => setShowEmptyPlatforms(e.target.checked)}
-                    />
-                    <span>空平台</span>
-                  </label>
-                  <button
-                    type="button"
-                    className="btn-ghost btn-sm"
-                    onClick={() => refreshAll(false)}
-                    title="刷新服务端目录"
-                  >
-                    🔄
-                  </button>
+            {platformDropdownOpen && (
+              <div ref={dropdownMenuRef} className="lib-plat-dropdown-menu" role="menu" data-nav-scope="popover">
+                <div className="lib-plat-dropdown-head">
+                  <span>游戏平台 ({visiblePlatforms.length})</span>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                    <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--text-muted)', cursor: 'pointer' }}>
+                      <input
+                        type="checkbox"
+                        checked={showEmptyPlatforms}
+                        onChange={(e) => setShowEmptyPlatforms(e.target.checked)}
+                      />
+                      <span>空平台</span>
+                    </label>
+                    <button
+                      type="button"
+                      className="btn-ghost btn-sm"
+                      onClick={() => refreshAll(false)}
+                      title="刷新目录"
+                      aria-label="刷新目录"
+                    >
+                      <Icons.Refresh size={13} />
+                    </button>
+                  </div>
+                </div>
+                <div className="lib-plat-dropdown-list vitrine-scroll">
+                  {visiblePlatforms.map((p) => {
+                    const active = p.id === activePlatformId;
+                    const webOk = p.id === 'famicom' || Boolean(RETRO_WASM_CORES[p.id]);
+                    const stats = boundStatsByPlatform[p.id];
+                    return (
+                      <button
+                        key={p.id}
+                        type="button"
+                        className={`lib-plat-dropdown-item ${active ? 'is-active' : ''}`}
+                        onClick={() => selectPlatform(p.id)}
+                      >
+                        <span className="lib-plat-dot" style={{ background: active ? '#ffffff' : 'rgba(255,255,255,0.28)' }} />
+                        <span className="lib-plat-item-name">{p.name}</span>
+                        <span className="lib-plat-item-meta">
+                          {webOk && <span className="pill-badge synced">直玩</span>}
+                          {stats && stats.total > 0 && (
+                            <span className="lib-plat-item-stat">
+                              {stats.bound}/{stats.total}
+                            </span>
+                          )}
+                          <span className="pill-badge">{p.count}</span>
+                        </span>
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
-              <div className="lib-plat-dropdown-list vitrine-scroll">
-                {visiblePlatforms.map((p) => {
-                  const active = p.id === activePlatformId;
-                  const webOk = p.id === 'famicom' || Boolean(RETRO_WASM_CORES[p.id]);
-                  const stats = boundStatsByPlatform[p.id];
-                  return (
-                    <button
-                      key={p.id}
-                      type="button"
-                      className={`lib-plat-dropdown-item ${active ? 'is-active' : ''}`}
-                      onClick={() => selectPlatform(p.id)}
-                    >
-                      <span className="lib-plat-dot" style={{ background: p.accent }} />
-                      <span className="lib-plat-item-name">{p.name}</span>
-                      <span className="lib-plat-item-meta">
-                        {webOk && <span className="pill-badge synced">直玩</span>}
-                        {stats && stats.total > 0 && (
-                          <span className="lib-plat-item-stat">
-                            {stats.bound}/{stats.total}
-                          </span>
-                        )}
-                        <span className="pill-badge">{p.count}</span>
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-        </div>
+            )}
+          </div>
 
-        <div
-          className="lib-plat-strip"
-          ref={platStripRef}
-          style={{ '--plat-tab-w': `${platTabW}px` } as React.CSSProperties}
-          onWheel={(e) => {
-            if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
-              e.currentTarget.scrollLeft += e.deltaY;
-            }
-          }}
-        >
-          {(() => {
-            const activeIdx = visiblePlatforms.findIndex((p) => p.id === activePlatformId);
-            return visiblePlatforms.map((p, idx) => {
+          <div
+            className="lib-plat-strip"
+            ref={platStripRef}
+            onWheel={(e) => {
+              if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+                e.currentTarget.scrollLeft += e.deltaY;
+              }
+            }}
+          >
+            {visiblePlatforms.map((p) => {
               const active = p.id === activePlatformId;
-              const isLast = idx === visiblePlatforms.length - 1;
-              const isNextAfterActive = activeIdx >= 0 && idx === activeIdx + 1;
-              const ml =
-                idx === 0
-                  ? 0
-                  : isNextAfterActive
-                    ? 6
-                    : -platOverlapPx;
-              // 当右侧存在重叠标签遮挡居中文字时（非激活、非最末位），默认隐藏避免裁切半个字母，悬停抬起时显示
-              const nextIsOverlapping = !isLast && !(activeIdx >= 0 && idx === activeIdx) && platOverlapPx > 12;
               return (
                 <button
                   key={p.id}
                   type="button"
-                  className={`lib-plat-tab ${active ? 'is-active' : ''} ${nextIsOverlapping ? 'is-stacked-covered' : ''}`}
-                  style={
-                    {
-                      '--plat-accent': p.accent,
-                      marginLeft: `${ml}px`,
-                      zIndex: active ? 200 : idx + 1,
-                    } as React.CSSProperties
-                  }
+                  className={`lib-plat-tab ${active ? 'is-active' : ''}`}
                   onClick={() => selectPlatform(p.id)}
                   title={`${p.name} (${p.count})`}
                 >
-                  <span className="lib-plat-tab-inner">{p.short || p.name}</span>
+                  {p.short || p.name}
                 </button>
               );
-            });
-          })()}
+            })}
+          </div>
         </div>
-      </div>
 
-      {/* 下方游戏工作区外壳：单行筛选栏 + 右侧融合式 列表/图块 切换标签 */}
-      <div className="library-workspace">
-        <div className="library-subbar" ref={subbarRef}>
-          <div className="library-subbar-left">
-            <span className="library-subbar-title">
-              {currentPlatform?.name || activePlatformId} ({platformGames.length})
+        <div className="library-controls-right" ref={subbarRef}>
+          <div className="library-filter-tabs">
+            <button
+              type="button"
+              className={`lib-filter-btn ${bindFilter === 'all' ? 'is-active' : ''}`}
+              onClick={() => setBindFilter('all')}
+            >
+              全部
+            </button>
+            <button
+              type="button"
+              className={`lib-filter-btn ${bindFilter === 'bound' ? 'is-active' : ''}`}
+              onClick={() => setBindFilter('bound')}
+              title={`已匹配元数据 (${boundCount})`}
+            >
+              已匹配
+            </button>
+            <button
+              type="button"
+              className={`lib-filter-btn ${bindFilter === 'unbound' ? 'is-active' : ''}`}
+              onClick={() => setBindFilter('unbound')}
+              title={`未匹配元数据 (${unboundCount})`}
+            >
+              未绑定
+            </button>
+          </div>
+
+          <div className="lib-search-box">
+            <span className="lib-search-icon">
+              <Icons.Search size={13} />
             </span>
-            {isWebPlayable && <span className="pill-badge synced">支持网页直玩</span>}
-            <div className="library-filter-tabs">
-              <button
-                type="button"
-                className={`lib-filter-btn ${bindFilter === 'all' ? 'is-active' : ''}`}
-                onClick={() => setBindFilter('all')}
-              >
-                全部 ({allPlatformGames.length})
-              </button>
-              <button
-                type="button"
-                className={`lib-filter-btn ${bindFilter === 'bound' ? 'is-active' : ''}`}
-                onClick={() => setBindFilter('bound')}
-              >
-                已匹配 ({boundCount})
-              </button>
-              <button
-                type="button"
-                className={`lib-filter-btn ${bindFilter === 'unbound' ? 'is-active' : ''}`}
-                onClick={() => setBindFilter('unbound')}
-              >
-                未绑定 ({unboundCount})
-              </button>
-            </div>
             <input
               className="input-field library-filter-input"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="过滤当前平台游戏..."
+              placeholder="过滤当前平台..."
             />
           </div>
 
-          <div className="library-subbar-right">
-            <div className="lib-mode-dock" role="tablist" aria-label="游戏库视图模式">
-              <button
-                type="button"
-                role="tab"
-                aria-selected={viewMode === 'list'}
-                className={`lib-mode-tab ${viewMode === 'list' ? 'is-active' : ''}`}
-                onClick={() => updateGlobalSettings({ libraryViewMode: 'list' })}
-              >
-                ☰ 列表式
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={viewMode === 'grid'}
-                className={`lib-mode-tab ${viewMode === 'grid' ? 'is-active' : ''}`}
-                onClick={() => updateGlobalSettings({ libraryViewMode: 'grid' })}
-              >
-                ⊞ 图块式
-              </button>
-            </div>
+          <div className="lib-view-toggle" role="tablist" aria-label="游戏库视图模式">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={viewMode === 'list'}
+              className={`lib-mode-btn ${viewMode === 'list' ? 'is-active' : ''}`}
+              onClick={() => updateGlobalSettings({ libraryViewMode: 'list' })}
+            >
+              <Icons.List size={13} />
+              <span>列表</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={viewMode === 'grid'}
+              className={`lib-mode-btn ${viewMode === 'grid' ? 'is-active' : ''}`}
+              onClick={() => updateGlobalSettings({ libraryViewMode: 'grid' })}
+            >
+              <Icons.Grid size={13} />
+              <span>图块</span>
+            </button>
           </div>
         </div>
+      </div>
 
-        {/* 1. 列表式（左侧竖向字母栏 + 列表 | 右侧 Server 风大舞台 + 元数据卡片） */}
+      {/* 下方游戏工作区 */}
+      <div className="library-workspace">
         {viewMode === 'list' ? (
           <div className="artbook-split">
             <div className="artbook-list-body">
@@ -847,7 +783,7 @@ export const LibraryView: React.FC = () => {
                   title={sortDir === 'asc' ? '当前正序（点击切换倒序）' : '当前倒序（点击切换正序）'}
                   onClick={() => setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'))}
                 >
-                  {sortDir === 'asc' ? '↑' : '↓'}
+                  {sortDir === 'asc' ? <Icons.ArrowUp size={11} /> : <Icons.ArrowDown size={11} />}
                 </button>
                 {alphaOrder.map((lt) => {
                   const count = availableLetterCounts[lt] || 0;
@@ -869,7 +805,7 @@ export const LibraryView: React.FC = () => {
 
               <div ref={listRef} className="artbook-list vitrine-scroll">
                 {platformGames.length === 0 && (
-                  <div style={{ padding: 24, color: 'var(--text-muted)', textAlign: 'center' }}>
+                  <div style={{ padding: 24, color: 'var(--text-muted)', textAlign: 'center', fontSize: 13 }}>
                     当前筛选条件下暂无游戏
                   </div>
                 )}
@@ -877,6 +813,7 @@ export const LibraryView: React.FC = () => {
                   const g = getMergedGameDisplay(raw);
                   const active = previewGame?.id === g.id;
                   const lt = getGameLetter(raw);
+                  const yearLabel = g.releaseDate?.slice(0, 4) || (g.year ? String(g.year) : '—');
                   return (
                     <div
                       key={g.id}
@@ -896,16 +833,11 @@ export const LibraryView: React.FC = () => {
                           active={active}
                           className="artbook-row-title"
                         />
-                        <div style={{ fontSize: 11.5, color: 'var(--text-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                          {[g.developer, g.releaseDate || (g.year ? String(g.year) : ''), g.genre]
-                            .filter(Boolean)
-                            .join(' · ') || `${g.titleEn} · 未绑定元数据`}{' '}
-                          · {g.releases.length} 个版本
+                        <div style={{ fontSize: 11, color: 'var(--text-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', marginTop: 2 }}>
+                          {[g.developer, g.genre].filter(Boolean).join(' · ') || g.titleEn || g.platformShort}
                         </div>
                       </div>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
-                        <SyncBadge state={g.syncState} compact />
-                      </div>
+                      <span className="artbook-row-year">{yearLabel}</span>
                     </div>
                   );
                 })}
@@ -914,14 +846,6 @@ export const LibraryView: React.FC = () => {
 
             {previewGame && previewEff ? (
               <div className="artbook-preview" ref={previewPaneRef}>
-                {previewFanartBg && (
-                  <div
-                    className="artbook-preview-fanart"
-                    style={{ backgroundImage: `url("${previewFanartBg}")` }}
-                  />
-                )}
-
-                {/* 上部：对齐 Server 端的大尺寸媒体舞台（Miximage / 3D / 视频切换） */}
                 <div className="artbook-stage" ref={stageRef}>
                   {previewGame.media?.wheel && (stageMode !== 'miximage' || !previewGame.media?.miximage) && (
                     <img
@@ -937,14 +861,16 @@ export const LibraryView: React.FC = () => {
                         className={`stage-capsule-btn ${stageMode === 'miximage' ? 'is-active' : ''}`}
                         onClick={() => setStageMode('miximage')}
                       >
-                        🖼 Miximages
+                        <Icons.Image size={12} />
+                        <span>Miximage</span>
                       </button>
                       <button
                         type="button"
                         className={`stage-capsule-btn ${stageMode === '3d' ? 'is-active' : ''}`}
                         onClick={() => setStageMode('3d')}
                       >
-                        🧊 3D 展示
+                        <Icons.Box size={12} />
+                        <span>3D 展台</span>
                       </button>
                       {previewGame.media?.video && (
                         <button
@@ -952,7 +878,8 @@ export const LibraryView: React.FC = () => {
                           className={`stage-capsule-btn ${stageMode === 'video' ? 'is-active' : ''}`}
                           onClick={() => setStageMode((m) => (m === 'video' ? 'miximage' : 'video'))}
                         >
-                          🎬 演示视频
+                          <Icons.Film size={12} />
+                          <span>演示视频</span>
                         </button>
                       )}
                     </div>
@@ -982,18 +909,18 @@ export const LibraryView: React.FC = () => {
                         interactive={true}
                         frameless={true}
                         showRing={false}
+                        spatialBg={false}
                         height={stageHeight}
                       />
                     )}
                   </div>
                 </div>
 
-                {/* 下部：对齐 Server 端的质感元数据卡片 */}
                 <div className="artbook-meta-card">
                   <div className="artbook-meta-head">
                     <div style={{ minWidth: 0 }}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-                        <h3 style={{ fontSize: 19, fontWeight: 800 }}>{previewGame.title}</h3>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                        <h3 style={{ fontSize: 18, fontWeight: 800 }}>{previewGame.title}</h3>
                         <SyncBadge state={previewGame.syncState} compact />
                       </div>
                       {previewGame.titleEn && previewGame.titleEn !== previewGame.title && (
@@ -1005,60 +932,56 @@ export const LibraryView: React.FC = () => {
 
                     <div className="artbook-meta-actions">
                       <button className="btn-primary btn-sm" onClick={() => launchGame(previewGame.id)}>
-                        ▶ 启动游戏
+                        <Icons.Play size={12} fill="currentColor" />
+                        <span>启动游戏</span>
                       </button>
                       <button className="btn-secondary btn-sm" onClick={() => openGameDetail(previewGame.id, 'library-list')}>
-                        📖 详情
-                      </button>
-                      <button className="btn-ghost btn-sm" onClick={() => openGameMenu(previewGame.id, 'menu')}>
-                        + 设置
+                        <Icons.BookOpen size={12} />
+                        <span>详情</span>
                       </button>
                       {backendOnline && previewGame.syncState !== 'synced' && (
-                        <button className="btn-secondary btn-sm" onClick={() => pullGamesToLocal({ gameKeys: [previewGame.id] })}>
-                          📥 缓存
+                        <button className="btn-ghost btn-sm" onClick={() => pullGamesToLocal({ gameKeys: [previewGame.id] })} title="缓存到本地">
+                          <Icons.Download size={12} />
                         </button>
                       )}
                       {previewGame.syncState === 'synced' && (
-                        <button className="btn-danger btn-sm" onClick={() => removeLocalCopy(previewGame.id)}>
-                          🧹 释放
+                        <button className="btn-ghost btn-sm" onClick={() => removeLocalCopy(previewGame.id)} title="释放本地缓存">
+                          <Icons.Trash size={12} />
                         </button>
                       )}
                       {backendOnline && !previewGame.scraped && (
-                        <button className="btn-ghost btn-sm" onClick={() => scrapeGame(previewGame.id)}>
-                          ⚡ 刮削
+                        <button className="btn-ghost btn-sm" onClick={() => scrapeGame(previewGame.id)} title="刮削元数据">
+                          <Icons.Zap size={12} />
                         </button>
                       )}
                       {backendOnline && previewGame.releases[0] && (
                         <button
                           className="btn-ghost btn-sm"
                           onClick={() => handleDownloadRom(previewGame.releases[0])}
+                          title="下载 ROM"
                         >
-                          ⬇ ROM
+                          <Icons.HardDrive size={12} />
                         </button>
                       )}
+                      <button className="btn-circle-more is-sm" onClick={() => openGameMenu(previewGame.id, 'menu')} title="更多操作与设置" aria-label="更多操作">
+                        <Icons.More size={14} />
+                      </button>
                     </div>
                   </div>
 
                   <div className="meta-facts">
-                    <span className={`meta-fact-chip ${previewGame.scraped ? 'is-bound' : 'is-unbound'}`}>
-                      {previewGame.scraped ? '已绑定元数据' : '未绑定元数据'}
-                    </span>
-                    {previewGame.developer && <span className="meta-fact-chip">开发: {previewGame.developer}</span>}
-                    {previewGame.publisher && <span className="meta-fact-chip">发行: {previewGame.publisher}</span>}
-                    {previewGame.releaseDate && <span className="meta-fact-chip">发售: {previewGame.releaseDate}</span>}
-                    {previewGame.genre && <span className="meta-fact-chip">类型: {previewGame.genre}</span>}
-                    {previewGame.players && <span className="meta-fact-chip">人数: {previewGame.players}</span>}
-                    {previewGame.ratingSs && <span className="meta-fact-chip">SS 评分: {previewGame.ratingSs}</span>}
-                    {previewGame.ratingGf != null && <span className="meta-fact-chip">GF 评分: {previewGame.ratingGf}</span>}
-                    {previewGame.hasSave && <span className="meta-fact-chip">💾 服务端云存档</span>}
+                    {previewGame.developer && <span className="meta-fact-chip">{previewGame.developer}</span>}
+                    {previewGame.releaseDate && <span className="meta-fact-chip">{previewGame.releaseDate}</span>}
+                    {previewGame.genre && <span className="meta-fact-chip">{previewGame.genre}</span>}
+                    {previewGame.players && <span className="meta-fact-chip">{previewGame.players}</span>}
+                    <span className="meta-fact-chip">{previewGame.releases.length} 版本</span>
+                    {previewGame.ratingSs && <span className="meta-fact-chip">SS {previewGame.ratingSs}</span>}
+                    {previewGame.ratingGf != null && <span className="meta-fact-chip">GF {previewGame.ratingGf}</span>}
                   </div>
 
-                  <p className="artbook-meta-synopsis">
-                    {previewGame.synopsis ||
-                      (previewGame.scraped
-                        ? '该作品已绑定，但服务端暂无文字简介，可点击「+ 设置」手动补充。'
-                        : '该作品在服务端处于未绑定状态（尚未匹配 ScreenScraper / GameFAQs），故暂无开发商、发售日与简介；可点击「⚡ 刮削」或在服务端管理台绑定。')}
-                  </p>
+                  {previewGame.synopsis && (
+                    <p className="artbook-meta-synopsis">{previewGame.synopsis}</p>
+                  )}
                 </div>
               </div>
             ) : (
@@ -1068,7 +991,6 @@ export const LibraryView: React.FC = () => {
             )}
           </div>
         ) : (
-          /* 2. 图块式（左侧竖向字母栏 + 封面比例自适应网格，无右侧大片留白） */
           <div className="library-grid-body">
             <div className="artbook-alpha-bar" ref={alphaBarGridRef} aria-label="排序与按字母快速跳转">
               <button
@@ -1077,7 +999,7 @@ export const LibraryView: React.FC = () => {
                 title={sortDir === 'asc' ? '当前正序（点击切换倒序）' : '当前倒序（点击切换正序）'}
                 onClick={() => setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'))}
               >
-                {sortDir === 'asc' ? '↑' : '↓'}
+                {sortDir === 'asc' ? <Icons.ArrowUp size={11} /> : <Icons.ArrowDown size={11} />}
               </button>
               {alphaOrder.map((lt) => {
                 const count = availableLetterCounts[lt] || 0;
@@ -1099,7 +1021,7 @@ export const LibraryView: React.FC = () => {
 
             <div className="library-grid-scroll vitrine-scroll" ref={gridRef}>
               {platformGames.length === 0 ? (
-                <div style={{ padding: 36, color: 'var(--text-muted)', textAlign: 'center' }}>
+                <div style={{ padding: 36, color: 'var(--text-muted)', textAlign: 'center', fontSize: 13 }}>
                   当前筛选条件下暂无游戏
                 </div>
               ) : (
@@ -1107,7 +1029,7 @@ export const LibraryView: React.FC = () => {
                   className={`library-grid-wall density-${gridDensity}`}
                   style={{
                     gridTemplateColumns: `repeat(${gridCols}, minmax(0, 1fr))`,
-                    gap: `${gridGap + 4}px ${gridGap}px`,
+                    gap: `${gridGap + 6}px ${gridGap}px`,
                   }}
                 >
                   {platformGames.map((raw) => {
@@ -1154,25 +1076,27 @@ export const LibraryView: React.FC = () => {
                               type="button"
                               className="lib-grid-quick-btn is-play"
                               title="启动游戏"
+                              aria-label="启动游戏"
                               onClick={(e) => {
                                 e.stopPropagation();
                                 setSelectedGameId(g.id);
                                 launchGame(g.id);
                               }}
                             >
-                              ▶
+                              <Icons.Play size={13} fill="currentColor" />
                             </button>
                             <button
                               type="button"
                               className="lib-grid-quick-btn"
                               title="独立设置与菜单 (+)"
+                              aria-label="更多操作"
                               onClick={(e) => {
                                 e.stopPropagation();
                                 setSelectedGameId(g.id);
                                 openGameMenu(g.id, 'menu');
                               }}
                             >
-                              ⋯
+                              <Icons.More size={14} />
                             </button>
                           </div>
                         </div>

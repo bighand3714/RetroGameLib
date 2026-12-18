@@ -3,6 +3,7 @@ import type { BackgroundMetaTier, ModelMode } from '@vitrine/core';
 import { useVitrine } from '../store/VitrineContext';
 import { sound } from '../utils/audioEngine';
 import { type VitrineNavEventDetail, focusFirstInScope } from '../utils/spatialNav';
+import { Icons } from './Icons';
 import { SyncBadge } from './SyncBadge';
 import { RETRO_WASM_CORES } from './WebRetroPlayer';
 
@@ -142,32 +143,37 @@ export const GameMenuModal: React.FC = () => {
       <div ref={panelRef} className="modal-panel" style={{ maxWidth: 760 }} onClick={(e) => e.stopPropagation()}>
         <div className="modal-head">
           <div>
-            <div style={{ fontSize: 11.5, color: 'var(--accent)', fontWeight: 700 }}>
-              [+] 操作与独立设置 · {game.platformShort}
+            <div className="modal-head-kicker">
+              {game.platformShort} · 快捷操作与独立配置
             </div>
             <h3 style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 2 }}>
               <span>{game.title}</span>
               <SyncBadge state={game.syncState} compact />
-              {locked && <span className="pill-badge">🔒 已锁定</span>}
+              {locked && (
+                <span className="pill-badge">
+                  <Icons.Lock size={11} />
+                  <span>已锁定</span>
+                </span>
+              )}
             </h3>
           </div>
-          <div style={{ display: 'flex', gap: 8 }}>
+          <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
             <button
               className={`nav-tab ${tab === 'menu' ? 'is-active' : ''}`}
-              style={{ padding: '5px 11px', fontSize: 12 }}
+              style={{ padding: '5px 10px', fontSize: 12.5 }}
               onClick={() => setTab('menu')}
             >
               快捷操作
             </button>
             <button
               className={`nav-tab ${tab === 'config' ? 'is-active' : ''}`}
-              style={{ padding: '5px 11px', fontSize: 12 }}
+              style={{ padding: '5px 10px', fontSize: 12.5 }}
               onClick={() => setTab('config')}
             >
-              独立设置 &amp; 元数据
+              独立设置
             </button>
-            <button className="btn-ghost btn-sm" onClick={closeGameMenu}>
-              ✕
+            <button className="btn-ghost btn-sm" onClick={closeGameMenu} aria-label="关闭">
+              <Icons.Close size={14} />
             </button>
           </div>
         </div>
@@ -182,7 +188,8 @@ export const GameMenuModal: React.FC = () => {
                   launchGame(game.id);
                 }}
               >
-                ▶ 直接启动游戏
+                <Icons.Play size={14} fill="currentColor" />
+                <span>直接启动游戏</span>
               </button>
               <button
                 className="btn-secondary"
@@ -191,7 +198,8 @@ export const GameMenuModal: React.FC = () => {
                   openGameDetail(game.id);
                 }}
               >
-                📖 打开游戏详情页
+                <Icons.BookOpen size={14} />
+                <span>打开游戏详情页</span>
               </button>
               {game.media?.video && route === 'launcher' && (
                 <button
@@ -205,18 +213,23 @@ export const GameMenuModal: React.FC = () => {
                     closeGameMenu();
                   }}
                 >
-                  {launcherVideoStatus === 'playing'
-                    ? '⏸ 停止背景演示'
-                    : launcherVideoStatus === 'paused_tail'
-                      ? '↻ 重播背景演示'
-                      : '🎬 播放背景演示'}
+                  {launcherVideoStatus === 'playing' ? <Icons.Pause size={14} /> : <Icons.Film size={14} />}
+                  <span>
+                    {launcherVideoStatus === 'playing'
+                      ? '停止背景演示'
+                      : launcherVideoStatus === 'paused_tail'
+                        ? '重播背景演示'
+                        : '播放背景演示'}
+                  </span>
                 </button>
               )}
               <button className={cfg.inLauncher ? 'btn-danger' : 'btn-secondary'} onClick={handleToggleLauncher}>
-                {cfg.inLauncher ? '🗑 从启动页移除' : '➕ 添加到启动页'}
+                {cfg.inLauncher ? <Icons.Trash size={14} /> : <Icons.Plus size={14} />}
+                <span>{cfg.inLauncher ? '从启动页移除' : '添加到启动页'}</span>
               </button>
               <button className="btn-secondary" onClick={() => setTab('config')}>
-                ⚙ 修改独立参数与元数据
+                <Icons.Sliders size={14} />
+                <span>独立参数与元数据</span>
               </button>
               {game.hasNas && !game.hasLocal && (
                 <button
@@ -226,7 +239,8 @@ export const GameMenuModal: React.FC = () => {
                     pullGamesToLocal({ gameKeys: [game.id] });
                   }}
                 >
-                  📥 从 NAS 拉取到本地
+                  <Icons.Download size={14} />
+                  <span>缓存到本地</span>
                 </button>
               )}
               {game.syncState === 'synced' && (
@@ -234,7 +248,7 @@ export const GameMenuModal: React.FC = () => {
                   className="btn-danger"
                   onClick={async () => {
                     const ok = await confirmAction(
-                      '确认只删除本地 ROM 副本以释放空间？（NAS 源仍保留）',
+                      '确认只删除本地 ROM 副本以释放空间？（服务端源仍保留）',
                       '释放本地缓存'
                     );
                     if (ok) {
@@ -243,7 +257,8 @@ export const GameMenuModal: React.FC = () => {
                     }
                   }}
                 >
-                  🧹 释放本地 ROM 副本
+                  <Icons.Trash size={14} />
+                  <span>释放本地缓存</span>
                 </button>
               )}
               <button
@@ -253,22 +268,26 @@ export const GameMenuModal: React.FC = () => {
                   scrapeGame(game.id);
                 }}
               >
-                ⚡ ScreenScraper 刮削更新
+                <Icons.Zap size={14} />
+                <span>刮削更新档案</span>
               </button>
             </div>
           </div>
         ) : (
           <>
-            <div className="modal-body">
+            <div className="modal-body vitrine-scroll">
               <div className="cfg-row">
-                <span>🔒 独立配置锁定（防误改 / 防一键清空）</span>
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}>
+                  <Icons.Lock size={14} />
+                  <span>独立配置锁定（防误改与防清空）</span>
+                </span>
                 <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer' }}>
                   <input
                     type="checkbox"
                     checked={locked}
                     onChange={(e) => updateGameConfig(game.id, { configLocked: e.target.checked })}
                   />
-                  <span>{locked ? '已锁定' : '未锁定'}</span>
+                  <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>{locked ? '已锁定' : '未锁定'}</span>
                 </label>
               </div>
 
@@ -338,10 +357,10 @@ export const GameMenuModal: React.FC = () => {
                 <span>模拟器核心 / 启动方式</span>
                 <span className="pill-badge">
                   {game.platformId === 'famicom'
-                    ? '✅ FC 内置 jsnes 网页直玩'
+                    ? 'FC 内置 jsnes 网页直玩'
                     : RETRO_WASM_CORES[game.platformId]
-                      ? `✅ ${RETRO_WASM_CORES[game.platformId].label} (Wasm)`
-                      : '🔗 本机伴侣 / ROM 下载'}
+                      ? `${RETRO_WASM_CORES[game.platformId].label} (Wasm)`
+                      : '本地伴侣 / ROM 下载'}
                 </span>
               </div>
 

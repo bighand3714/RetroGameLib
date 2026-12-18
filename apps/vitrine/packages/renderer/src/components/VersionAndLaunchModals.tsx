@@ -3,6 +3,7 @@ import { getApiToken, vitrineClient } from '../api/vitrineClient';
 import { triggerBlobDownload } from '../utils/download';
 import { useVitrine } from '../store/VitrineContext';
 import { focusFirstInScope } from '../utils/spatialNav';
+import { Icons } from './Icons';
 import { WebNesPlayer } from './WebNesPlayer';
 import { RETRO_WASM_CORES, WebRetroPlayer } from './WebRetroPlayer';
 
@@ -29,13 +30,13 @@ export const VersionModal: React.FC = () => {
       <div ref={panelRef} className="modal-panel" style={{ maxWidth: 540 }} onClick={(e) => e.stopPropagation()}>
         <div className="modal-head">
           <div>
-            <div style={{ fontSize: 11.5, color: 'var(--accent)', fontWeight: 700 }}>
-              {versionModal.launchAfterPick ? '首次启动版本选择' : '多版本切换 (⋯)'}
+            <div className="modal-head-kicker">
+              {versionModal.launchAfterPick ? '首次启动版本选择' : '多版本切换'}
             </div>
             <h3>{game.title}</h3>
           </div>
-          <button className="btn-ghost btn-sm" onClick={closeVersionModal}>
-            关闭
+          <button className="btn-ghost btn-sm" onClick={closeVersionModal} aria-label="关闭">
+            <Icons.Close size={14} />
           </button>
         </div>
 
@@ -188,13 +189,13 @@ export const LaunchOverlay: React.FC = () => {
       <div ref={panelRef} className="modal-panel" style={{ maxWidth: 580 }} onClick={(e) => e.stopPropagation()}>
         <div className="modal-head">
           <div>
-            <div style={{ fontSize: 11.5, color: 'var(--accent)', fontWeight: 700 }}>
-              {app ? '应用拉起 · 浏览器宿主边界' : '本地模拟器伴侣 / ROM 下载'}
+            <div className="modal-head-kicker">
+              {app ? '应用启动' : '本地模拟器 / ROM 下载'}
             </div>
             <h3>{app ? app.name : `${game?.title} (${game?.platformShort})`}</h3>
           </div>
-          <button className="btn-ghost btn-sm" onClick={closeLaunchOverlay}>
-            ✕
+          <button className="btn-ghost btn-sm" onClick={closeLaunchOverlay} aria-label="关闭">
+            <Icons.Close size={14} />
           </button>
         </div>
 
@@ -223,20 +224,10 @@ export const LaunchOverlay: React.FC = () => {
                   {activeRelease?.filename || prep?.launchPath || '—'}
                 </code>
               </div>
-              <div
-                style={{
-                  padding: '12px 14px',
-                  borderRadius: 12,
-                  border: '1px solid rgba(56, 189, 248, 0.3)',
-                  background: 'rgba(56, 189, 248, 0.08)',
-                  fontSize: 12.5,
-                  color: '#e0f2fe',
-                  lineHeight: 1.6,
-                }}
-              >
-                {prep?.note || '该机种暂不支持在纯浏览器内运行，可通过本机伴侣服务（127.0.0.1:8781 / vitrine://）唤起本机模拟器，或直接下载 ROM。'}
+              <div className="info-banner-muted">
+                {prep?.note || '该机种需交由本地模拟器或伴侣服务运行，你也可以直接下载 ROM 文件。'}
               </div>
-              {companionMsg && <div style={{ fontSize: 12, color: '#67e8f9' }}>{companionMsg}</div>}
+              {companionMsg && <div style={{ fontSize: 12, color: 'var(--text)' }}>{companionMsg}</div>}
             </>
           )}
         </div>
@@ -245,12 +236,14 @@ export const LaunchOverlay: React.FC = () => {
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
             {game && (
               <button className="btn-secondary btn-sm" onClick={handleTryCompanion}>
-                🔗 伴侣 / vitrine:// 启动
+                <Icons.Link size={13} />
+                <span>伴侣启动</span>
               </button>
             )}
             {downloadUrl && (
               <button className="btn-secondary btn-sm" onClick={handleDownloadRom}>
-                ⬇ 下载 ROM ({activeRelease?.companionFiles?.length ? '多文件打包 ZIP' : '原文件'})
+                <Icons.Download size={13} />
+                <span>下载 ROM ({activeRelease?.companionFiles?.length ? 'ZIP' : '原文件'})</span>
               </button>
             )}
             {game && (
@@ -261,7 +254,8 @@ export const LaunchOverlay: React.FC = () => {
                   openGameDetail(game.id);
                 }}
               >
-                📖 打开详情页
+                <Icons.BookOpen size={13} />
+                <span>详情页</span>
               </button>
             )}
           </div>
@@ -282,8 +276,11 @@ export const TaskTray: React.FC = () => {
   return (
     <div className="task-tray">
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 12.5 }}>
-        <strong>⚡ 后台同步 / 刮削 ({active.length})</strong>
-        <span style={{ color: 'var(--accent)' }}>进行中</span>
+        <strong style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+          <Icons.Zap size={13} />
+          <span>后台任务 ({active.length})</span>
+        </strong>
+        <span style={{ color: 'var(--text-muted)', fontSize: 11.5 }}>进行中</span>
       </div>
       {active.map((job) => {
         const pct = job.total > 0 ? Math.min(100, Math.round((job.completed / job.total) * 100)) : 15;

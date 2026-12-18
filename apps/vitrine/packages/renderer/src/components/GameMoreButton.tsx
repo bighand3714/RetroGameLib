@@ -7,6 +7,7 @@ import {
   focusFirstInScope,
   getTopNavScope,
 } from '../utils/spatialNav';
+import { Icons } from './Icons';
 
 interface GameMoreButtonProps {
   game: LibraryGameItem;
@@ -107,7 +108,7 @@ export const GameMoreButton: React.FC<GameMoreButtonProps> = ({
         aria-label="更多操作"
         aria-expanded={open}
       >
-        ⋯
+        <Icons.More size={size === 'sm' ? 15 : 17} />
       </button>
 
       {open && (
@@ -127,7 +128,10 @@ export const GameMoreButton: React.FC<GameMoreButtonProps> = ({
                 onVideoClick();
               }}
             >
-              <span>{videoLabel}</span>
+              <span className="hero-more-item-label">
+                <Icons.Film size={14} />
+                <span>{videoLabel}</span>
+              </span>
             </button>
           )}
           <button
@@ -138,7 +142,10 @@ export const GameMoreButton: React.FC<GameMoreButtonProps> = ({
               openGameDetail(game.id, detailBackRoute);
             }}
           >
-            <span>📖 详情</span>
+            <span className="hero-more-item-label">
+              <Icons.BookOpen size={14} />
+              <span>游戏详情</span>
+            </span>
             <span className="hero-more-meta">{game.releases.length} 版本</span>
           </button>
           <button
@@ -149,7 +156,10 @@ export const GameMoreButton: React.FC<GameMoreButtonProps> = ({
               openVersionModal(game.id, false);
             }}
           >
-            <span>🗂 切换版本</span>
+            <span className="hero-more-item-label">
+              <Icons.Layers size={14} />
+              <span>切换版本</span>
+            </span>
             <span className="hero-more-meta">{currentRel?.region || '默认'}</span>
           </button>
           {game.hasNas && !game.hasLocal && (
@@ -161,7 +171,10 @@ export const GameMoreButton: React.FC<GameMoreButtonProps> = ({
                 pullGamesToLocal({ gameKeys: [game.id] });
               }}
             >
-              <span>📥 拉取到本地</span>
+              <span className="hero-more-item-label">
+                <Icons.Download size={14} />
+                <span>缓存到本地</span>
+              </span>
             </button>
           )}
           <button
@@ -172,7 +185,10 @@ export const GameMoreButton: React.FC<GameMoreButtonProps> = ({
               openGameMenu(game.id, 'menu');
             }}
           >
-            <span>⊕ 独立设置与菜单</span>
+            <span className="hero-more-item-label">
+              <Icons.Sliders size={14} />
+              <span>独立设置与操作</span>
+            </span>
             <span className="hero-more-meta">+</span>
           </button>
         </div>

@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { useAuth } from '../store/authContext';
 import { getApiBase, resolveAdminConsoleUrl } from '../api/vitrineClient';
 import { loadAuthDevice } from '../api/authStorage';
+import { Icons } from './Icons';
 import './AccountGate.css';
 
 interface AccountGateProps {
@@ -171,7 +172,9 @@ export const AccountGate: React.FC<AccountGateProps> = ({ overlay = false, onClo
             <h2>{overlay ? '切换用户' : (showProfiles ? '谁在玩？' : '登录账户')}</h2>
           </div>
           {overlay && onClose && (
-            <button type="button" className="account-gate-close" onClick={close} aria-label="关闭账户切换">×</button>
+            <button type="button" className="account-gate-close" onClick={close} aria-label="关闭账户切换">
+              <Icons.Close size={16} />
+            </button>
           )}
         </div>
 
@@ -213,13 +216,15 @@ export const AccountGate: React.FC<AccountGateProps> = ({ overlay = false, onClo
                       title="移除本机档案（不删除云端数据）"
                       aria-label={`移除 ${name} 的本机档案`}
                     >
-                      ×
+                      <Icons.Close size={12} />
                     </button>
                   </div>
                 );
               })}
               <button type="button" className="account-profile-add" onClick={() => openLogin('')}>
-                <span className="account-profile-avatar is-add">＋</span>
+                <span className="account-profile-avatar is-add">
+                  <Icons.Plus size={22} />
+                </span>
                 <span className="account-profile-name">添加用户</span>
                 <span className="account-profile-handle">登录另一个账户</span>
               </button>

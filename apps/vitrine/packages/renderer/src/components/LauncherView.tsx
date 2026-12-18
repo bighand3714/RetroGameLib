@@ -13,6 +13,7 @@ import {
   setNavFocus,
 } from '../utils/spatialNav';
 import { GameMoreButton } from './GameMoreButton';
+import { Icons } from './Icons';
 import { MarqueeTitle } from './MarqueeTitle';
 import { SyncBadge } from './SyncBadge';
 
@@ -249,12 +250,12 @@ export const LauncherView: React.FC = () => {
 
   const videoButtonLabel =
     launcherVideoStatus === 'playing'
-      ? '⏸ 停止演示'
+      ? '停止演示'
       : launcherVideoStatus === 'paused_tail'
-        ? '↻ 重播演示'
+        ? '重播演示'
         : launcherVideoStatus === 'waiting' && launcherVideoCountdown > 0
-          ? `▶ 立即播放 (${launcherVideoCountdown}s)`
-          : '▶ 播放演示';
+          ? `立即播放 (${launcherVideoCountdown}s)`
+          : '播放演示';
 
   useEffect(() => {
     if (addAppOpen && addAppModalRef.current) {
@@ -383,7 +384,7 @@ export const LauncherView: React.FC = () => {
     visibleGames.length,
   ]);
 
-  // ---------------- 应用页（Windows 式磁贴模式） ----------------
+  // ---------------- 应用页（纯净磁贴模式） ----------------
   if (launcherTab === 'apps') {
     return (
       <div className="apps-view">
@@ -391,11 +392,12 @@ export const LauncherView: React.FC = () => {
           <div>
             <h2 style={{ fontSize: 22, fontWeight: 800 }}>应用与工具</h2>
             <p style={{ fontSize: 13, color: 'var(--text-muted)', marginTop: 4 }}>
-              Windows 磁贴布局 · 网页端支持打开 http(s):// 与 URL Scheme（如 kodi://）；本机 .exe / Android App 需本机伴侣或原生壳（待实现）
+              快捷启动网页应用、串流工具或本地 URL Scheme
             </p>
           </div>
-          <button className="btn-primary" onClick={() => setAddAppOpen(true)}>
-            ➕ 手动添加应用
+          <button className="btn-primary btn-sm" onClick={() => setAddAppOpen(true)}>
+            <Icons.Plus size={14} />
+            <span>添加应用</span>
           </button>
         </div>
 
@@ -406,11 +408,12 @@ export const LauncherView: React.FC = () => {
               data-nav-item="true"
               tabIndex={0}
               className="metro-tile"
-              style={{ background: `linear-gradient(135deg, ${app.color}, #0f172a)` }}
               onClick={() => launchApp(app)}
             >
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <span className="metro-glyph">{app.glyph}</span>
+                <span className="metro-icon-wrap" style={{ borderColor: app.color || 'rgba(255,255,255,0.16)' }}>
+                  {app.glyph}
+                </span>
                 {!app.preset && (
                   <button
                     className="btn-ghost btn-sm"
@@ -435,21 +438,26 @@ export const LauncherView: React.FC = () => {
           <div className="modal-backdrop" data-nav-scope="add-app" onClick={() => setAddAppOpen(false)}>
             <div ref={addAppModalRef} className="modal-panel" style={{ maxWidth: 460 }} onClick={(e) => e.stopPropagation()}>
               <div className="modal-head">
-                <h3>手动添加应用磁贴</h3>
-                <button className="btn-ghost btn-sm" onClick={() => setAddAppOpen(false)}>关闭</button>
+                <div>
+                  <div className="modal-head-kicker">Applications</div>
+                  <h3>添加应用磁贴</h3>
+                </div>
+                <button className="btn-ghost btn-sm" onClick={() => setAddAppOpen(false)}>
+                  <Icons.Close size={14} />
+                </button>
               </div>
               <div className="modal-body">
                 <label>
                   应用名称
-                  <input className="input-field" value={newAppName} onChange={(e) => setNewAppName(e.target.value)} placeholder="如 Moonlight / PPSSPP" />
+                  <input className="input-field" value={newAppName} onChange={(e) => setNewAppName(e.target.value)} placeholder="如 Moonlight / RetroArch" />
                 </label>
                 <label>
-                  网页链接 / URL Scheme 或包名（网页端支持 https:// 或协议）
-                  <input className="input-field" value={newAppPkg} onChange={(e) => setNewAppPkg(e.target.value)} placeholder="如 https://retroarch.com 或 kodi:// 或 C:\\Apps\\Moonlight.exe" />
+                  网页链接 / URL Scheme 或包名
+                  <input className="input-field" value={newAppPkg} onChange={(e) => setNewAppPkg(e.target.value)} placeholder="如 https://... 或 kodi://" />
                 </label>
                 <label>
-                  磁贴主题色
-                  <input type="color" value={newAppColor} onChange={(e) => setNewAppColor(e.target.value)} style={{ display: 'block', marginTop: 6, width: 64, height: 32, border: 'none' }} />
+                  标识色调
+                  <input type="color" value={newAppColor} onChange={(e) => setNewAppColor(e.target.value)} style={{ display: 'block', marginTop: 4, width: 56, height: 30, border: 'none', background: 'transparent' }} />
                 </label>
               </div>
               <div className="modal-foot">
@@ -485,19 +493,20 @@ export const LauncherView: React.FC = () => {
     return (
       <div className="stage-ps5-3d pos-center" style={{ alignItems: 'center', justifyContent: 'center', textAlign: 'center', gap: 16 }}>
         <button className={`c-tile-more ${tileSizeClass}`} onClick={() => setRoute('library-platforms')}>
-          <span style={{ fontSize: 32 }}>⋯</span>
-          <span>添加游戏</span>
+          <Icons.Plus size={26} />
+          <span style={{ fontSize: 12.5 }}>添加游戏</span>
         </button>
-        <h2 style={{ fontSize: 22, marginTop: 4 }}>启动页暂无游戏</h2>
-        <p style={{ color: 'var(--text-muted)', fontSize: 13.5, maxWidth: 460, lineHeight: 1.6 }}>
-          启动页仅展示你手动添加到首页或实际游玩过的游戏。点击上方 ⋯ 或按 <span className="key-cap">{libraryHint}</span> 前往游戏库挑选添加。
+        <h2 style={{ fontSize: 22, fontWeight: 800, marginTop: 4 }}>启动页暂无游戏</h2>
+        <p style={{ color: 'var(--text-muted)', fontSize: 13.5, maxWidth: 440, lineHeight: 1.6 }}>
+          启动页仅展示添加到首页或最近游玩的游戏。按 <span className="key-cap">{libraryHint}</span> 前往游戏库挑选添加。
         </p>
         <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', justifyContent: 'center' }}>
           <button className="btn-primary" onClick={() => setRoute('library-platforms')}>
-            ⊞ 前往游戏库挑选
+            <Icons.Grid size={15} />
+            <span>前往游戏库</span>
           </button>
           <button className="btn-secondary" onClick={() => setRoute('launcher-all')}>
-            查看启动页历史 ({launcherGames.length})
+            查看历史记录 ({launcherGames.length})
           </button>
         </div>
       </div>
@@ -529,7 +538,11 @@ export const LauncherView: React.FC = () => {
           )}
           <span className="pill-badge">{focusedGame.platformShort}</span>
           <SyncBadge state={focusedGame.syncState} compact />
-          {gcfg.configLocked && <span className="pill-badge">🔒</span>}
+          {gcfg.configLocked && (
+            <span className="pill-badge" title="配置已锁定">
+              <Icons.Lock size={11} />
+            </span>
+          )}
         </div>
 
         <div className="console-queue-strip" ref={railViewportRef}>
@@ -562,37 +575,51 @@ export const LauncherView: React.FC = () => {
               onClick={() => setRoute('launcher-all')}
               title="全部软件"
             >
-              <span style={{ fontSize: 22 }}>⋮⋮</span>
+              <Icons.Grid size={22} />
               <span style={{ fontSize: 11.5 }}>全部 ({launcherGames.length})</span>
             </button>
           </div>
         </div>
 
         <div className="ns-circle-dock">
-          <button className="ns-circle-btn" title="启动选中游戏" onClick={() => launchGame(focusedGame.id)}>▶</button>
+          <button className="ns-circle-btn" title="启动选中游戏" aria-label="启动选中游戏" onClick={() => launchGame(focusedGame.id)}>
+            <Icons.Play size={18} fill="currentColor" />
+          </button>
           {hasRealVideo && (
             <button
               className={`ns-circle-btn ${launcherVideoStatus === 'playing' ? 'is-active' : ''}`}
               title={videoButtonLabel}
+              aria-label={videoButtonLabel}
               onClick={handleVideoButtonClick}
             >
-              {launcherVideoStatus === 'playing' ? '⏸' : '🎬'}
+              {launcherVideoStatus === 'playing' ? <Icons.Pause size={18} /> : <Icons.Film size={18} />}
             </button>
           )}
-          <button className="ns-circle-btn" title="3D 详情" onClick={() => openGameDetail(focusedGame.id, 'launcher')}>🧊</button>
-          <button className="ns-circle-btn" title="全部游戏库" onClick={() => setRoute('library-platforms')}>⊞</button>
-          <button className="ns-circle-btn" title="独立设置菜单 (+)" onClick={() => openGameMenu(focusedGame.id, 'menu')}>⊕</button>
+          <button className="ns-circle-btn" title="3D 详情" aria-label="3D 详情" onClick={() => openGameDetail(focusedGame.id, 'launcher')}>
+            <Icons.Box size={18} />
+          </button>
+          <button className="ns-circle-btn" title="全部游戏库" aria-label="全部游戏库" onClick={() => setRoute('library-platforms')}>
+            <Icons.Grid size={18} />
+          </button>
+          <button className="ns-circle-btn" title="独立设置菜单 (+)" aria-label="独立设置菜单" onClick={() => openGameMenu(focusedGame.id, 'menu')}>
+            <Icons.Sliders size={18} />
+          </button>
           {focusedGame.hasNas && !focusedGame.hasLocal && (
-            <button className="ns-circle-btn" title="从 NAS 拉取到本地" onClick={() => pullGamesToLocal({ gameKeys: [focusedGame.id] })}>📥</button>
+            <button className="ns-circle-btn" title="缓存到本地" aria-label="缓存到本地" onClick={() => pullGamesToLocal({ gameKeys: [focusedGame.id] })}>
+              <Icons.Download size={18} />
+            </button>
           )}
           <button
             className="ns-circle-btn"
-            title="切换 Switch 深色 / 浅色"
+            title="切换深色 / 浅色"
+            aria-label="切换深色或浅色"
             onClick={() => updateGlobalSettings({ nsLight: !frontendState.global.nsLight })}
           >
-            ◐
+            {frontendState.global.nsLight ? <Icons.Moon size={18} /> : <Icons.Sun size={18} />}
           </button>
-          <button className="ns-circle-btn" title="系统设置" onClick={() => openSettings('global')}>⚙</button>
+          <button className="ns-circle-btn" title="系统设置" aria-label="系统设置" onClick={() => openSettings('global')}>
+            <Icons.Settings size={18} />
+          </button>
         </div>
       </div>
     );
@@ -632,7 +659,7 @@ export const LauncherView: React.FC = () => {
               onClick={() => setRoute('launcher-all')}
               title="展开启动页全部库"
             >
-              <span style={{ fontSize: 18 }}>⊞</span>
+              <Icons.Grid size={18} />
               <span style={{ fontSize: 11 }}>全部 ({launcherGames.length})</span>
             </button>
           </div>
@@ -650,25 +677,33 @@ export const LauncherView: React.FC = () => {
             </div>
             {eff.showText && (
               <p className="hero-sub">
-                {focusedGame.synopsis || '暂无简介，可在「⋯ 菜单」中补充或通过 ScreenScraper 刮削。'}
+                {focusedGame.synopsis || '暂无简介，可在菜单中补充或自动匹配档案。'}
               </p>
             )}
             <div className="hero-cta-row">
-              <button className="btn-primary" onClick={() => launchGame(focusedGame.id)}>▶ 游玩游戏</button>
+              <button className="btn-primary" onClick={() => launchGame(focusedGame.id)}>
+                <Icons.Play size={14} fill="currentColor" />
+                <span>开始游玩</span>
+              </button>
               {hasRealVideo && (
                 <button className="btn-secondary" onClick={handleVideoButtonClick}>
-                  {videoButtonLabel}
+                  {launcherVideoStatus === 'playing' ? <Icons.Pause size={14} /> : <Icons.Film size={14} />}
+                  <span>{videoButtonLabel}</span>
                 </button>
               )}
               <button className="btn-secondary" onClick={() => openGameDetail(focusedGame.id, 'launcher')}>
-                📖 详情 ({focusedGame.releases.length})
+                <Icons.BookOpen size={14} />
+                <span>详情 ({focusedGame.releases.length})</span>
               </button>
               {focusedGame.hasNas && !focusedGame.hasLocal && (
                 <button className="btn-secondary" onClick={() => pullGamesToLocal({ gameKeys: [focusedGame.id] })}>
-                  📥 拉取到本地
+                  <Icons.Download size={14} />
+                  <span>缓存到本地</span>
                 </button>
               )}
-              <button className="btn-secondary" onClick={() => openGameMenu(focusedGame.id, 'menu')}>⋯</button>
+              <button className="btn-circle-more" onClick={() => openGameMenu(focusedGame.id, 'menu')} aria-label="更多操作">
+                <Icons.More size={16} />
+              </button>
             </div>
           </div>
 
@@ -744,7 +779,8 @@ export const LauncherView: React.FC = () => {
               进入详情页
             </button>
             <button className="ps4-side-btn" onClick={() => openGameMenu(focusedGame.id, 'menu')}>
-              ⊕ 独立设置 (+)
+              <Icons.Sliders size={14} />
+              <span>独立设置 (+)</span>
             </button>
           </div>
 
@@ -753,7 +789,7 @@ export const LauncherView: React.FC = () => {
               <img className="hero-wheel-logo hero-wheel-sm" src={wheelUrl} alt={focusedGame.title} />
             )}
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <span style={{ fontSize: 12, color: '#7dd3fc', fontWeight: 700 }}>
+              <span style={{ fontSize: 12, color: 'var(--text-muted)', fontWeight: 700 }}>
                 {focusedGame.platformName} · {focusedGame.releaseDate || '—'} · {focusedGame.developer || '—'}
               </span>
               <SyncBadge state={focusedGame.syncState} compact />
@@ -761,13 +797,14 @@ export const LauncherView: React.FC = () => {
             <h2 style={{ fontSize: 24 }}>{focusedGame.title}</h2>
             {ps4SubTab === 'overview' ? (
               <>
-                <p style={{ fontSize: 13.5, lineHeight: 1.6, color: 'rgba(255,255,255,0.86)' }}>
+                <p style={{ fontSize: 13.5, lineHeight: 1.6, color: 'rgba(255,255,255,0.84)' }}>
                   {focusedGame.synopsis || '暂无剧情简介。'}
                 </p>
                 {focusedGame.hasNas && !focusedGame.hasLocal && (
                   <div>
                     <button className="btn-secondary btn-sm" onClick={() => pullGamesToLocal({ gameKeys: [focusedGame.id] })}>
-                      📥 从 NAS 拉取到本地
+                      <Icons.Download size={13} />
+                      <span>缓存到本地</span>
                     </button>
                   </div>
                 )}
@@ -803,7 +840,7 @@ export const LauncherView: React.FC = () => {
             )}
 
             <div className="hero-kicker">
-              <span>{focusedGame.platformName}</span>
+              <span>{focusedGame.platformName.toUpperCase()}</span>
               <span>·</span>
               <span>{focusedGame.releaseDate || '—'}</span>
               {focusedGame.developer && (
@@ -812,19 +849,23 @@ export const LauncherView: React.FC = () => {
                   <span>{focusedGame.developer}</span>
                 </>
               )}
-              <SyncBadge state={focusedGame.syncState} compact />
-              {gcfg.configLocked && <span className="pill-badge">🔒 已锁定</span>}
+              {gcfg.configLocked && (
+                <span className="pill-badge" title="配置已锁定">
+                  <Icons.Lock size={11} />
+                </span>
+              )}
             </div>
 
             {eff.showText && (
               <p className="hero-sub">
-                {focusedGame.synopsis || '暂无简介，可按 + 或点击下方菜单补充，或使用 ScreenScraper 自动刮削完整档案。'}
+                {focusedGame.synopsis || '暂无简介，可在更多操作中补充或自动匹配档案。'}
               </p>
             )}
 
             <div className="hero-cta-row">
               <button className="btn-primary" onClick={() => launchGame(focusedGame.id)}>
-                ▶ 开始游玩
+                <Icons.Play size={14} fill="currentColor" />
+                <span>开始游玩</span>
               </button>
               <GameMoreButton
                 game={focusedGame}
@@ -844,8 +885,11 @@ export const LauncherView: React.FC = () => {
       <div className="console-queue-wrap">
         {isCenter && (
           <div className="center-focus-bar">
-            <strong style={{ fontSize: 16, color: '#67e8f9' }}>{focusedGame.title}</strong>
-            <button className="btn-primary btn-sm" onClick={() => launchGame(focusedGame.id)}>▶ 启动</button>
+            <strong style={{ fontSize: 15, color: 'var(--text)' }}>{focusedGame.title}</strong>
+            <button className="btn-primary btn-sm" onClick={() => launchGame(focusedGame.id)}>
+              <Icons.Play size={12} fill="currentColor" />
+              <span>启动</span>
+            </button>
             <button className="btn-secondary btn-sm" onClick={() => openGameDetail(focusedGame.id, 'launcher')}>详情</button>
           </div>
         )}
@@ -904,7 +948,7 @@ export const LauncherView: React.FC = () => {
               title="打开启动页全部库"
             >
               <div className="c-tile-art c-tile-more-art">
-                <span style={{ fontSize: 22 }}>⋯</span>
+                <Icons.More size={22} />
                 <span style={{ fontSize: 11.5 }}>全部 ({launcherGames.length})</span>
               </div>
               {eff.showText && <div className="c-tile-title">全部</div>}

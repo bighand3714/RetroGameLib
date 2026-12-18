@@ -4,6 +4,7 @@ import { useVitrine } from '../store/VitrineContext';
 import { makeFallbackCover } from '../utils/coverArt';
 import { sound } from '../utils/audioEngine';
 import { type VitrineNavEventDetail, getTopNavScope } from '../utils/spatialNav';
+import { Icons } from './Icons';
 import { SyncBadge } from './SyncBadge';
 import {
   AndroidHostConfigSnapshot,
@@ -128,37 +129,38 @@ export const AuxiliaryScreen: React.FC<AuxiliaryScreenProps> = ({
             className={`ds-aux-tab ${auxTab === 'catalog' ? 'is-active' : ''}`}
             onClick={() => switchTab('catalog')}
           >
-            📂 触控目录
+            触控目录
           </button>
           <button
             className={`ds-aux-tab ${auxTab === 'manual' ? 'is-active' : ''}`}
             onClick={() => switchTab('manual')}
           >
-            📖 说明书
+            说明书
           </button>
           <button
             className={`ds-aux-tab ${auxTab === 'launch' ? 'is-active' : ''}`}
             onClick={() => switchTab('launch')}
           >
-            🎮 选版/启动
+            选版/启动
           </button>
           <button
             className={`ds-aux-tab ${auxTab === 'topology' ? 'is-active' : ''}`}
             onClick={() => switchTab('topology')}
           >
-            📱 双屏控制
+            双屏控制
           </button>
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
           <span className="pill-badge" style={{ fontSize: 10.5 }}>
-            {isStandaloneAux ? '独立副屏 (?screen=auxiliary)' : '下屏 · 4:3 触控台'}
+            {isStandaloneAux ? '独立副屏' : '下屏 · 4:3 触控台'}
           </span>
           <button
             className="btn-primary btn-sm"
             onClick={() => onTriggerLaunch(game.id, activeRelease?.id)}
           >
-            ▶ 启动
+            <Icons.Play size={12} fill="currentColor" />
+            <span>启动</span>
           </button>
         </div>
       </div>
@@ -321,14 +323,17 @@ export const AuxiliaryScreen: React.FC<AuxiliaryScreenProps> = ({
           <div className="ds-aux-launch">
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center' }}>
               <button className="btn-secondary btn-sm" onClick={onToggleModelMode}>
-                🧊 切换上屏 3D 形态（当前：{modelMode === 'box' ? '包装盒' : modelMode === 'cart' ? '实体卡带' : 'VC 主机展台'}）
+                <Icons.Box size={13} />
+                <span>切换上屏 3D 形态（{modelMode === 'box' ? '包装盒' : modelMode === 'cart' ? '实体卡带' : 'VC 展台'}）</span>
               </button>
               <button className="btn-secondary btn-sm" onClick={() => openGameMenu(game.id, 'config')}>
-                ⊕ 独立设置与编辑
+                <Icons.Sliders size={13} />
+                <span>独立设置与编辑</span>
               </button>
               {game.hasNas && !game.hasLocal && (
                 <button className="btn-primary btn-sm" onClick={() => pullGamesToLocal({ gameKeys: [game.id] })}>
-                  📥 从 NAS 拉取到本地
+                  <Icons.Download size={13} />
+                  <span>缓存到本地</span>
                 </button>
               )}
             </div>
@@ -357,7 +362,8 @@ export const AuxiliaryScreen: React.FC<AuxiliaryScreenProps> = ({
                         className="btn-primary btn-sm"
                         onClick={() => onTriggerLaunch(game.id, rel.id)}
                       >
-                        ▶ 启动
+                        <Icons.Play size={11} fill="currentColor" />
+                        <span>启动</span>
                       </button>
                     </div>
                   </div>
@@ -389,7 +395,8 @@ export const AuxiliaryScreen: React.FC<AuxiliaryScreenProps> = ({
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10 }}>
               {!isStandaloneAux && onOpenExternalAux && (
                 <button className="btn-primary btn-sm" onClick={onOpenExternalAux}>
-                  🪟 在独立窗口 / 副屏打开下屏 (?screen=auxiliary)
+                  <Icons.ExternalLink size={13} />
+                  <span>独立窗口打开下屏</span>
                 </button>
               )}
               {isAndroidNativeHost() && (
@@ -407,7 +414,8 @@ export const AuxiliaryScreen: React.FC<AuxiliaryScreenProps> = ({
                       showToast('已扫描本机 ROM 与自定义模型目录');
                     }}
                   >
-                    📂 扫描本机 ROM / 模型
+                    <Icons.Refresh size={13} />
+                    <span>扫描本机 ROM / 模型</span>
                   </button>
                   <button
                     className="btn-secondary btn-sm"
@@ -418,7 +426,7 @@ export const AuxiliaryScreen: React.FC<AuxiliaryScreenProps> = ({
                       showToast(next ? '已开启：开机自动启动 VITRINE' : '已关闭开机自启动');
                     }}
                   >
-                    🚀 开机自启：{hostCfg?.autoStartOnBoot ?? true ? '已开启' : '已关闭'}
+                    <span>开机自启：{hostCfg?.autoStartOnBoot ?? true ? '开启' : '关闭'}</span>
                   </button>
                   <button
                     className="btn-secondary btn-sm"
@@ -432,13 +440,14 @@ export const AuxiliaryScreen: React.FC<AuxiliaryScreenProps> = ({
                       showToast(next ? '已开启 Home 桌面入口，请在系统设置中设为默认' : '已停用 Home 桌面入口');
                     }}
                   >
-                    🏠 默认桌面模式：{hostCfg?.homeLauncherEnabled ? '已启用' : '未启用'}
+                    <span>默认桌面：{hostCfg?.homeLauncherEnabled ? '已启用' : '未启用'}</span>
                   </button>
                   <button
                     className="btn-ghost btn-sm"
                     onClick={() => window.VitrineAndroidBridge?.openServerSettings?.()}
                   >
-                    ⚙ 宿主与可选 NAS 设置
+                    <Icons.Settings size={13} />
+                    <span>宿主与服务设置</span>
                   </button>
                 </>
               )}

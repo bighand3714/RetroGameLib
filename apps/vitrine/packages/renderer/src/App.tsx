@@ -16,6 +16,7 @@ import { RETRO_WASM_CORES } from './components/WebRetroPlayer';
 import { makeFallbackFanart } from './utils/coverArt';
 import { sound } from './utils/audioEngine';
 import { INPUT_HINTS, useInputModality, useInputModalityDetector } from './utils/inputModality';
+import { Icons } from './components/Icons';
 import {
   type NavDir,
   type NavSource,
@@ -886,7 +887,7 @@ const VitrineShell: React.FC = () => {
         <ConfirmModal />
         <TaskTray />
         {toastText && (
-          <div style={{ position: 'fixed', top: 18, left: '50%', transform: 'translateX(-50%)', zIndex: 130, padding: '8px 18px', borderRadius: 999, background: '#0f172a', border: '1px solid var(--accent)', color: '#fff', fontSize: 13, fontWeight: 600 }}>
+          <div style={{ position: 'fixed', top: 18, left: '50%', transform: 'translateX(-50%)', zIndex: 130, padding: '8px 18px', borderRadius: 999, background: '#131720', border: '1px solid rgba(255,255,255,0.22)', color: '#f8fafc', fontSize: 12.5, fontWeight: 600 }}>
             {toastText}
           </div>
         )}
@@ -918,110 +919,79 @@ const VitrineShell: React.FC = () => {
       <header className="top-nav">
         <div className="nav-left">
           <span className="nav-brand">VITRINE</span>
-          <div className="nav-mode-group">
-            <div
-              className={`nav-mode-switch ${launcherTab === 'apps' ? 'is-apps' : 'is-games'} ${
-                isLauncher ? '' : 'is-inactive'
-              }`}
-              role="tablist"
-              aria-label="主视图模式切换"
+          <span className="nav-brand-divider" aria-hidden="true" />
+          <nav className="nav-tabs-group" role="tablist" aria-label="主导航">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={isLauncher && launcherTab === 'games'}
+              className={`nav-tab ${isLauncher && launcherTab === 'games' ? 'is-active' : ''}`}
+              onClick={() => {
+                setRoute('launcher');
+                setLauncherTab('games');
+              }}
+              title={inputModality === 'gamepad' ? '游戏 (L1 切换游戏/应用)' : '游戏 (快捷键 1)'}
             >
-              <span className="nav-mode-thumb" aria-hidden="true" />
-              <button
-                type="button"
-                role="tab"
-                aria-selected={isLauncher && launcherTab === 'games'}
-                className={`nav-mode-option ${isLauncher && launcherTab === 'games' ? 'is-active' : ''}`}
-                onClick={() => {
-                  setRoute('launcher');
-                  setLauncherTab('games');
-                }}
-              >
-                游戏
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={isLauncher && launcherTab === 'apps'}
-                className={`nav-mode-option ${isLauncher && launcherTab === 'apps' ? 'is-active' : ''}`}
-                onClick={() => {
-                  setRoute('launcher');
-                  setLauncherTab('apps');
-                }}
-              >
-                应用
-              </button>
-            </div>
-            <span
-              className="nav-key-hints"
-              title={
-                inputModality === 'gamepad'
-                  ? '手柄 L1：切换游戏 / 应用'
-                  : '键盘 1：切换游戏 / 应用'
-              }
+              游戏
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={isLauncher && launcherTab === 'apps'}
+              className={`nav-tab ${isLauncher && launcherTab === 'apps' ? 'is-active' : ''}`}
+              onClick={() => {
+                setRoute('launcher');
+                setLauncherTab('apps');
+              }}
+              title={inputModality === 'gamepad' ? '应用 (L1 切换游戏/应用)' : '应用 (快捷键 1)'}
             >
-              <span className="key-cap nav-mode-key">{inputHints.switchLauncherTab}</span>
-            </span>
-          </div>
-          <button
-            className={`nav-tab ${isLibrary ? 'is-active' : ''}`}
-            onClick={() => setRoute('library-list')}
-          >
-            游戏库{' '}
-            <span
-              className="key-cap"
-              title={
-                inputModality === 'gamepad'
-                  ? '手柄 L2：启动页 ↔ 游戏库'
-                  : '键盘 2：启动页 ↔ 游戏库'
-              }
+              应用
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={isLibrary}
+              className={`nav-tab ${isLibrary ? 'is-active' : ''}`}
+              onClick={() => setRoute('library-list')}
+              title={inputModality === 'gamepad' ? '游戏库 (L2 切换)' : '游戏库 (快捷键 2)'}
             >
-              {inputHints.toggleLibrary}
-            </span>
-          </button>
+              游戏库
+            </button>
+          </nav>
         </div>
 
         <div className="nav-right">
           <button
-            className="nav-pill-btn"
+            type="button"
+            className="nav-icon-btn"
             onClick={() => setSearchOpen(true)}
             title="全局搜索游戏 (快捷键 /)"
+            aria-label="全局搜索游戏"
           >
-            🔍 搜索
+            <Icons.Search size={17} />
           </button>
           <button
-            className="nav-pill-btn"
+            type="button"
+            className="nav-icon-btn"
             onClick={() => openSettings('global')}
-            title="打开设置、主题方案、双屏与服务管理"
+            title="系统设置"
+            aria-label="系统设置"
           >
-            ⚙ 设置
+            <Icons.Settings size={17} />
           </button>
           <button
             type="button"
             className="nav-avatar-btn"
             onClick={handleOpenAccountSwitcher}
-            title={activeProfile ? `${activeProfile.localName || activeProfile.displayName || activeProfile.handle} · 点击切换用户` : '账户'}
+            title={activeProfile ? `${activeProfile.localName || activeProfile.displayName || activeProfile.handle} · 切换用户` : '账户'}
             aria-label={activeProfile ? `当前用户 ${activeProfile.displayName || activeProfile.handle}，点击切换用户` : '打开账户'}
           >
             {activeProfile ? (
-              <span style={{ fontSize: 13, fontWeight: 800 }}>
+              <span style={{ fontSize: 12.5, fontWeight: 800 }}>
                 {activeProfile.localAvatar || activeProfile.avatar || [...(activeProfile.localName || activeProfile.displayName || activeProfile.handle || '?')][0]}
               </span>
             ) : (
-              <svg
-                viewBox="0 0 24 24"
-                width="18"
-                height="18"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.9"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                aria-hidden="true"
-              >
-                <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" />
-                <circle cx="12" cy="7" r="4" />
-              </svg>
+              <Icons.User size={16} />
             )}
           </button>
         </div>
@@ -1043,16 +1013,27 @@ const VitrineShell: React.FC = () => {
       </main>
 
       <footer className="bottom-legend">
-        <span><b>{inputHints.dpad}</b> 移动</span>
-        <span><b>{inputHints.switchLauncherTab}</b> 游戏 ↔ 应用</span>
-        <span><b>{inputHints.toggleLibrary}</b> 启动页 ↔ 游戏库</span>
-        <span><b>{inputHints.launch}</b> 确认/启动</span>
-        <span><b>{inputHints.more}</b> {isLibrary ? '列表/图块' : '更多菜单'}</span>
-        {isLibrary && <span><b>{inputHints.pageCycle}</b> 切换平台</span>}
-        <span><b>{inputHints.detail}</b> 详情页</span>
-        <span><b>{inputHints.menu}</b> 独立设置</span>
-        <span><b>{inputHints.back}</b> 返回</span>
-        {inputHints.dualScreen && <span><b>{inputHints.dualScreen}</b> 双屏模式</span>}
+        {isLibrary ? (
+          <>
+            <span><b>{inputHints.launch}</b> 打开</span>
+            <span><b>{inputHints.more}</b> 列表/图块</span>
+            <span><b>{inputHints.pageCycle}</b> 平台</span>
+            <span><b>{inputHints.back}</b> 返回</span>
+          </>
+        ) : isDetail ? (
+          <>
+            <span><b>{inputHints.launch}</b> 启动</span>
+            <span><b>{inputHints.menu}</b> 设置</span>
+            <span><b>{inputHints.back}</b> 返回</span>
+          </>
+        ) : (
+          <>
+            <span><b>{inputHints.launch}</b> 确认</span>
+            <span><b>{inputHints.detail}</b> 详情</span>
+            <span><b>{inputHints.more}</b> 更多</span>
+            <span><b>{inputHints.back}</b> 返回</span>
+          </>
+        )}
       </footer>
 
       <VersionModal />
@@ -1064,34 +1045,39 @@ const VitrineShell: React.FC = () => {
 
       {searchOpen && (
         <div className="modal-backdrop" data-nav-scope="search" onClick={() => setSearchOpen(false)}>
-          <div ref={searchModalRef} className="modal-panel" style={{ maxWidth: 640 }} onClick={(e) => e.stopPropagation()}>
+          <div ref={searchModalRef} className="modal-panel" style={{ maxWidth: 620 }} onClick={(e) => e.stopPropagation()}>
             <div className="modal-head">
               <div>
-                <div style={{ fontSize: 11.5, color: 'var(--accent)', fontWeight: 700 }}>
-                  GLOBAL SEARCH · {backendOnline ? '服务端 /api/v2/search' : '离线目录检索'}
-                </div>
-                <h3>全局搜索游戏</h3>
+                <div className="modal-head-kicker">搜索游戏库</div>
+                <h3>全局搜索</h3>
               </div>
-              <button className="btn-ghost btn-sm" onClick={() => setSearchOpen(false)}>
-                关闭 (Esc)
+              <button className="btn-ghost btn-sm" onClick={() => setSearchOpen(false)} aria-label="关闭搜索">
+                <Icons.Close size={14} />
+                <span>关闭</span>
               </button>
             </div>
             <div className="modal-body">
-              <input
-                ref={searchInputRef}
-                autoFocus
-                className="input-field"
-                value={searchQ}
-                onChange={(e) => setSearchQ(e.target.value)}
-                placeholder="输入中文名、英文名、开发商或平台..."
-              />
+              <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
+                <span style={{ position: 'absolute', left: 12, color: 'var(--text-muted)', display: 'inline-flex', pointerEvents: 'none' }}>
+                  <Icons.Search size={15} />
+                </span>
+                <input
+                  ref={searchInputRef}
+                  autoFocus
+                  className="input-field"
+                  style={{ paddingLeft: 36 }}
+                  value={searchQ}
+                  onChange={(e) => setSearchQ(e.target.value)}
+                  placeholder="输入游戏名称、开发商或平台..."
+                />
+              </div>
               {searchBusy && <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>检索中...</div>}
               {!searchBusy && searchQ.trim() && searchHits.length === 0 && (
-                <div style={{ fontSize: 13, color: 'var(--text-muted)', padding: '12px 0' }}>
-                  未找到匹配作品（服务端 FTS5 索引待实现，当前为子串匹配）。
+                <div style={{ fontSize: 13, color: 'var(--text-muted)', padding: '14px 0', textAlign: 'center' }}>
+                  未找到匹配的游戏作品
                 </div>
               )}
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 6, maxHeight: 360, overflowY: 'auto' }}>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6, maxHeight: 360, overflowY: 'auto' }} className="vitrine-scroll">
                 {searchHits.map((hit) => (
                   <button
                     key={hit.id}
@@ -1127,12 +1113,12 @@ const VitrineShell: React.FC = () => {
             zIndex: 130,
             padding: '8px 18px',
             borderRadius: 999,
-            background: '#0f172a',
-            border: '1px solid var(--accent)',
-            color: '#fff',
-            fontSize: 13,
+            background: '#131720',
+            border: '1px solid rgba(255,255,255,0.22)',
+            color: '#f8fafc',
+            fontSize: 12.5,
             fontWeight: 600,
-            boxShadow: '0 10px 30px rgba(0,0,0,0.5)',
+            boxShadow: '0 12px 32px rgba(0,0,0,0.65)',
           }}
         >
           {toastText}

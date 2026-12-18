@@ -9,6 +9,7 @@ import {
 import { getCachedRom } from '../utils/opfsCache';
 import { makeFallbackCover } from '../utils/coverArt';
 import { type VitrineNavEventDetail, focusFirstInScope } from '../utils/spatialNav';
+import { Icons } from './Icons';
 
 interface CardBundleModalProps {
   game?: LibraryGameItem;
@@ -89,10 +90,10 @@ export const CardBundleModal: React.FC<CardBundleModalProps> = ({
       a.click();
       URL.revokeObjectURL(url);
       setStatusMsg(
-        `✅ 已导出 ${filename} (${(bytes.byteLength / 1024).toFixed(1)} KB${romBytes ? '，含 ROM 本体' : '，纯档案卡'})`
+        `已导出 ${filename} (${(bytes.byteLength / 1024).toFixed(1)} KB${romBytes ? '，含 ROM 本体' : '，纯档案卡'})`
       );
     } catch (err: unknown) {
-      setStatusMsg(`❌ 导出失败: ${(err as Error).message}`);
+      setStatusMsg(`导出失败: ${(err as Error).message}`);
     } finally {
       setBusy(false);
     }
@@ -106,10 +107,10 @@ export const CardBundleModal: React.FC<CardBundleModalProps> = ({
       setImported(parsed);
       setFlipped(false);
       setStatusMsg(
-        `✅ 已解析卡牌包：${parsed.metadata.title} (${parsed.romBytes ? `含 ROM ${(parsed.romBytes.byteLength / 1024).toFixed(1)} KB` : '纯档案卡'})`
+        `已解析卡牌包：${parsed.metadata.title} (${parsed.romBytes ? `含 ROM ${(parsed.romBytes.byteLength / 1024).toFixed(1)} KB` : '纯档案卡'})`
       );
     } catch (err: unknown) {
-      setStatusMsg(`❌ 解析失败: ${(err as Error).message}`);
+      setStatusMsg(`解析失败: ${(err as Error).message}`);
     }
   };
 
@@ -118,13 +119,11 @@ export const CardBundleModal: React.FC<CardBundleModalProps> = ({
       <div ref={panelRef} className="modal-panel" style={{ maxWidth: 820 }} onClick={(e) => e.stopPropagation()}>
         <div className="modal-head">
           <div>
-            <div style={{ fontSize: 11.5, color: 'var(--accent)', fontWeight: 700 }}>
-              VITRINE CARD BUNDLE · .vitrine.jpg 3D 全息卡牌与导入导出
-            </div>
+            <div className="modal-head-kicker">Vitrine Card Bundle</div>
             <h3>{displayTitle}</h3>
           </div>
-          <button className="btn-ghost btn-sm" onClick={onClose}>
-            关闭
+          <button className="btn-ghost btn-sm" onClick={onClose} aria-label="关闭">
+            <Icons.Close size={14} />
           </button>
         </div>
 
@@ -159,8 +158,8 @@ export const CardBundleModal: React.FC<CardBundleModalProps> = ({
                 transition: 'transform 0.28s cubic-bezier(0.22, 1, 0.36, 1)',
                 transformStyle: 'preserve-3d',
                 boxShadow: '0 24px 60px rgba(0,0,0,0.75)',
-                border: `2px solid ${game?.accent || '#38bdf8'}`,
-                background: 'linear-gradient(145deg, #111827, #090d16)',
+                border: '1.5px solid rgba(255,255,255,0.28)',
+                background: 'linear-gradient(145deg, #161b26, #090b0f)',
                 overflow: 'hidden',
               }}
             >
@@ -226,13 +225,15 @@ export const CardBundleModal: React.FC<CardBundleModalProps> = ({
                     <span>导出时封装 ROM 本体（{release?.filename || '当前版本'}）</span>
                   </label>
                   <button className="btn-primary" disabled={busy} onClick={handleExport}>
-                    {busy ? '正在生成卡包...' : '🃏 导出为 .vitrine.jpg 卡牌包'}
+                    <Icons.Card size={14} />
+                    <span>{busy ? '正在生成卡包...' : '导出 .vitrine.jpg 卡牌包'}</span>
                   </button>
                 </>
               )}
 
               <label data-nav-item="true" tabIndex={0} className="btn-secondary" style={{ cursor: 'pointer' }}>
-                📥 导入本地 .vitrine.jpg 卡牌包预览
+                <Icons.Upload size={14} />
+                <span>导入本地卡牌包预览</span>
                 <input
                   type="file"
                   accept=".jpg,.jpeg,.zip"
@@ -246,12 +247,13 @@ export const CardBundleModal: React.FC<CardBundleModalProps> = ({
                   className="btn-primary"
                   onClick={() => onPlayParsedRom(imported)}
                 >
-                  ▶ 立即在网页试玩卡包内 ROM ({imported.romFilename})
+                  <Icons.Play size={14} fill="currentColor" />
+                  <span>立即试玩 ({imported.romFilename})</span>
                 </button>
               )}
 
               {statusMsg && (
-                <div style={{ fontSize: 12.5, color: '#67e8f9', lineHeight: 1.5 }}>{statusMsg}</div>
+                <div style={{ fontSize: 12.5, color: 'var(--text)', lineHeight: 1.5 }}>{statusMsg}</div>
               )}
               <div style={{ fontSize: 11.5, color: 'var(--text-muted)', lineHeight: 1.55 }}>
                 格式说明：图片头部为 1000×1400 标准 JPEG（系统文件管理器可直接显示卡面缩略图），尾部拼接 ZIP 存档载荷，可跨设备分享并在 VITRINE 中重新解包识别。

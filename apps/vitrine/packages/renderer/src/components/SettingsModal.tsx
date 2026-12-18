@@ -15,6 +15,7 @@ import { sound } from '../utils/audioEngine';
 import { clearAllCachedRoms, getCacheBackendKind, listCachedRoms } from '../utils/opfsCache';
 import { type VitrineNavEventDetail, focusFirstInScope } from '../utils/spatialNav';
 import { CardBundleModal } from './CardBundleModal';
+import { Icons } from './Icons';
 
 export const SettingsModal: React.FC = () => {
   const {
@@ -56,13 +57,13 @@ export const SettingsModal: React.FC = () => {
   const cachedList = listCachedRoms();
   const cachedTotalBytes = cachedList.reduce((acc, c) => acc + c.sizeBytes, 0);
 
-  const tabs: { id: SettingsTab; label: string }[] = [
-    { id: 'libraries', label: '🌐 服务连接与状态' },
-    { id: 'global', label: '🎛 全局默认' },
-    { id: 'platforms', label: '🎮 平台默认' },
-    { id: 'custom', label: '🔒 独立配置列表' },
-    { id: 'screenscraper', label: '🕹 ScreenScraper' },
-    { id: 'cleanup', label: '🧹 启动页清理' },
+  const tabs: { id: SettingsTab; label: string; icon: React.ReactNode }[] = [
+    { id: 'libraries', label: '连接与存储', icon: <Icons.Globe size={15} /> },
+    { id: 'global', label: '界面与布局', icon: <Icons.Sliders size={15} /> },
+    { id: 'platforms', label: '平台默认', icon: <Icons.Gamepad size={15} /> },
+    { id: 'custom', label: '独立配置', icon: <Icons.Lock size={15} /> },
+    { id: 'screenscraper', label: '刮削源', icon: <Icons.Zap size={15} /> },
+    { id: 'cleanup', label: '启动页清理', icon: <Icons.Trash size={15} /> },
   ];
 
   useEffect(() => {
@@ -107,10 +108,10 @@ export const SettingsModal: React.FC = () => {
     try {
       const h = await vitrineClient.getHealth();
       const rttTxt = h.rttMs ? ` · RTT ${h.rttMs}ms` : '';
-      setProbeMsg(`✅ 已连接 (${h.mode}${rttTxt}) · 作品数 ${h.gamesCount} · ROM根 ${h.roms_root || '—'}`);
+      setProbeMsg(`已连接 (${h.mode}${rttTxt}) · 作品数 ${h.gamesCount} · ROM根 ${h.roms_root || '—'}`);
       await refreshAll(false);
     } catch (err: unknown) {
-      setProbeMsg(`❌ 连接失败: ${(err as Error).message}`);
+      setProbeMsg(`连接失败: ${(err as Error).message}`);
     }
   };
 
@@ -140,54 +141,40 @@ export const SettingsModal: React.FC = () => {
       <div ref={panelRef} className="modal-panel" onClick={(e) => e.stopPropagation()}>
         <div className="modal-head">
           <div>
-            <div style={{ fontSize: 11.5, color: 'var(--accent)', fontWeight: 700 }}>
-              SETTINGS · 路径存储与三级配置体系
-            </div>
-            <h3>全局设置中心</h3>
+            <div className="modal-head-kicker">System Settings</div>
+            <h3>系统设置</h3>
           </div>
-          <button className="btn-ghost btn-sm" onClick={closeSettings}>
-            关闭
+          <button className="btn-ghost btn-sm" onClick={closeSettings} aria-label="关闭设置">
+            <Icons.Close size={14} />
           </button>
         </div>
 
-        {/* 二级 Tab 条 */}
-        <div
-          style={{
-            display: 'flex',
-            flexWrap: 'wrap',
-            gap: 6,
-            padding: '10px 20px',
-            borderBottom: '1px solid var(--border)',
-            background: 'rgba(0,0,0,0.2)',
-          }}
-        >
-          {tabs.map((t) => (
-            <button
-              key={t.id}
-              className={`nav-tab ${settingsModal.tab === t.id ? 'is-active' : ''}`}
-              style={{ padding: '6px 12px', fontSize: 12.5 }}
-              onClick={() => openSettings(t.id)}
-            >
-              {t.label}
-            </button>
-          ))}
-        </div>
+        <div className="settings-layout">
+          <aside className="settings-sidebar" aria-label="设置分类">
+            {tabs.map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                className={`settings-nav-btn ${settingsModal.tab === t.id ? 'is-active' : ''}`}
+                onClick={() => openSettings(t.id)}
+              >
+                {t.icon}
+                <span>{t.label}</span>
+              </button>
+            ))}
+          </aside>
 
-        <div className="modal-body">
+          <div className="modal-body vitrine-scroll">
           {/* 1. 服务端连接与能力边界 */}
           {settingsModal.tab === 'libraries' && (
             <>
               <div className="cfg-row">
                 <div>
-                  <strong>服务端连接状态（apps/server · 8780）</strong>
-                  <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                  <strong>服务端连接</strong>
+                  <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 2 }}>
                     {backendOnline
-                      ? `✅ 已在线 · 共 ${games.length} 部作品 / ${platforms.filter((p) => p.count > 0).length} 个有游戏平台`
-                      : `○ 离线演示模式（${backendError || '未检测到本地/远端服务端'}）`}
-                  </div>
-                  <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginTop: 2 }}>
-                    当前网页入口: <code>{window.location.origin}</code> · 接口模式:{' '}
-                    <code>{apiBaseInput.trim() ? `直连 ${apiBaseInput.trim()}` : '同源代理（单端口映射推荐）'}</code>
+                      ? `已在线 · ${games.length} 部作品 / ${platforms.filter((p) => p.count > 0).length} 个平台`
+                      : `离线模式（${backendError || '未连接服务端'}）`}
                   </div>
                 </div>
                 <a
@@ -197,15 +184,16 @@ export const SettingsModal: React.FC = () => {
                   target="_blank"
                   rel="noopener noreferrer"
                 >
-                  🛠 打开管理台 ↗
+                  <Icons.ExternalLink size={13} />
+                  <span>打开管理台</span>
                 </a>
               </div>
 
               <div className="cfg-row">
                 <div>
-                  <strong>双屏协同展示模式（快捷键 F10）</strong>
-                  <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
-                    在独立辅助屏或分屏视图中展示 3D 盒卡模型与说明书同步控制台
+                  <strong>双屏协同展示</strong>
+                  <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 2 }}>
+                    快捷键 F10 开启 3D 上屏与副屏控制台
                   </div>
                 </div>
                 <button
@@ -216,82 +204,67 @@ export const SettingsModal: React.FC = () => {
                     window.dispatchEvent(new CustomEvent('vitrine:enter-dual-screen'));
                   }}
                 >
-                  📱 开启双屏 (F10)
+                  <Icons.Smartphone size={13} />
+                  <span>开启双屏</span>
                 </button>
-              </div>
-
-              <div
-                style={{
-                  padding: '10px 14px',
-                  borderRadius: 12,
-                  border: '1px solid rgba(56, 189, 248, 0.3)',
-                  background: 'rgba(56, 189, 248, 0.08)',
-                  fontSize: 12,
-                  lineHeight: 1.6,
-                  color: '#e0f2fe',
-                }}
-              >
-                <strong style={{ color: '#7dd3fc' }}>UU远程端口映射测试指引（推荐单端口模式）：</strong>
-                <div>
-                  1. <strong>单端口映射（最简，推荐）</strong>：被控端运行{' '}
-                  <code>apps/vitrine/scripts/start-web-remote.ps1</code>（或 <code>pnpm --dir apps/vitrine preview:renderer</code>），在 UU远程 仅映射本机 <code>4173</code>（预览极速模式）或 <code>5173</code>（开发模式）。下方「服务端地址」<strong>保持留空</strong>，所有 API、封面、视频、ROM 下载均走同源代理直通本机 <code>8780</code>。
-                </div>
-                <div>
-                  2. <strong>双端口映射（如需远端同时打开原版管理台）</strong>：在 UU远程 额外映射本机 <code>8780</code>，并在下方填入远端映射后的地址（例如 <code>http://127.0.0.1:18780</code>）。
-                </div>
               </div>
 
               <div className="form-grid-2">
                 <label>
-                  服务端 API 地址（UU远程单端口模式请留空）
+                  服务端地址（留空默认同源代理）
                   <input
                     className="input-field"
                     value={apiBaseInput}
                     onChange={(e) => setApiBaseInput(e.target.value)}
-                    placeholder="留空 = 同源代理 → 8780（双端口直连可填 http://127.0.0.1:18780）"
+                    placeholder="留空 = 自动代理"
                   />
                 </label>
                 <label>
-                  原版管理台地址（可选，仅双端口映射时需要）
+                  管理台地址（可选）
                   <input
                     className="input-field"
                     value={adminUrlInput}
                     onChange={(e) => setAdminUrlInput(e.target.value)}
-                    placeholder="留空 = 自动推导 :8780"
+                    placeholder="留空 = 自动推导"
                   />
                 </label>
                 <label style={{ gridColumn: '1 / -1' }}>
-                  旧共享访问 Token（兼容模式 / 自动化）
+                  兼容访问 Token（账户模式可留空）
                   <input
                     type="password"
                     className="input-field"
                     value={apiTokenInput}
                     onChange={(e) => setApiTokenInput(e.target.value)}
-                    placeholder="账户模式请用右上角头像登录；此处仅用于旧共享 Token"
+                    placeholder="右上角头像可直接登录账户"
                   />
                 </label>
               </div>
 
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
                 <button className="btn-primary btn-sm" onClick={handleTestConnection}>
-                  保存地址并测试连接
+                  保存并测试连接
                 </button>
                 <button className="btn-secondary btn-sm" onClick={() => refreshAll(false)}>
-                  🔄 重新拉取目录
+                  <Icons.Refresh size={13} />
+                  <span>刷新目录</span>
                 </button>
                 {backendOnline && (
                   <button className="btn-secondary btn-sm" onClick={() => refreshAll(true)}>
-                    ⚡ 触发服务端全库重扫
+                    <Icons.Zap size={13} />
+                    <span>全库重扫</span>
                   </button>
                 )}
                 <button className="btn-ghost btn-sm" onClick={() => setCardImportOpen(true)}>
-                  🃏 导入 .vitrine.jpg 卡牌包
+                  <Icons.Card size={13} />
+                  <span>导入卡牌包</span>
                 </button>
                 <button className="btn-ghost btn-sm" onClick={handleExportConfig}>
-                  ⬇ 导出本地配置 JSON
+                  <Icons.Download size={13} />
+                  <span>导出配置</span>
                 </button>
                 <label data-nav-item="true" tabIndex={0} className="btn-ghost btn-sm" style={{ cursor: 'pointer' }}>
-                  ⬆ 导入配置 JSON
+                  <Icons.Upload size={13} />
+                  <span>导入配置</span>
                   <input
                     type="file"
                     accept="application/json"
@@ -300,35 +273,32 @@ export const SettingsModal: React.FC = () => {
                   />
                 </label>
               </div>
-              {probeMsg && <div style={{ fontSize: 12.5, color: 'var(--accent)' }}>{probeMsg}</div>}
+              {probeMsg && <div style={{ fontSize: 12.5, color: 'var(--text)' }}>{probeMsg}</div>}
 
               {libraries.map((lib) => (
                 <div
                   key={lib.id}
-                  style={{
-                    padding: '10px 14px',
-                    borderRadius: 12,
-                    border: '1px solid var(--border)',
-                    background: 'rgba(255,255,255,0.03)',
-                  }}
+                  className="cfg-row"
                 >
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                    <strong>{lib.name}</strong>
-                    <span className="pill-badge">{lib.kind}</span>
-                    <span className={`pill-badge ${lib.status?.online ? 'local' : ''}`}>
-                      {lib.status?.online ? `在线 · ${lib.status.gamesCount} 项` : '离线'}
-                    </span>
+                  <div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                      <strong>{lib.name}</strong>
+                      <span className="pill-badge">{lib.kind}</span>
+                    </div>
+                    <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginTop: 3 }}>
+                      {lib.status?.message || lib.url}
+                    </div>
                   </div>
-                  <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 4 }}>
-                    {lib.status?.message || lib.url}
-                  </div>
+                  <span className={`pill-badge ${lib.status?.online ? 'local' : ''}`}>
+                    {lib.status?.online ? `在线 · ${lib.status.gamesCount} 项` : '离线'}
+                  </span>
                 </div>
               ))}
 
               <div className="cfg-row">
                 <div>
-                  <strong>浏览器本地 ROM 离线缓存 ({getCacheBackendKind()})</strong>
-                  <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                  <strong>浏览器离线缓存 ({getCacheBackendKind()})</strong>
+                  <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 2 }}>
                     已缓存 {cachedList.length} 个 ROM · 占用 {(cachedTotalBytes / (1024 * 1024)).toFixed(2)} MB
                   </div>
                 </div>
@@ -341,26 +311,19 @@ export const SettingsModal: React.FC = () => {
                     await refreshAll(false);
                   }}
                 >
-                  清空本地缓存
+                  清空缓存
                 </button>
               </div>
 
-              <div
-                style={{
-                  padding: '12px 14px',
-                  borderRadius: 12,
-                  border: '1px solid rgba(56, 189, 248, 0.3)',
-                  background: 'rgba(56, 189, 248, 0.06)',
-                  fontSize: 12,
-                  lineHeight: 1.65,
-                  color: '#e2e8f0',
-                }}
-              >
-                <strong style={{ color: '#7dd3fc' }}>当前浏览器应用端能力与服务端边界说明：</strong>
-                <div>• 网页直玩：FC 使用内置 jsnes；SFC/GB/GBC/GBA/MD/PCE/PS1/N64/街机 使用 RetroArch Wasm (Nostalgist)；PS2/3DS/Switch 等支持伴侣/vitrine:// 与 ROM 下载。</div>
-                <div>• 前端已实装：OPFS/IndexedDB 离线缓存、pdf.js 说明书翻页、.vitrine.jpg 卡牌包导入导出、云存档上传/下载、单作刮削与元数据同步。</div>
-                <div>• 账户体系：登录后自动登记设备；游玩时间与云存档按账户隔离，右上角头像可随时切换本机档案。账户由服务器端管理，旧共享 Token 仅保留兼容。</div>
-              </div>
+              <details className="info-banner-muted">
+                <summary style={{ cursor: 'pointer', fontWeight: 600, color: 'var(--text)' }}>
+                  端口映射与离线说明
+                </summary>
+                <div style={{ marginTop: 8, display: 'flex', flexDirection: 'column', gap: 4 }}>
+                  <div>• 同源单端口模式：服务端地址留空，所有 API、封面与 ROM 请求自动代理至服务端。</div>
+                  <div>• 独立直连模式：如需指定远端地址（如 http://127.0.0.1:18780），填入上方服务端地址并测试连接即可。</div>
+                </div>
+              </details>
             </>
           )}
 
@@ -373,23 +336,23 @@ export const SettingsModal: React.FC = () => {
                   {[
                     {
                       id: 'ps5-3d' as FrontendTheme,
-                      title: '4. PS5 × 无框展柜（默认）',
-                      desc: '左下方 Wheel Logo 与作品信息 + 阴影后靠右 4:3 CRT 演示视频 + 底部平滑队列',
+                      title: 'Obsidian Console（默认）',
+                      desc: '左下方标题与简介 + 右侧背景视频 + 底部平滑封面队列',
                     },
                     {
                       id: 'ns' as FrontendTheme,
-                      title: '1. Switch Horizon OS',
-                      desc: '纯净 1:1 大方卡 + 双层青蓝脉冲焦点 + 底部圆形托盘（支持黑/白主题）',
+                      title: 'Switch Horizon OS',
+                      desc: '纯净 1:1 大方卡 + 脉冲聚焦边框 + 底部圆形工具栏（支持浅色）',
                     },
                     {
                       id: 'ps5' as FrontendTheme,
-                      title: '2. PS5 Home OS',
-                      desc: '顶部紧凑小方块队列 + 左下无框大字排版 + 右下游玩统计小卡',
+                      title: 'PS5 Home OS',
+                      desc: '顶部紧凑方阵队列 + 左下大字排版 + 右下游玩统计卡',
                     },
                     {
                       id: 'ps4' as FrontendTheme,
-                      title: '3. PS4 Dynamic Menu',
-                      desc: '流动蓝丝带背景 + 镜面倒影横列 + 焦点下方纵向延展三栏区',
+                      title: 'PS4 Dynamic Menu',
+                      desc: '动态流光背景 + 镜面倒影横列 + 下方侧栏功能区',
                     },
                   ].map((p) => (
                     <button
@@ -410,12 +373,13 @@ export const SettingsModal: React.FC = () => {
 
               {frontendState.theme === 'ns' && (
                 <div className="cfg-row">
-                  <span>Switch Horizon 主题底色（基本黑 / 基本白）</span>
+                  <span>Switch Horizon 主题底色</span>
                   <button
                     className="btn-secondary btn-sm"
                     onClick={() => updateGlobalSettings({ nsLight: !frontendState.global.nsLight })}
                   >
-                    {frontendState.global.nsLight ? '☀️ 当前：基本白（切到深色）' : '🌙 当前：基本黑（切到白色）'}
+                    {frontendState.global.nsLight ? <Icons.Sun size={13} /> : <Icons.Moon size={13} />}
+                    <span>{frontendState.global.nsLight ? '基本白（切到深色）' : '基本黑（切到白色）'}</span>
                   </button>
                 </div>
               )}
@@ -497,7 +461,8 @@ export const SettingsModal: React.FC = () => {
                     window.dispatchEvent(new CustomEvent('vitrine:enter-dual-screen'));
                   }}
                 >
-                  📱 开启双屏 (F10)
+                  <Icons.Smartphone size={13} />
+                  <span>开启双屏</span>
                 </button>
               </div>
 
@@ -649,7 +614,8 @@ export const SettingsModal: React.FC = () => {
                           className="btn-ghost btn-sm"
                           onClick={() => updateGameConfig(g.id, { configLocked: !c.configLocked })}
                         >
-                          {c.configLocked ? '🔒 已锁定(解锁)' : '🔓 未锁定(锁定)'}
+                          {c.configLocked ? <Icons.Lock size={12} /> : <Icons.Unlock size={12} />}
+                          <span>{c.configLocked ? '已锁定' : '未锁定'}</span>
                         </button>
                         <button
                           className="btn-secondary btn-sm"
@@ -690,18 +656,8 @@ export const SettingsModal: React.FC = () => {
                 </span>
               </div>
 
-              <div
-                style={{
-                  padding: '10px 14px',
-                  borderRadius: 10,
-                  border: '1px solid var(--border)',
-                  background: 'rgba(255,255,255,0.03)',
-                  fontSize: 12.5,
-                  color: 'var(--text-muted)',
-                  lineHeight: 1.6,
-                }}
-              >
-                修改 ScreenScraper 凭据与触发批量刮削：待实现（实现方式：待服务端完成管理鉴权收口后按角色开放；当前可点击顶栏「🛠 管理台 ↗」配置）。
+              <div className="info-banner-muted">
+                如需修改 ScreenScraper 账号凭据或执行平台级批量刮削，请前往服务端管理台操作。
               </div>
 
               <div style={{ display: 'flex', gap: 10 }}>
@@ -713,16 +669,16 @@ export const SettingsModal: React.FC = () => {
                     try {
                       const res = await vitrineClient.testScreenScraperSource();
                       const u = res.user as Record<string, string>;
-                      setSsStatusMsg(`✅ 连接成功！等级 ${u.niveau || '-'} · 今日已用 ${u.requeststoday || 0}/${u.maxrequestsperday || '-'}`);
+                      setSsStatusMsg(`连接成功 · 等级 ${u.niveau || '-'} · 今日已用 ${u.requeststoday || 0}/${u.maxrequestsperday || '-'}`);
                     } catch (err: unknown) {
-                      setSsStatusMsg(`❌ ${(err as Error).message}`);
+                      setSsStatusMsg(`连接失败: ${(err as Error).message}`);
                     }
                   }}
                 >
                   测试连接并查配额
                 </button>
               </div>
-              {ssStatusMsg && <div style={{ fontSize: 12.5, color: 'var(--accent)' }}>{ssStatusMsg}</div>}
+              {ssStatusMsg && <div style={{ fontSize: 12.5, color: 'var(--text)' }}>{ssStatusMsg}</div>}
             </>
           )}
 
@@ -770,6 +726,7 @@ export const SettingsModal: React.FC = () => {
               </div>
             </>
           )}
+          </div>
         </div>
       </div>
       {cardImportOpen && (

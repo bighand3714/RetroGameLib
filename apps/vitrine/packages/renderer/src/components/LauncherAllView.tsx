@@ -10,6 +10,7 @@ import {
   setNavFocus,
 } from '../utils/spatialNav';
 import { GameMoreButton } from './GameMoreButton';
+import { Icons } from './Icons';
 import { MarqueeTitle } from './MarqueeTitle';
 import { SyncBadge } from './SyncBadge';
 
@@ -168,33 +169,36 @@ export const LauncherAllView: React.FC = () => {
     <div className="scroll-page">
       <div className="page-toolbar" ref={toolbarRef}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-          <button className="btn-ghost" onClick={() => setRoute('launcher')}>
-            ← 返回启动页
+          <button className="btn-ghost btn-sm" onClick={() => setRoute('launcher')}>
+            <Icons.ArrowLeft size={14} />
+            <span>返回</span>
           </button>
           <div>
-            <h2 style={{ fontSize: 19 }}>全部</h2>
+            <h2 style={{ fontSize: 19, fontWeight: 800 }}>全部启动项</h2>
             <p style={{ fontSize: 12, color: 'var(--text-muted)' }}>
-              共 {launcherGames.length} 款固定/历史游戏，按最近开启倒序排列
+              共 {launcherGames.length} 款作品，按最近开启排列
             </p>
           </div>
         </div>
 
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
-          <input
-            className="input-field"
-            style={{ width: 220 }}
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="搜索游戏名 / 平台..."
-          />
+          <div className="lib-search-box" style={{ width: 210 }}>
+            <span className="lib-search-icon"><Icons.Search size={13} /></span>
+            <input
+              className="input-field library-filter-input"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="搜索游戏名 / 平台..."
+            />
+          </div>
           <button className="btn-danger btn-sm" onClick={() => handleConditionClear('lt10', '游玩 < 10 分钟')}>
-            清理游玩 &lt;10 分钟
+            清理 &lt;10 分钟
           </button>
           <button className="btn-danger btn-sm" onClick={() => handleConditionClear('after50', '排序在 50 之后')}>
-            清理 50 位之后
+            清理 50 位后
           </button>
           <button className="btn-danger btn-sm" onClick={() => handleConditionClear('all', '全部移出启动页')}>
-            全部清除
+            全部清空
           </button>
         </div>
       </div>
@@ -245,7 +249,8 @@ export const LauncherAllView: React.FC = () => {
                       launchGame(g.id);
                     }}
                   >
-                    ▶ 启动
+                    <Icons.Play size={12} fill="currentColor" />
+                    <span>启动</span>
                   </button>
                   <GameMoreButton
                     game={g}

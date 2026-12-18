@@ -4,6 +4,7 @@ import type { LibraryGameItem } from '@vitrine/core';
 import { authFetch, getApiBase } from '../api/vitrineClient';
 import { sound } from '../utils/audioEngine';
 import { type VitrineNavEventDetail, focusFirstInScope } from '../utils/spatialNav';
+import { Icons } from './Icons';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = new URL(
   'pdfjs-dist/build/pdf.worker.min.mjs',
@@ -154,9 +155,7 @@ export const ManualModal: React.FC<ManualModalProps> = ({ game, initialPdfUrl, o
       >
         <div className="modal-head">
           <div>
-            <div style={{ fontSize: 11.5, color: 'var(--accent)', fontWeight: 700 }}>
-              PDF.JS 原版说明书阅读器
-            </div>
+            <div className="modal-head-kicker">Game Manual</div>
             <h3>{game.title}</h3>
           </div>
           <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
@@ -170,7 +169,8 @@ export const ManualModal: React.FC<ManualModalProps> = ({ game, initialPdfUrl, o
                     setPageNum((p) => Math.max(1, p - 1));
                   }}
                 >
-                  ← 上一页
+                  <Icons.ChevronLeft size={14} />
+                  <span>上一页</span>
                 </button>
                 <span style={{ fontSize: 12, fontFamily: 'monospace' }}>
                   {pageNum} / {numPages}
@@ -183,7 +183,8 @@ export const ManualModal: React.FC<ManualModalProps> = ({ game, initialPdfUrl, o
                     setPageNum((p) => Math.min(numPages, p + 1));
                   }}
                 >
-                  下一页 →
+                  <span>下一页</span>
+                  <Icons.ChevronRight size={14} />
                 </button>
                 <button className="btn-ghost btn-sm" onClick={() => setScale((s) => Math.max(0.75, +(s - 0.25).toFixed(2)))}>
                   −
@@ -196,11 +197,12 @@ export const ManualModal: React.FC<ManualModalProps> = ({ game, initialPdfUrl, o
             )}
             {pdfUrl && (
               <a className="btn-secondary btn-sm" style={{ textDecoration: 'none' }} href={pdfUrl} target="_blank" rel="noopener noreferrer">
-                新窗口 ↗
+                <Icons.ExternalLink size={13} />
+                <span>新窗口</span>
               </a>
             )}
-            <button className="btn-ghost btn-sm" onClick={onClose}>
-              关闭
+            <button className="btn-ghost btn-sm" onClick={onClose} aria-label="关闭">
+              <Icons.Close size={14} />
             </button>
           </div>
         </div>
@@ -212,7 +214,7 @@ export const ManualModal: React.FC<ManualModalProps> = ({ game, initialPdfUrl, o
             flex: 1,
             alignItems: 'center',
             justifyContent: loading || errMsg ? 'center' : 'flex-start',
-            background: '#090d16',
+            background: '#090b0f',
           }}
         >
           {loading && <div style={{ color: 'var(--text-muted)' }}>正在加载并解析 PDF 说明书...</div>}

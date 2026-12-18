@@ -1,6 +1,7 @@
 import React, { useEffect, useRef } from 'react';
 import { useVitrine } from '../store/VitrineContext';
 import { setNavFocus } from '../utils/spatialNav';
+import { Icons } from './Icons';
 
 /**
  * 替代原生 window.confirm 的主机级确认弹窗：
@@ -38,16 +39,16 @@ export const ConfirmModal: React.FC = () => {
       >
         <div className="modal-head">
           <div>
-            <div style={{ fontSize: 11.5, color: 'var(--accent)', fontWeight: 700 }}>CONFIRM ACTION</div>
+            <div className="modal-head-kicker">操作确认</div>
             <h3>{confirmState.title || '操作确认'}</h3>
           </div>
-          <button type="button" className="btn-ghost btn-sm" onClick={() => resolveConfirm(false)}>
-            ✕
+          <button type="button" className="btn-ghost btn-sm" onClick={() => resolveConfirm(false)} aria-label="关闭">
+            <Icons.Close size={14} />
           </button>
         </div>
 
         <div className="modal-body">
-          <p style={{ fontSize: 13.5, lineHeight: 1.65, color: '#e2e8f0' }}>{confirmState.message}</p>
+          <p style={{ fontSize: 13.5, lineHeight: 1.65, color: 'var(--text)' }}>{confirmState.message}</p>
         </div>
 
         <div className="modal-foot">

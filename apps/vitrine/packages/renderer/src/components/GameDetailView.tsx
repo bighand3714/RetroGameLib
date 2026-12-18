@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import type { ModelMode } from '@vitrine/core';
 import { type SaveResolvePayload, getApiBase, vitrineClient } from '../api/vitrineClient';
 import { useVitrine } from '../store/VitrineContext';
-import { makeFallbackCover, makeFallbackFanart } from '../utils/coverArt';
+import { makeFallbackCover, makeFallbackScreenshot } from '../utils/coverArt';
 import {
   type VitrineNavEventDetail,
   getCurrentNavFocus,
@@ -10,6 +10,7 @@ import {
   setNavFocus,
 } from '../utils/spatialNav';
 import { CardBundleModal } from './CardBundleModal';
+import { Icons } from './Icons';
 import { ManualModal } from './ManualModal';
 import { Showcase3D } from './Showcase3D';
 import { SyncBadge } from './SyncBadge';
@@ -110,11 +111,14 @@ export const GameDetailView: React.FC = () => {
 
   if (!raw) {
     return (
-      <div className="scroll-page">
-        <button className="btn-ghost" onClick={() => setRoute(detailBackRoute)}>
-          ← 返回
-        </button>
-        <p>未找到游戏数据</p>
+      <div className="detail-hub">
+        <div className="detail-hub-topbar">
+          <button className="btn-ghost btn-sm" onClick={() => setRoute(detailBackRoute || 'launcher')}>
+            <Icons.ArrowLeft size={14} />
+            <span>返回</span>
+          </button>
+        </div>
+        <p style={{ color: 'var(--text-muted)' }}>未找到游戏数据</p>
       </div>
     );
   }
@@ -126,12 +130,9 @@ export const GameDetailView: React.FC = () => {
   const activeRel = game.releases.find((r) => r.id === cfg.selectedReleaseId) || game.releases[0];
   const coverUrl = game.media?.cover || makeFallbackCover(game.title, game.titleEn, game.platformShort, game.accent);
   const miximageUrl = game.media?.miximage;
-  const detailFanart =
-    game.media?.fanart ||
-    game.media?.screenshot ||
-    miximageUrl ||
-    makeFallbackFanart(game.title, game.platformShort, game.accent);
+  const shotUrl = game.media?.screenshot || makeFallbackScreenshot(game.title, game.platformShort, game.accent);
   const base = getApiBase();
+  const playedMin = Math.max(Math.floor((game.playSeconds || 0) / 60), cfg.playMinutes || 0);
 
   const handleUploadLocalSaveFile = async (file: File | undefined) => {
     if (!file || !backendOnline || !activeRel) return;
@@ -155,7 +156,7 @@ export const GameDetailView: React.FC = () => {
         activeRel.crc32 || ''
       );
       setSaveInfo(refreshed.save || null);
-      showToast(`✅ 已上传云存档 ${file.name}`);
+      showToast(`已上传云存档 ${file.name}`);
     } catch (err: unknown) {
       showToast(`上传云存档失败: ${(err as Error).message}`);
     }
@@ -186,73 +187,107 @@ export const GameDetailView: React.FC = () => {
   };
 
   return (
-    <div className="scroll-page">
-      <div className="page-toolbar">
-        <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-          <button className="btn-ghost" onClick={() => setRoute(detailBackRoute || 'launcher')}>
-            ← 返回
-          </button>
-          <div>
-            <h1 style={{ fontSize: 22 }}>{game.title}</h1>
-            <div style={{ fontSize: 12.5, color: 'var(--text-muted)' }}>
-              {game.titleEn} · {game.platformName}
-            </div>
-          </div>
-        </div>
+    <div className="detail-hub vitrine-scroll">
+      <div className="detail-hub-topbar">
+        <button className="btn-ghost btn-sm" onClick={() => setRoute(detailBackRoute || 'launcher')}>
+          <Icons.ArrowLeft size={14} />
+          <span>返回</span>
+        </button>
 
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
-          <SyncBadge state={game.syncState} />
-          <button ref={launchBtnRef} data-nav-default="true" className="btn-primary" onClick={() => launchGame(game.id)}>
-            ▶ 启动游戏
-          </button>
-          <button className="btn-secondary" onClick={() => openGameMenu(game.id, 'config')}>
-            + 独立设置 / 元数据编辑
-          </button>
-          {backendOnline && (
-            <button className="btn-ghost" onClick={() => scrapeGame(game.id)}>
-              ⚡ 刮削更新
-            </button>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <SyncBadge state={game.syncState} compact />
+          {cfg.configLocked && (
+            <span className="pill-badge" title="独立配置已锁定">
+              <Icons.Lock size={11} />
+              <span>已锁定</span>
+            </span>
           )}
-          <button className="btn-ghost" onClick={() => setCardModalOpen(true)}>
-            🃏 卡牌包导出 / 3D 卡片
-          </button>
         </div>
       </div>
 
-      <div className="detail-layout">
-        {/* 左栏：带模糊 Fanart 底图的 3D 展台 / Miximage 切换 + 2D 封面 */}
-        <div className="detail-card">
-          <div className="detail-hero-backdrop" style={{ backgroundImage: `url("${detailFanart}")` }} />
-          {miximageUrl && (
-            <div style={{ display: 'flex', gap: 6 }}>
-              <button
-                className={`nav-tab ${visualMode === '3d' ? 'is-active' : ''}`}
-                style={{ padding: '4px 10px', fontSize: 12 }}
-                onClick={() => setVisualMode('3d')}
-              >
-                🧊 3D 盒卡展台
-              </button>
-              <button
-                className={`nav-tab ${visualMode === 'miximage' ? 'is-active' : ''}`}
-                style={{ padding: '4px 10px', fontSize: 12 }}
-                onClick={() => setVisualMode('miximage')}
-              >
-                🖼 Miximage 合成图
-              </button>
+      {/* PS5 Game Hub 式全幅 Hero：左侧大标题与动作，右侧悬浮无框 3D 盒卡 */}
+      <section className="detail-hub-hero">
+        <div className="detail-hub-info">
+          {game.media?.wheel ? (
+            <div className="hero-logo-wrap" style={{ height: 'clamp(74px, 12vh, 116px)' }}>
+              <img className="hero-wheel-logo" src={game.media.wheel} alt={game.title} />
             </div>
-          )}
+          ) : null}
 
+          <h1 className="detail-hub-title">{game.title}</h1>
+
+          <div className="detail-hub-kicker">
+            <span>{game.platformName.toUpperCase()}</span>
+            {game.releaseDate && (
+              <>
+                <span>·</span>
+                <span>{game.releaseDate}</span>
+              </>
+            )}
+            {game.developer && (
+              <>
+                <span>·</span>
+                <span>{game.developer}</span>
+              </>
+            )}
+            {playedMin > 0 && (
+              <>
+                <span>·</span>
+                <span>游玩 {playedMin} 分钟</span>
+              </>
+            )}
+          </div>
+
+          <p className="detail-hub-synopsis">
+            {game.synopsis || '暂无剧情简介，可通过右上角或菜单补充作品档案。'}
+          </p>
+
+          <div className="detail-hub-actions">
+            <button ref={launchBtnRef} data-nav-default="true" className="btn-primary" onClick={() => launchGame(game.id)}>
+              <Icons.Play size={14} fill="currentColor" />
+              <span>开始游玩</span>
+            </button>
+            {game.media?.manual && (
+              <button className="btn-secondary" onClick={() => setManualOpen(true)}>
+                <Icons.BookOpen size={14} />
+                <span>说明书</span>
+              </button>
+            )}
+            <button
+              className="btn-secondary"
+              onClick={() =>
+                updateGameConfig(game.id, {
+                  inLauncher: !cfg.inLauncher,
+                  lastTouchAt: new Date().toISOString().replace('T', ' ').slice(0, 19),
+                })
+              }
+            >
+              {cfg.inLauncher ? <Icons.Check size={14} /> : <Icons.Plus size={14} />}
+              <span>{cfg.inLauncher ? '已在启动页' : '添加到启动页'}</span>
+            </button>
+            <button className="btn-circle-more" onClick={() => setCardModalOpen(true)} title="卡牌包导出 / 3D 卡片" aria-label="卡牌包">
+              <Icons.Card size={15} />
+            </button>
+            <button className="btn-circle-more" onClick={() => openGameMenu(game.id, 'config')} title="独立设置与元数据管理" aria-label="独立设置">
+              <Icons.More size={16} />
+            </button>
+          </div>
+        </div>
+
+        <div className="detail-hub-stage">
           {visualMode === 'miximage' && miximageUrl ? (
             <img
               src={miximageUrl}
               alt={`${game.title} Miximage`}
-              style={{ width: '100%', height: 320, objectFit: 'contain', borderRadius: 12, background: 'rgba(9,13,22,0.72)' }}
+              style={{ width: '100%', height: 320, objectFit: 'contain', borderRadius: 12 }}
             />
           ) : (
             <Showcase3D
               game={game}
               modelMode={modelMode}
               interactive={true}
+              frameless={true}
+              showRing={false}
               spatialBg={false}
               height={320}
               onToggleMode={() =>
@@ -261,189 +296,196 @@ export const GameDetailView: React.FC = () => {
             />
           )}
 
-          <div style={{ display: 'grid', gridTemplateColumns: '96px 1fr', gap: 12, alignItems: 'center' }}>
-            <img
-              src={coverUrl}
-              alt={game.title}
-              style={{ width: '100%', display: 'block', objectFit: 'cover', borderRadius: 8, border: '1px solid var(--border)' }}
-            />
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-              <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>启动页队列与浏览器缓存</div>
-              <button
-                className="btn-secondary btn-sm"
-                onClick={() =>
-                  updateGameConfig(game.id, {
-                    inLauncher: !cfg.inLauncher,
-                    lastTouchAt: new Date().toISOString().replace('T', ' ').slice(0, 19),
-                  })
-                }
-              >
-                {cfg.inLauncher ? '从启动页移出' : '+ 添加到启动页'}
-              </button>
-              {backendOnline && game.syncState !== 'synced' && (
+          {miximageUrl && (
+            <div className="detail-hub-stage-toggle">
+              <div className="stage-mode-capsule" role="group" aria-label="展示模式">
                 <button
-                  className="btn-primary btn-sm"
-                  onClick={() => pullGamesToLocal({ gameKeys: [game.id] })}
+                  type="button"
+                  className={`stage-capsule-btn ${visualMode === '3d' ? 'is-active' : ''}`}
+                  onClick={() => setVisualMode('3d')}
                 >
-                  📥 缓存 ROM 到浏览器本地
+                  <Icons.Box size={12} />
+                  <span>3D 盒卡</span>
+                </button>
+                <button
+                  type="button"
+                  className={`stage-capsule-btn ${visualMode === 'miximage' ? 'is-active' : ''}`}
+                  onClick={() => setVisualMode('miximage')}
+                >
+                  <Icons.Image size={12} />
+                  <span>Miximage</span>
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      </section>
+
+      {/* 下方 3 张纯净信息枢纽卡（无双重模糊背景、无配置表单行） */}
+      <section className="detail-hub-strip">
+        {/* Card 1: 版本与 ROM */}
+        <div className="detail-card">
+          <div className="detail-card-head">
+            <span className="detail-card-label">版本与 ROM ({game.releases.length})</span>
+            <div style={{ display: 'flex', gap: 6 }}>
+              {backendOnline && game.syncState !== 'synced' && (
+                <button className="btn-ghost btn-sm" onClick={() => pullGamesToLocal({ gameKeys: [game.id] })} title="缓存到本地">
+                  <Icons.Download size={12} />
+                  <span>缓存</span>
                 </button>
               )}
               {game.syncState === 'synced' && (
-                <button
-                  className="btn-danger btn-sm"
-                  onClick={() => removeLocalCopy(game.id)}
-                >
-                  🧹 释放浏览器本地缓存
+                <button className="btn-ghost btn-sm" onClick={() => removeLocalCopy(game.id)} title="释放本地缓存">
+                  <Icons.Trash size={12} />
                 </button>
               )}
-            </div>
-          </div>
-        </div>
-
-        {/* 右栏：带模糊背景的档案 + 多版本 + 云存档 + 说明书 */}
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-          <div className="detail-card">
-            <div className="detail-hero-backdrop" style={{ backgroundImage: `url("${detailFanart}")` }} />
-            <h3 style={{ fontSize: 15 }}>作品档案与简介</h3>
-            <div className="form-grid-2" style={{ fontSize: 13 }}>
-              <div className="cfg-row">
-                <span style={{ color: 'var(--text-muted)' }}>开发商</span>
-                <strong>{game.developer || '—'}</strong>
-              </div>
-              <div className="cfg-row">
-                <span style={{ color: 'var(--text-muted)' }}>发行商</span>
-                <strong>{game.publisher || '—'}</strong>
-              </div>
-              <div className="cfg-row">
-                <span style={{ color: 'var(--text-muted)' }}>发售日期</span>
-                <strong>{game.releaseDate || '—'}</strong>
-              </div>
-              <div className="cfg-row">
-                <span style={{ color: 'var(--text-muted)' }}>类型 / 人数</span>
-                <strong>
-                  {game.genre || '—'} · {game.players || '1人'}
-                </strong>
-              </div>
-              {(game.ratingSs || game.ratingGf) && (
-                <div className="cfg-row" style={{ gridColumn: '1 / -1' }}>
-                  <span style={{ color: 'var(--text-muted)' }}>双源评分</span>
-                  <strong>
-                    {game.ratingSs ? `ScreenScraper: ${game.ratingSs}` : ''}
-                    {game.ratingSs && game.ratingGf ? ' · ' : ''}
-                    {game.ratingGf ? `GameFAQs: ${game.ratingGf}` : ''}
-                  </strong>
-                </div>
-              )}
-            </div>
-            <p style={{ fontSize: 13.5, lineHeight: 1.65, color: '#cbd5e1' }}>
-              {game.synopsis || '暂无剧情简介，可点击右上角「+ 独立设置 / 元数据编辑」补充或「⚡ 刮削更新」获取。'}
-            </p>
-          </div>
-
-          <div className="detail-card">
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <h3 style={{ fontSize: 15 }}>多版本与下载 ({game.releases.length})</h3>
               <button className="btn-ghost btn-sm" onClick={() => openVersionModal(game.id, false)}>
-                ⋯ 切换默认版本
+                切换默认
               </button>
             </div>
-
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-              {game.releases.map((rel) => {
-                const isDef = activeRel?.id === rel.id;
-                const canDownload = backendOnline;
-                return (
-                  <div key={rel.id} className={`release-row ${isDef ? 'is-selected' : ''}`}>
-                    <div style={{ minWidth: 0 }}>
-                      <div style={{ fontWeight: 700, fontSize: 13 }}>
-                        {rel.region} · {rel.filename} {rel.isLocal ? '· ✅ 已缓存' : ''}
-                      </div>
-                      <div style={{ fontSize: 11.5, color: 'var(--text-muted)', wordBreak: 'break-all' }}>
-                        {rel.libraryName} ·{' '}
-                        {rel.sizeBytes > 1024 * 1024
-                          ? `${(rel.sizeBytes / (1024 * 1024)).toFixed(1)} MB`
-                          : `${Math.round(rel.sizeBytes / 1024)} KB`}
-                        {rel.crc32 ? ` · CRC32: ${rel.crc32}` : ''}
-                      </div>
-                    </div>
-                    <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
-                      {isDef && <span className="pill-badge synced">默认</span>}
-                      {canDownload && (
-                        <button className="btn-secondary btn-sm" onClick={() => handleDownloadRom(rel)}>
-                          ⬇ 下载
-                        </button>
-                      )}
-                      <button className="btn-primary btn-sm" onClick={() => launchGame(game.id, rel.id)}>
-                        ▶ 启动
-                      </button>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
           </div>
 
-          {/* 云存档与说明书 */}
-          <div className="detail-card">
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
-              <h3 style={{ fontSize: 15 }}>云存档与说明书</h3>
-              {backendOnline && activeRel && (
-                <label data-nav-item="true" tabIndex={0} className="btn-ghost btn-sm" style={{ cursor: 'pointer' }}>
-                  ☁ 上传本地存档 (.srm/.sav)
-                  <input
-                    type="file"
-                    style={{ display: 'none' }}
-                    onChange={(e) => handleUploadLocalSaveFile(e.target.files?.[0])}
-                  />
-                </label>
-              )}
-            </div>
-
-            {saveInfo && saveInfo.has_archive ? (
-              <div className="cfg-row">
-                <div>
-                  <strong>服务端云存档 v{saveInfo.meta?.version ?? 1}</strong>
-                  <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
-                    设备: {saveInfo.meta?.last_device_id || '—'} · 归属当前账户 · 更新于 {saveInfo.meta?.updated_at || '—'}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            {game.releases.map((rel) => {
+              const isDef = activeRel?.id === rel.id;
+              return (
+                <div key={rel.id} className={`release-row ${isDef ? 'is-selected' : ''}`}>
+                  <div style={{ minWidth: 0 }}>
+                    <div style={{ fontWeight: 700, fontSize: 12.5, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                      {rel.region} · {rel.filename}
+                    </div>
+                    <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+                      {rel.sizeBytes > 1024 * 1024
+                        ? `${(rel.sizeBytes / (1024 * 1024)).toFixed(1)} MB`
+                        : `${Math.round(rel.sizeBytes / 1024)} KB`}
+                      {rel.crc32 ? ` · ${rel.crc32}` : ''}
+                      {rel.isLocal ? ' · 已缓存' : ''}
+                    </div>
+                  </div>
+                  <div style={{ display: 'flex', gap: 5, flexShrink: 0 }}>
+                    {backendOnline && (
+                      <button className="btn-ghost btn-sm" style={{ padding: '5px 8px' }} onClick={() => handleDownloadRom(rel)} title="下载 ROM">
+                        <Icons.Download size={12} />
+                      </button>
+                    )}
+                    <button className="btn-secondary btn-sm" style={{ padding: '5px 10px' }} onClick={() => launchGame(game.id, rel.id)} title="以此版本启动">
+                      <Icons.Play size={11} fill="currentColor" />
+                    </button>
                   </div>
                 </div>
-                <button
-                  className="btn-secondary btn-sm"
-                  onClick={handleDownloadSave}
-                >
-                  ⬇ 下载存档包
-                </button>
-              </div>
-            ) : (
-              <div style={{ fontSize: 12.5, color: 'var(--text-muted)' }}>
-                {backendOnline ? '服务端暂未检测到该版本的云存档，可直接上传本地存档或在游玩时同步。' : '离线模式：支持浏览器本地即时存档。'}
-              </div>
-            )}
-
-            {(game.media?.manual || (game.documents && game.documents.length > 0)) && (
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 4 }}>
-                {game.media?.manual && (
-                  <button className="btn-secondary btn-sm" onClick={() => setManualOpen(true)}>
-                    📘 在线翻阅 PDF 说明书 (pdf.js)
-                  </button>
-                )}
-                {game.documents?.map((doc, idx) => (
-                  <a
-                    key={`${doc.name}-${idx}`}
-                    className="btn-ghost btn-sm"
-                    style={{ textDecoration: 'none' }}
-                    href={doc.url ? `${base}${doc.url}` : '#'}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                  >
-                    📄 {doc.name}
-                  </a>
-                ))}
-              </div>
-            )}
+              );
+            })}
           </div>
         </div>
-      </div>
+
+        {/* Card 2: 云存档 */}
+        <div className="detail-card">
+          <div className="detail-card-head">
+            <span className="detail-card-label">云存档</span>
+            {backendOnline && activeRel && (
+              <label data-nav-item="true" tabIndex={0} className="btn-ghost btn-sm" style={{ cursor: 'pointer' }}>
+                <Icons.Upload size={12} />
+                <span>上传存档</span>
+                <input
+                  type="file"
+                  style={{ display: 'none' }}
+                  onChange={(e) => handleUploadLocalSaveFile(e.target.files?.[0])}
+                />
+              </label>
+            )}
+          </div>
+
+          {saveInfo && saveInfo.has_archive ? (
+            <div className="release-row">
+              <div style={{ minWidth: 0 }}>
+                <div style={{ fontWeight: 700, fontSize: 13, display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <Icons.Cloud size={13} />
+                  <span>云端存档 v{saveInfo.meta?.version ?? 1}</span>
+                </div>
+                <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 2 }}>
+                  设备 {saveInfo.meta?.last_device_id || '—'} · {saveInfo.meta?.updated_at || '—'}
+                </div>
+              </div>
+              <button className="btn-secondary btn-sm" onClick={handleDownloadSave}>
+                <Icons.Download size={12} />
+                <span>下载</span>
+              </button>
+            </div>
+          ) : (
+            <div style={{ fontSize: 12.5, color: 'var(--text-muted)', lineHeight: 1.6 }}>
+              {backendOnline
+                ? '暂未检测到该版本的云存档，可直接上传本地存档或在游玩退出时自动同步。'
+                : '离线模式：游玩进度将自动保存在浏览器本地。'}
+            </div>
+          )}
+
+          {backendOnline && (
+            <div style={{ marginTop: 'auto', paddingTop: 4, display: 'flex', gap: 8 }}>
+              <button className="btn-ghost btn-sm" onClick={() => scrapeGame(game.id)}>
+                <Icons.Zap size={12} />
+                <span>更新刮削档案</span>
+              </button>
+              <button className="btn-ghost btn-sm" onClick={() => openGameMenu(game.id, 'config')}>
+                <Icons.Sliders size={12} />
+                <span>编辑元数据</span>
+              </button>
+            </div>
+          )}
+        </div>
+
+        {/* Card 3: 档案与媒体 */}
+        <div className="detail-card">
+          <div className="detail-card-head">
+            <span className="detail-card-label">档案与媒体</span>
+            {game.genre && <span className="pill-badge">{game.genre}</span>}
+          </div>
+
+          <div className="meta-facts">
+            {game.developer && <span className="meta-fact-chip">开发 {game.developer}</span>}
+            {game.publisher && <span className="meta-fact-chip">发行 {game.publisher}</span>}
+            {game.players && <span className="meta-fact-chip">{game.players}</span>}
+            {game.ratingSs && <span className="meta-fact-chip">SS {game.ratingSs}</span>}
+            {game.ratingGf != null && <span className="meta-fact-chip">GF {game.ratingGf}</span>}
+          </div>
+
+          <div className="detail-media-thumbs">
+            <div className="detail-media-thumb" onClick={() => setVisualMode('3d')} title="封面">
+              <img src={coverUrl} alt="封面" />
+              <span>封面</span>
+            </div>
+            <div className="detail-media-thumb" onClick={() => miximageUrl && setVisualMode('miximage')} title="截图 / Miximage">
+              <img src={miximageUrl || shotUrl} alt="画面" />
+              <span>{miximageUrl ? 'Miximage' : '截图'}</span>
+            </div>
+            <div
+              className="detail-media-thumb"
+              onClick={() => (game.media?.manual ? setManualOpen(true) : setCardModalOpen(true))}
+              title={game.media?.manual ? '查看说明书' : '3D 卡牌包'}
+            >
+              <img src={game.media?.fanart || coverUrl} alt="附带资料" />
+              <span>{game.media?.manual ? '说明书' : '卡牌包'}</span>
+            </div>
+          </div>
+
+          {game.documents && game.documents.length > 0 && (
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+              {game.documents.map((doc, idx) => (
+                <a
+                  key={`${doc.name}-${idx}`}
+                  className="btn-ghost btn-sm"
+                  style={{ textDecoration: 'none' }}
+                  href={doc.url ? `${base}${doc.url}` : '#'}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  <Icons.FileText size={12} />
+                  <span>{doc.name}</span>
+                </a>
+              ))}
+            </div>
+          )}
+        </div>
+      </section>
 
       {manualOpen && <ManualModal game={game} onClose={() => setManualOpen(false)} />}
       {cardModalOpen && (
