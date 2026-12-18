@@ -96,9 +96,10 @@ interface BackdropVideoProps {
   videoUrl?: string;
   playNonce: number;
   onPauseTail: () => void;
+  framed?: boolean;
 }
 
-const BackdropVideo: React.FC<BackdropVideoProps> = ({ videoUrl, playNonce, onPauseTail }) => {
+const BackdropVideo: React.FC<BackdropVideoProps> = ({ videoUrl, playNonce, onPauseTail, framed = false }) => {
   const videoRef = useRef<HTMLVideoElement>(null);
   const pausedByTailRef = useRef<boolean>(false);
 
@@ -151,6 +152,7 @@ const BackdropVideo: React.FC<BackdropVideoProps> = ({ videoUrl, playNonce, onPa
         />
         <div className="backdrop-video-edge-blur" />
         <div className="backdrop-video-scanlines" />
+        {framed && <div className="backdrop-video-caption">CRT PREVIEW</div>}
       </div>
     </div>
   );
@@ -909,6 +911,7 @@ const VitrineShell: React.FC = () => {
             videoUrl={showBgVideo ? bgVideoUrl : undefined}
             playNonce={launcherVideoPlayNonce}
             onPauseTail={() => setLauncherVideoStatus('paused_tail')}
+            framed={preset === 'artbook'}
           />
           {(backdropUrl || showBgVideo) && (
             <div className={`global-scrim ${showBgVideo ? 'has-video' : ''}`} />

@@ -2960,3 +2960,359 @@ input[type="checkbox"]:disabled {
   background: rgba(255, 255, 255, 0.14);
   color: #ffffff;
 }
+
+/* ==================== 方案 A：Artbook 典藏画册风（暖炭黑实体质感 · 对齐 Server 端） ==================== */
+body.preset-artbook {
+  --bg-main: #111010;
+  --surface: #1b1817;
+  --surface-elevated: #24201e;
+  --surface-card: #1b1817;
+  --border: rgba(235, 224, 208, 0.14);
+  --border-strong: rgba(235, 224, 208, 0.28);
+  --text: #f3ede4;
+  --text-muted: #a99e90;
+  --accent: #d97757;
+  --accent-soft: rgba(217, 119, 87, 0.16);
+  --accent-text: #160f0c;
+  --ok: #3fb950;
+  --warn: #d29922;
+  --danger: #f85149;
+  --info: #4ea8de;
+}
+
+body.preset-artbook .global-backdrop.is-ambient {
+  background:
+    radial-gradient(60% 50% at 76% 18%, rgba(217, 119, 87, 0.06) 0%, transparent 65%),
+    linear-gradient(160deg, #171413 0%, #111010 58%, #0d0c0c 100%);
+}
+
+body.preset-artbook .global-scrim {
+  background:
+    radial-gradient(circle at 72% 40%, rgba(17, 16, 16, 0.14) 0%, rgba(17, 16, 16, 0.9) 76%),
+    linear-gradient(90deg, rgba(17, 16, 16, 0.97) 0%, rgba(17, 16, 16, 0.72) 44%, rgba(17, 16, 16, 0.18) 100%),
+    linear-gradient(180deg, rgba(17, 16, 16, 0.7) 0%, transparent 24%, rgba(17, 16, 16, 0.97) 100%);
+}
+
+body.preset-artbook .top-nav {
+  background: rgba(17, 16, 16, 0.94);
+  border-bottom: 1px solid var(--border);
+  padding-top: 0;
+}
+
+body.preset-artbook .nav-brand-divider {
+  background: var(--border);
+}
+
+body.preset-artbook .nav-tab.is-active::after {
+  width: 100%;
+  background: #d97757;
+}
+
+body.preset-artbook .btn-primary,
+body.preset-artbook .btn-secondary,
+body.preset-artbook .btn-ghost,
+body.preset-artbook .btn-danger {
+  border-radius: 6px;
+}
+
+body.preset-artbook .btn-primary {
+  background: #d97757;
+  color: #160f0c;
+  box-shadow: none;
+}
+
+body.preset-artbook .btn-primary:hover {
+  background: #e28668;
+  transform: none;
+}
+
+body.preset-artbook .btn-secondary {
+  background: #24201e;
+  border-color: var(--border);
+  color: #f3ede4;
+}
+
+body.preset-artbook .btn-secondary:hover {
+  border-color: rgba(235, 224, 208, 0.34);
+  background: #2c2724;
+}
+
+body.preset-artbook .btn-circle-more {
+  border-radius: 6px;
+  background: #24201e;
+  border-color: var(--border);
+}
+
+body.preset-artbook .btn-circle-more:hover,
+body.preset-artbook .btn-circle-more.is-open {
+  border-color: #d97757;
+  background: #2c2724;
+  transform: none;
+}
+
+body.preset-artbook .pill-badge {
+  border-radius: 4px;
+  background: rgba(235, 224, 208, 0.06);
+  border-color: var(--border);
+  color: #d7cec2;
+}
+
+body.preset-artbook .pill-badge.synced {
+  color: #3fb950;
+  border-color: rgba(63, 185, 80, 0.35);
+  background: rgba(63, 185, 80, 0.1);
+}
+
+body.preset-artbook .pill-badge.nas {
+  color: #4ea8de;
+  border-color: rgba(78, 168, 222, 0.35);
+  background: rgba(78, 168, 222, 0.1);
+}
+
+/* Artbook 启动页：精装衬线大标题 + 带细框 4:3 CRT 演示画框 + 微圆角队列 */
+body.preset-artbook .hero-title-lg,
+body.preset-artbook .detail-hub-title {
+  font-family: Georgia, "Noto Serif SC", "Songti SC", "STZhongsong", serif;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+body.preset-artbook .backdrop-video-stage {
+  top: 78px;
+  right: 48px;
+  width: min(44vw, calc((100dvh - 280px) * 1.3333));
+  border-radius: 8px;
+  border: 1px solid rgba(235, 224, 208, 0.24);
+  background: #0e0d0c;
+  box-shadow: 0 24px 56px rgba(0, 0, 0, 0.72);
+  -webkit-mask-image: none;
+  mask-image: none;
+}
+
+body.preset-artbook .backdrop-video-edge-blur {
+  display: none;
+}
+
+.backdrop-video-caption {
+  position: absolute;
+  right: 10px;
+  bottom: 8px;
+  z-index: 3;
+  padding: 2px 7px;
+  border-radius: 4px;
+  background: rgba(17, 16, 16, 0.84);
+  border: 1px solid rgba(235, 224, 208, 0.2);
+  color: #a99e90;
+  font-family: ui-monospace, monospace;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+}
+
+body.preset-artbook .c-tile-art {
+  border-radius: 6px;
+  background: #1b1817;
+  border: 1px solid var(--border);
+  opacity: 0.8;
+}
+
+body.preset-artbook .c-tile.is-focused .c-tile-art {
+  border-color: #d97757;
+  box-shadow: 0 0 0 1px #d97757, 0 14px 28px rgba(0, 0, 0, 0.65);
+}
+
+/* Artbook 游戏库：对齐 Server 双栏精装目录 */
+body.preset-artbook .lib-plat-dropdown-btn,
+body.preset-artbook .library-filter-tabs,
+body.preset-artbook .lib-view-toggle,
+body.preset-artbook .input-field,
+body.preset-artbook .select-field,
+body.preset-artbook .textarea-field {
+  border-radius: 6px;
+  background: #1b1817;
+  border-color: var(--border);
+}
+
+body.preset-artbook .lib-plat-tab {
+  border-radius: 6px;
+}
+
+body.preset-artbook .lib-plat-tab.is-active,
+body.preset-artbook .lib-mode-btn.is-active,
+body.preset-artbook .stage-capsule-btn.is-active,
+body.preset-artbook .artbook-alpha-btn.is-active {
+  background: #d97757;
+  color: #160f0c;
+  border-color: #d97757;
+  border-radius: 5px;
+}
+
+body.preset-artbook .artbook-list-body,
+body.preset-artbook .artbook-preview {
+  background: #151312;
+  border-radius: 8px;
+  border-color: var(--border);
+}
+
+body.preset-artbook .artbook-row {
+  border-radius: 4px;
+  border-left-width: 3px;
+  border-bottom: 1px solid rgba(235, 224, 208, 0.05);
+}
+
+body.preset-artbook .artbook-row.is-active {
+  background: rgba(217, 119, 87, 0.14);
+  border-left-color: #d97757;
+}
+
+body.preset-artbook .artbook-stage {
+  background: #0e0d0c;
+  border-radius: 6px;
+  border-color: var(--border);
+}
+
+body.preset-artbook .artbook-meta-card {
+  background: #1b1817;
+  border-radius: 6px;
+  border-color: var(--border);
+}
+
+body.preset-artbook .artbook-meta-card h3 {
+  font-family: Georgia, "Noto Serif SC", "Songti SC", serif;
+}
+
+body.preset-artbook .meta-facts {
+  padding: 6px 0;
+  border-top: 1px dashed var(--border);
+  border-bottom: 1px dashed var(--border);
+}
+
+body.preset-artbook .meta-fact-chip {
+  border-radius: 4px;
+  background: rgba(235, 224, 208, 0.04);
+  border-color: transparent;
+}
+
+body.preset-artbook .lib-grid-cover {
+  border-radius: 6px;
+  background: #1b1817;
+  border-color: var(--border);
+}
+
+body.preset-artbook .lib-grid-card:hover .lib-grid-cover,
+body.preset-artbook .lib-grid-card.is-active .lib-grid-cover {
+  border-color: #d97757;
+  box-shadow: 0 0 0 1px #d97757, 0 10px 24px rgba(0, 0, 0, 0.55);
+}
+
+body.preset-artbook .lib-grid-quick-btn.is-play {
+  background: #d97757;
+  color: #160f0c;
+  border-color: #d97757;
+}
+
+/* Artbook 详情页：对齐 Server 通栏 Hero（左展台、右档案）+ 双栏下部面板 */
+body.preset-artbook .detail-hub-hero {
+  background: #1b1817;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 22px 24px;
+  grid-template-columns: minmax(320px, 0.92fr) minmax(0, 1.08fr);
+  min-height: 0;
+}
+
+body.preset-artbook .detail-hub-stage {
+  order: -1;
+  background: #0e0d0c;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 14px;
+}
+
+body.preset-artbook .detail-hub-strip {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+body.preset-artbook .detail-hub-strip > .detail-card:last-child {
+  grid-column: 1 / -1;
+}
+
+body.preset-artbook .detail-hub-strip > .detail-card:last-child .detail-media-thumbs {
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+}
+
+body.preset-artbook .detail-card {
+  background: #1b1817;
+  border-radius: 8px;
+  border-color: var(--border);
+}
+
+body.preset-artbook .release-row {
+  border-radius: 6px;
+  background: #201c1a;
+  border-color: var(--border);
+}
+
+body.preset-artbook .release-row.is-selected {
+  border-color: #d97757;
+  background: rgba(217, 119, 87, 0.12);
+}
+
+/* Artbook 弹窗、设置、滚动条与聚焦框 */
+body.preset-artbook .modal-panel {
+  background: #1b1817;
+  border-radius: 10px;
+  border-color: var(--border);
+}
+
+body.preset-artbook .settings-sidebar {
+  background: #151312;
+}
+
+body.preset-artbook .settings-nav-btn,
+body.preset-artbook .cfg-row,
+body.preset-artbook .preset-card {
+  border-radius: 6px;
+}
+
+body.preset-artbook .settings-nav-btn.is-active,
+body.preset-artbook .preset-card.is-selected {
+  border-color: #d97757;
+  background: rgba(217, 119, 87, 0.14);
+}
+
+body.preset-artbook input[type="checkbox"]:checked {
+  background: #d97757;
+  border-color: #d97757;
+}
+
+body.preset-artbook input[type="checkbox"]:checked::after {
+  background: #160f0c;
+}
+
+body.preset-artbook [data-knav-focus="true"] {
+  outline-color: #d97757 !important;
+  box-shadow: 0 0 0 4px rgba(217, 119, 87, 0.22), 0 8px 20px rgba(0, 0, 0, 0.45);
+}
+
+body.preset-artbook .hero-more-menu,
+body.preset-artbook .lib-plat-dropdown-menu,
+body.preset-artbook .task-tray {
+  background: #1b1817;
+  border-radius: 8px;
+  border-color: var(--border);
+}
+
+body.preset-artbook .progress-bar > i {
+  background: #d97757;
+}
+
+@media (max-width: 900px) {
+  body.preset-artbook .detail-hub-hero,
+  body.preset-artbook .detail-hub-strip {
+    grid-template-columns: 1fr;
+  }
+  body.preset-artbook .detail-hub-stage {
+    order: 0;
+  }
+}

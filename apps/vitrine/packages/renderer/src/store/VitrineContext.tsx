@@ -137,6 +137,7 @@ function finalizeActivePlayBestEffort(active: ActiveServerPlay): void {
 
 const THEME_DEFAULT_ICON_SIZE: Record<FrontendTheme, IconSizeTier> = {
   'ps5-3d': 'medium',
+  artbook: 'medium',
   ns: 'large',
   ps5: 'small',
   ps4: 'medium',
@@ -724,6 +725,7 @@ export const VitrineProvider: React.FC<{ children: React.ReactNode }> = ({ child
   useEffect(() => {
     document.body.classList.remove(
       'preset-ps5-3d',
+      'preset-artbook',
       'preset-ns',
       'preset-ps5',
       'preset-ps4',

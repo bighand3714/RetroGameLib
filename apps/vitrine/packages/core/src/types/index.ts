@@ -127,7 +127,7 @@ export type IconSizeTier = 'large' | 'medium' | 'small';
 export type IconRadiusTier = 'none' | 'small' | 'large';
 export type BackgroundMetaTier = '1' | '2' | '3';
 export type ModelMode = 'box' | 'cart' | 'vc';
-export type FrontendTheme = 'ps5-3d' | 'ns' | 'ps5' | 'ps4';
+export type FrontendTheme = 'ps5-3d' | 'artbook' | 'ns' | 'ps5' | 'ps4';
 
 export interface LibraryStatus {
   online: boolean;

@@ -336,8 +336,13 @@ export const SettingsModal: React.FC = () => {
                   {[
                     {
                       id: 'ps5-3d' as FrontendTheme,
-                      title: 'Obsidian Console（默认）',
-                      desc: '左下方标题与简介 + 右侧背景视频 + 底部平滑封面队列',
+                      title: 'Obsidian Console（默认 · 方案 B）',
+                      desc: '曜石黑极简主机 OS + 纯白聚焦 + 右侧渐隐演示视频',
+                    },
+                    {
+                      id: 'artbook' as FrontendTheme,
+                      title: 'Artbook 典藏画册（方案 A）',
+                      desc: '暖炭黑实体质感（对齐服务端）+ 赤陶橙点缀 + 精装档案排版',
                     },
                     {
                       id: 'ns' as FrontendTheme,

@@ -334,3 +334,29 @@
   color: #f8fafc;
   margin-left: 6px;
 }
+
+body.preset-artbook .account-gate {
+  background: #111010;
+  color: #f3ede4;
+}
+body.preset-artbook .account-gate-panel {
+  background: #1b1817;
+  border-color: rgba(235, 224, 208, 0.14);
+  border-radius: 10px;
+}
+body.preset-artbook .account-profile-main,
+body.preset-artbook .account-profile-add {
+  border-radius: 8px;
+  background: #24201e;
+}
+body.preset-artbook .account-profile-card.is-current .account-profile-main {
+  border-color: #d97757;
+  background: rgba(217, 119, 87, 0.14);
+}
+body.preset-artbook .account-profile-current,
+body.preset-artbook .account-gate-btn.is-primary {
+  background: #d97757;
+  color: #160f0c;
+  border-color: #d97757;
+  border-radius: 6px;
+}
