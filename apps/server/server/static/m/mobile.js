@@ -1969,6 +1969,47 @@
     }
   };
 
+  function applyMobileTheme(theme, persist = true) {
+    const next = theme === "obsidian" ? "obsidian" : "artbook";
+    const isObs = next === "obsidian";
+    document.documentElement.classList.toggle("theme-obsidian", isObs);
+    document.body.classList.toggle("theme-obsidian", isObs);
+    const meta = document.getElementById("m-meta-theme-color");
+    if (meta) meta.setAttribute("content", isObs ? "#090b0f" : "#111010");
+    document.querySelectorAll("[data-m-theme]").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.mTheme === next);
+    });
+    if (persist) {
+      try {
+        localStorage.setItem("retro_ui_theme", next);
+        const raw = localStorage.getItem("retro_ui_prefs_v1");
+        const prefs = raw ? JSON.parse(raw) : {};
+        prefs.theme = next;
+        localStorage.setItem("retro_ui_prefs_v1", JSON.stringify(prefs));
+      } catch (_) {}
+    }
+  }
+
+  (() => {
+    let initial = "artbook";
+    try {
+      const direct = localStorage.getItem("retro_ui_theme");
+      if (direct === "obsidian" || direct === "artbook") initial = direct;
+      else {
+        const raw = localStorage.getItem("retro_ui_prefs_v1");
+        if (raw && JSON.parse(raw).theme === "obsidian") initial = "obsidian";
+      }
+    } catch (_) {}
+    applyMobileTheme(initial, false);
+  })();
+
+  document.querySelectorAll("[data-m-theme]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      applyMobileTheme(btn.dataset.mTheme || "artbook", true);
+      toast(btn.dataset.mTheme === "obsidian" ? "已切换为 Obsidian 曜石主机风格" : "已切换为 Artbook 典藏画册风格");
+    });
+  });
+
   $("m-btn-token").onclick = () => {
     $("m-token-input").value = getToken();
     openSheet("m-sheet-settings");

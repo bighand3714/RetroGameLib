@@ -3,14 +3,31 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover" />
-  <meta name="theme-color" content="#141211" />
+  <meta id="m-meta-theme-color" name="theme-color" content="#111010" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="RetroGameLib" />
   <title>RetroGameLib · 移动端馆藏</title>
   <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
   <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
-  <link rel="stylesheet" href="/m/mobile.css?v=3" />
+  <script>
+    (function () {
+      try {
+        var t = localStorage.getItem("retro_ui_theme");
+        if (!t) {
+          var raw = localStorage.getItem("retro_ui_prefs_v1");
+          if (raw) t = JSON.parse(raw).theme;
+        }
+        if (t === "obsidian") {
+          document.documentElement.classList.add("theme-obsidian");
+          var m = document.getElementById("m-meta-theme-color");
+          if (m) m.setAttribute("content", "#090b0f");
+        }
+      } catch (e) {}
+    })();
+  </script>
+  <link rel="stylesheet" href="/theme-tokens.css" />
+  <link rel="stylesheet" href="/m/mobile.css?v=4" />
 </head>
 <body>
   <div id="m-pull" class="m-pull"><span class="m-pull-spin">↻</span><span id="m-pull-text">下拉刷新</span></div>
@@ -537,13 +554,21 @@
             <button id="m-btn-save-token" class="m-btn m-btn-accent" type="button">保存</button>
           </div>
         </div>
-        <a class="m-btn m-btn-ghost m-btn-block" href="/">🖥 切换到完整桌面版 Web UI</a>
-        <button id="m-btn-open-batch-scrape" class="m-btn m-btn-ghost m-btn-block" type="button" style="margin-top:8px;">⚡ 批量刮削（多选平台）</button>
-        <button id="m-btn-open-ss-admin" class="m-btn m-btn-ghost m-btn-block" type="button" style="margin-top:8px;">🔍 ScreenScraper 档案管理</button>
-        <button id="m-btn-open-gf-admin" class="m-btn m-btn-ghost m-btn-block" type="button" style="margin-top:8px;">📘 GameFAQs 档案管理</button>
+        <div class="m-field">
+          <label>界面主题风格</label>
+          <div class="m-seg-inline" id="m-theme-tabs">
+            <button class="m-pill active" type="button" data-m-theme="artbook">Artbook 典藏画册</button>
+            <button class="m-pill" type="button" data-m-theme="obsidian">Obsidian 曜石主机</button>
+          </div>
+        </div>
+        <hr class="m-divider" />
+        <a class="m-btn m-btn-ghost m-btn-block" href="/">切换到完整桌面版 Web UI</a>
+        <button id="m-btn-open-batch-scrape" class="m-btn m-btn-ghost m-btn-block" type="button" style="margin-top:8px;">批量刮削（多选平台）</button>
+        <button id="m-btn-open-ss-admin" class="m-btn m-btn-ghost m-btn-block" type="button" style="margin-top:8px;">ScreenScraper 档案管理</button>
+        <button id="m-btn-open-gf-admin" class="m-btn m-btn-ghost m-btn-block" type="button" style="margin-top:8px;">GameFAQs 档案管理</button>
         <div id="m-lan-info" class="m-muted" style="margin-top:8px;font-size:12px;"></div>
-        <button id="m-btn-open-tasks" class="m-btn m-btn-ghost m-btn-block" type="button" style="margin-top:8px;">⏳ 任务中心与运行日志</button>
-        <button id="m-btn-cache-refresh" class="m-btn m-btn-ghost m-btn-block" type="button" style="margin-top:8px;">🔄 刷新图片与缓存</button>
+        <button id="m-btn-open-tasks" class="m-btn m-btn-ghost m-btn-block" type="button" style="margin-top:8px;">任务中心与运行日志</button>
+        <button id="m-btn-cache-refresh" class="m-btn m-btn-ghost m-btn-block" type="button" style="margin-top:8px;">刷新图片与缓存</button>
       </div>
     </div>
   </div>
@@ -558,6 +583,6 @@
   <!-- Toast 提示 -->
   <div id="m-toast" class="m-toast hidden"></div>
 
-  <script src="/m/mobile.js?v=3"></script>
+  <script src="/m/mobile.js?v=4"></script>
 </body>
 </html>

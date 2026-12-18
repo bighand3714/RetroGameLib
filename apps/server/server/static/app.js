@@ -377,6 +377,7 @@
     listShowDiscTag: true,
     detailGalleryMode: "region",
     detailShowGf: true,
+    theme: "artbook",
   };
 
   function loadUiPrefs() {
@@ -403,7 +404,41 @@
       localStorage.setItem(UI_PREFS_KEY, JSON.stringify(uiPrefs));
       if (uiPrefs.platSort) localStorage.setItem("retro_platform_sort", uiPrefs.platSort);
       if (uiPrefs.listSortPreset) localStorage.setItem("retro_sort_preset_v2", uiPrefs.listSortPreset);
+      if (uiPrefs.theme) localStorage.setItem("retro_ui_theme", uiPrefs.theme === "obsidian" ? "obsidian" : "artbook");
     } catch {}
+  }
+
+  const THEME_STORAGE_KEY = "retro_ui_theme";
+  function normalizeTheme(theme) {
+    return theme === "obsidian" ? "obsidian" : "artbook";
+  }
+  function getInitialTheme() {
+    try {
+      const direct = localStorage.getItem(THEME_STORAGE_KEY);
+      if (direct === "artbook" || direct === "obsidian") return direct;
+    } catch {}
+    return normalizeTheme(uiPrefs.theme);
+  }
+  function applyServerTheme(theme, persist = true) {
+    const next = normalizeTheme(theme);
+    const isObs = next === "obsidian";
+    document.documentElement.classList.toggle("theme-obsidian", isObs);
+    document.body?.classList.toggle("theme-obsidian", isObs);
+    if (persist) {
+      try { localStorage.setItem(THEME_STORAGE_KEY, next); } catch {}
+      saveUiPrefs({ theme: next });
+    }
+    const quickBtn = $("btn-toggle-theme");
+    if (quickBtn) {
+      quickBtn.classList.toggle("is-active", isObs);
+      quickBtn.title = isObs
+        ? "当前主题：Obsidian Console（点击切换为 Artbook）"
+        : "当前主题：Artbook 典藏画册（点击切换为 Obsidian）";
+    }
+    document.querySelectorAll("[data-theme-choice]").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.themeChoice === next);
+    });
+    return next;
   }
 
   function syncPrefsModalInputs() {
@@ -434,9 +469,9 @@
     $("prefs-panel-gamelist")?.classList.toggle("hidden", t !== "gamelist");
     $("prefs-panel-detail")?.classList.toggle("hidden", t !== "detail");
     const titles = {
-      systems: "🖥 平台页设置",
-      gamelist: "📋 列表页设置",
-      detail: "🖼 展示页设置",
+      systems: "平台页设置",
+      gamelist: "列表页设置",
+      detail: "展示页设置",
     };
     if ($("prefs-modal-title")) $("prefs-modal-title").textContent = titles[t] || "页面与播放设置";
   }
@@ -1106,8 +1141,8 @@
       const relInfo = classifyWorkReleases(w.releases || []);
       const dateText = extractWorkSortDate(w).shortDate || (w.year ? String(w.year) : "—");
       const tags = [];
-      if (uiPrefs.listShowVerTag && relInfo.isMultiVersion) tags.push(`<span class="tag tag-ver" title="收录多个不同地区或改版">🔀 ${relInfo.versionCount} 版</span>`);
-      if (uiPrefs.listShowDiscTag && relInfo.isMultiDisc) tags.push(`<span class="tag tag-disc" title="包含多碟片游戏文件">💿 ${relInfo.discCount} 碟</span>`);
+      if (uiPrefs.listShowVerTag && relInfo.isMultiVersion) tags.push(`<span class="tag tag-ver" title="收录多个不同地区或改版">${relInfo.versionCount} 版</span>`);
+      if (uiPrefs.listShowDiscTag && relInfo.isMultiDisc) tags.push(`<span class="tag tag-disc" title="包含多碟片游戏文件">${relInfo.discCount} 碟</span>`);
       row.innerHTML = `
         <span class="work-row-title" title="${escHtml(displayTitle(w))}">${escHtml(displayTitle(w))}</span>
         <span class="work-row-meta">${tags.join("")}</span>
@@ -7800,6 +7835,16 @@
   $("btn-open-settings").onclick = openSettings;
   $("btn-close-settings").onclick = closeSettings;
   $("settings-modal-backdrop").onclick = closeSettings;
+  applyServerTheme(getInitialTheme(), false);
+  $("btn-toggle-theme")?.addEventListener("click", () => {
+    const next = document.body.classList.contains("theme-obsidian") ? "artbook" : "obsidian";
+    applyServerTheme(next, true);
+  });
+  document.querySelectorAll("[data-theme-choice]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      applyServerTheme(btn.dataset.themeChoice || "artbook", true);
+    });
+  });
   $("btn-refresh-cache").onclick = () => refreshAppCache(false);
   $("btn-rebuild-mix-cache").onclick = () => {
     if (!confirm("确认强制重建硬盘上全部已存在的 Miximage 缓存吗？")) return;
@@ -8172,7 +8217,7 @@
       renderDetailGfShowcase();
       renderMediaGallery();
     }
-    if ($("prefs-save-msg")) $("prefs-save-msg").textContent = "✅ 已实时应用并保存到本地配置。";
+    if ($("prefs-save-msg")) $("prefs-save-msg").textContent = "已实时应用并保存到本地配置。";
   };
   [
     "pref-plat-sort", "pref-plat-show-empty", "pref-plat-show-year", "pref-plat-show-mfg", "pref-plat-show-size",
@@ -8185,6 +8230,7 @@
   });
   $("btn-prefs-reset-defaults").onclick = () => {
     saveUiPrefs({ ...DEFAULT_UI_PREFS });
+    applyServerTheme(DEFAULT_UI_PREFS.theme, true);
     syncPrefsModalInputs();
     bindPrefsLiveSave();
     if ($("prefs-save-msg")) $("prefs-save-msg").textContent = "已恢复默认页面与播放设置。";

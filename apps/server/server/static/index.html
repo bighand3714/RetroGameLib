@@ -3,8 +3,21 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>RetroGameLib · Artbook 游戏库</title>
+  <title>RetroGameLib · 游戏库</title>
   <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+  <script>
+    (function () {
+      try {
+        var t = localStorage.getItem("retro_ui_theme");
+        if (!t) {
+          var raw = localStorage.getItem("retro_ui_prefs_v1");
+          if (raw) t = JSON.parse(raw).theme;
+        }
+        if (t === "obsidian") document.documentElement.classList.add("theme-obsidian");
+      } catch (e) {}
+    })();
+  </script>
+  <link rel="stylesheet" href="/theme-tokens.css" />
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
@@ -21,6 +34,9 @@
       <div class="topbar-right">
         <button id="btn-global-search" class="topbar-icon-btn" type="button" title="全局搜索游戏（/）" aria-label="全局搜索游戏">
           <svg class="ico" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.2 4.2"/></svg>
+        </button>
+        <button id="btn-toggle-theme" class="topbar-icon-btn" type="button" title="切换界面主题：Artbook / Obsidian Console" aria-label="切换界面主题">
+          <svg class="ico" viewBox="0 0 24 24"><path d="M12 3a9 9 0 109 9c0-.46-.04-.92-.1-1.36a5.39 5.39 0 01-4.4 2.26 5.4 5.4 0 01-5.4-5.4c0-1.81.89-3.42 2.26-4.4A9 9 0 0012 3z"/></svg>
         </button>
         <span id="health-pill" class="pill">连接中...</span>
         <a class="btn btn-ghost" href="/account" target="_blank" rel="noopener" title="服务端账户与设备管理">
@@ -88,7 +104,7 @@
                 <div id="search-filter-menu" class="search-filter-menu hidden"></div>
               </div>
               <div id="sort-inline" class="sort-inline"></div>
-              <button id="btn-scrape-platform" class="btn btn-accent btn-sm" type="button" title="刮削本平台尚未绑定 SS 的作品">⚡ 刮削本平台</button>
+              <button id="btn-scrape-platform" class="btn btn-accent btn-sm" type="button" title="刮削本平台尚未绑定 SS 的作品"><svg class="ico" viewBox="0 0 24 24"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>刮削本平台</button>
             </div>
             <div class="list-body">
               <div id="alpha-bar" class="alpha-bar" aria-label="快速跳转"></div>
@@ -103,7 +119,7 @@
                 <div id="stage-region-switcher" class="stage-region-switcher hidden" title="浏览不同区域生成的 Miximage（仅预览，不更改默认展示区）"></div>
                 <div id="stage-mode-capsule" class="stage-mode-capsule hidden" role="group" aria-label="舞台模式切换">
                   <button id="btn-stage-mix" class="stage-capsule-btn active" type="button" title="查看 Miximages 合成图">
-                    <span>🖼 Miximages</span>
+                    <span style="display:inline-flex;align-items:center;gap:6px;"><svg class="ico" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="M21 15l-5-5L5 21"/></svg>Miximages</span>
                   </button>
                   <button id="btn-stage-video" class="stage-capsule-btn" type="button" title="播放或切换演示视频">
                     <span class="stage-video-ring-wrap" aria-hidden="true">
@@ -131,7 +147,7 @@
               <div class="meta-title-row">
                 <h2 id="meta-title">请选择左侧游戏</h2>
                 <div class="inline-row">
-                  <a id="btn-quick-download" class="btn btn-ghost hidden" href="#" download>⬇ 下载 ROM</a>
+                  <a id="btn-quick-download" class="btn btn-ghost hidden" href="#" download><svg class="ico" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>下载 ROM</a>
                   <button id="btn-open-detail" class="btn btn-accent hidden" type="button">进入展示页 →</button>
                 </div>
               </div>
@@ -168,7 +184,7 @@
               <div id="detail-specs" class="meta-grid"></div>
               <p id="detail-synopsis" class="detail-synopsis"></p>
               <div id="detail-hero-actions" class="detail-actions hidden">
-                <button id="btn-scrape-work" class="btn btn-accent" type="button">⚡ 刮削此游戏 (SS)</button>
+                <button id="btn-scrape-work" class="btn btn-accent" type="button"><svg class="ico" viewBox="0 0 24 24"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>刮削此游戏 (SS)</button>
               </div>
             </div>
           </div>
@@ -206,7 +222,7 @@
                   <select id="gallery-filter-region" class="select select-sm">
                     <option value="">全部区域</option>
                   </select>
-                  <button id="btn-open-asset-upload" class="btn btn-sm btn-blue" type="button">⬆ 上传/替换</button>
+                  <button id="btn-open-asset-upload" class="btn btn-sm btn-blue" type="button"><svg class="ico" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>上传/替换</button>
                 </div>
               </div>
               <div id="detail-media-gallery" class="media-gallery"></div>
@@ -223,7 +239,7 @@
                 <label class="full-span">搜索 ScreenScraper 候选并一键绑定刮削
                   <div class="inline-row">
                     <input id="ss-search-input" class="input" type="text" placeholder="输入英文/日文标题搜索 ScreenScraper..." />
-                    <button id="btn-ss-search" class="btn btn-ghost" type="button">🔍 搜候选</button>
+                    <button id="btn-ss-search" class="btn btn-ghost" type="button"><svg class="ico" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.2 4.2"/></svg>搜候选</button>
                   </div>
                   <div id="ss-search-results" class="ss-results hidden"></div>
                 </label>
@@ -284,7 +300,7 @@
     <div class="modal-backdrop" id="settings-modal-backdrop"></div>
     <div class="modal-card modal-wide">
       <div class="modal-head">
-        <h3>⚙ 系统设置与工具中心</h3>
+        <h3 style="display:inline-flex;align-items:center;gap:8px;"><svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06a1.65 1.65 0 00.33-1.82 1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06a1.65 1.65 0 001.82.33H9a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06a1.65 1.65 0 00-.33 1.82V9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"/></svg>系统设置与工具中心</h3>
         <button id="btn-close-settings" class="btn btn-ghost" type="button">关闭</button>
       </div>
       <div class="modal-body" style="display:flex;flex-direction:column;gap:14px;">
@@ -368,7 +384,7 @@
 
           <button id="btn-open-prefs-systems" class="settings-item-card" type="button">
             <div class="settings-item-head">
-              <span class="settings-item-title">🖥 平台页设置</span>
+              <span class="settings-item-title"><svg class="ico" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>平台页设置</span>
               <span class="settings-item-arrow">进入 →</span>
             </div>
             <div class="muted" style="font-size:12px;line-height:1.5;">
@@ -378,7 +394,7 @@
 
           <button id="btn-open-prefs-gamelist" class="settings-item-card" type="button">
             <div class="settings-item-head">
-              <span class="settings-item-title">📋 列表页设置</span>
+              <span class="settings-item-title"><svg class="ico" viewBox="0 0 24 24"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>列表页设置</span>
               <span class="settings-item-arrow">进入 →</span>
             </div>
             <div class="muted" style="font-size:12px;line-height:1.5;">
@@ -388,7 +404,7 @@
 
           <button id="btn-open-prefs-detail" class="settings-item-card" type="button">
             <div class="settings-item-head">
-              <span class="settings-item-title">🖼 展示页设置</span>
+              <span class="settings-item-title"><svg class="ico" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="M21 15l-5-5L5 21"/></svg>展示页设置</span>
               <span class="settings-item-arrow">进入 →</span>
             </div>
             <div class="muted" style="font-size:12px;line-height:1.5;">
@@ -397,14 +413,48 @@
           </button>
         </div>
 
-        <div class="settings-scan-card" style="border-color:rgba(56,189,248,0.35);background:rgba(56,189,248,0.06);">
+        <div class="settings-theme-card">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+            <div>
+              <div style="font-weight:700;font-size:14px;margin-bottom:3px;">界面主题风格</div>
+              <div class="muted" style="font-size:12px;">切换桌面端、账户中心与移动端 H5 的统一视觉主题（自动保存）。</div>
+            </div>
+          </div>
+          <div class="theme-preset-grid">
+            <button id="btn-theme-artbook" class="theme-preset-card" type="button" data-theme-choice="artbook">
+              <div class="theme-preset-head">
+                <span>Artbook 典藏画册（默认）</span>
+                <span class="theme-preset-badge">方案 A</span>
+              </div>
+              <div class="muted" style="font-size:12px;">暖炭黑底色 · 赤陶橙高亮 · 复古编辑部质感</div>
+              <div class="theme-preset-swatches">
+                <span class="theme-swatch-dot" style="background:#111010;" title="Bg"></span>
+                <span class="theme-swatch-dot" style="background:#1b1817;" title="Surface"></span>
+                <span class="theme-swatch-dot" style="background:#d97757;" title="Accent"></span>
+              </div>
+            </button>
+            <button id="btn-theme-obsidian" class="theme-preset-card" type="button" data-theme-choice="obsidian">
+              <div class="theme-preset-head">
+                <span>Obsidian Console 曜石主机</span>
+                <span class="theme-preset-badge">方案 B</span>
+              </div>
+              <div class="muted" style="font-size:12px;">曜石黑底色 · 纯白高亮 · 大圆角主机分栏与胶囊按钮</div>
+              <div class="theme-preset-swatches">
+                <span class="theme-swatch-dot" style="background:#090b0f;" title="Bg"></span>
+                <span class="theme-swatch-dot" style="background:#131720;" title="Surface"></span>
+                <span class="theme-swatch-dot" style="background:#ffffff;" title="Accent"></span>
+              </div>
+            </button>
+          </div>
+        </div>
+        <div class="settings-cache-card">
           <div>
-            <div style="font-weight:700;font-size:14px;margin-bottom:4px;">🔄 刷新缓存与数据索引</div>
+            <div style="font-weight:700;font-size:14px;margin-bottom:4px;display:inline-flex;align-items:center;gap:6px;"><svg class="ico" viewBox="0 0 24 24"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0114.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0020.49 15"/></svg>刷新缓存与数据索引</div>
             <div id="settings-cache-msg" class="muted" style="font-size:12px;">清理前端图片版本号缓存、服务端内存遮罩缓存，并支持一键重建全库 Miximage。</div>
           </div>
           <div class="inline-row" style="flex-wrap:wrap;gap:8px;">
-            <button id="btn-refresh-cache" class="btn btn-blue btn-sm" type="button">🔄 刷新页面与图片缓存</button>
-            <button id="btn-rebuild-mix-cache" class="btn btn-ghost btn-sm" type="button">🧹 重建全部 Miximage 缓存</button>
+            <button id="btn-refresh-cache" class="btn btn-blue btn-sm" type="button">刷新页面与图片缓存</button>
+            <button id="btn-rebuild-mix-cache" class="btn btn-ghost btn-sm" type="button">重建全部 Miximage 缓存</button>
           </div>
         </div>
       </div>
@@ -422,9 +472,9 @@
         </div>
         <div class="inline-row" style="gap:8px;flex-wrap:wrap;">
           <div class="seg-tabs" id="prefs-page-tabs">
-            <button class="seg-btn active" data-prefs-tab="systems" type="button">🖥 平台页</button>
-            <button class="seg-btn" data-prefs-tab="gamelist" type="button">📋 列表页</button>
-            <button class="seg-btn" data-prefs-tab="detail" type="button">🖼 展示页</button>
+            <button class="seg-btn active" data-prefs-tab="systems" type="button">平台页</button>
+            <button class="seg-btn" data-prefs-tab="gamelist" type="button">列表页</button>
+            <button class="seg-btn" data-prefs-tab="detail" type="button">展示页</button>
           </div>
           <button id="btn-close-prefs" class="btn btn-ghost btn-sm" type="button">关闭</button>
         </div>

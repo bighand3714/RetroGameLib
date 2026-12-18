@@ -1,16 +1,6 @@
+/* 移动端变量补充定义，核心主题色彩与圆角由 /theme-tokens.css 注入 */
 :root {
-  --bg: #12100f;
-  --surface: #1b1816;
-  --surface-2: #24201e;
-  --border: #332d2a;
-  --text: #f3ede5;
-  --muted: #a69c92;
-  --accent: #d97757;
-  --accent-2: #f09c7d;
-  --blue: #3b82f6;
-  --ok: #3fb950;
-  --warn: #d29922;
-  --danger: #ef4444;
+  --blue: var(--accent-soft);
   --nav-h: 58px;
 }
 
@@ -43,7 +33,7 @@ html, body {
   z-index: 20;
   height: 52px;
   padding: 0 12px;
-  background: rgba(20, 18, 17, 0.94);
+  background: var(--surface-topbar);
   backdrop-filter: blur(10px);
   border-bottom: 1px solid var(--border);
   display: flex;
@@ -120,7 +110,7 @@ html, body {
 }
 .m-pill.active {
   background: var(--accent);
-  color: #160f0c;
+  color: var(--accent-text);
   border-color: var(--accent);
   font-weight: 700;
 }
@@ -230,7 +220,7 @@ html, body {
 }
 .m-chip-accent {
   background: var(--accent);
-  color: #160f0c;
+  color: var(--accent-text);
   border-color: var(--accent);
   font-weight: 700;
 }
@@ -258,7 +248,7 @@ html, body {
 .m-work-thumb {
   width: 100%;
   aspect-ratio: 4 / 3;
-  background: #141211;
+  background: var(--surface-input);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -335,7 +325,7 @@ html, body {
 #m-view-detail { padding: 0 0 20px; }
 .m-detail-hero {
   position: relative;
-  background: #151312;
+  background: var(--surface-pane);
   padding: 14px 12px;
   overflow: hidden;
   border-bottom: 1px solid var(--border);
@@ -373,7 +363,7 @@ html, body {
   right: 8px;
   bottom: 8px;
   border: 1px solid rgba(255, 255, 255, 0.2);
-  background: rgba(20, 18, 17, 0.84);
+  background: color-mix(in srgb, var(--surface-inset) 84%, transparent);
   color: #fff;
   border-radius: 999px;
   padding: 4px 10px;
@@ -394,7 +384,7 @@ html, body {
 
 .m-btn {
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: var(--radius-btn, 8px);
   padding: 9px 10px;
   font-size: 13px;
   font-weight: 600;
@@ -406,8 +396,8 @@ html, body {
   text-decoration: none;
   white-space: nowrap;
 }
-.m-btn-accent { background: var(--accent); color: #160f0c; border-color: var(--accent); }
-.m-btn-blue { background: var(--blue); color: #fff; border-color: var(--blue); }
+.m-btn-accent { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
+.m-btn-blue { background: var(--accent-soft); color: var(--text); border-color: var(--accent-border); }
 .m-btn-ghost { background: var(--surface-2); color: var(--text); }
 .m-btn-danger { background: rgba(239, 68, 68, 0.14); color: #fca5a5; border-color: rgba(239, 68, 68, 0.4); }
 .m-btn-sm { padding: 5px 9px; font-size: 12px; }
@@ -481,7 +471,7 @@ html, body {
   gap: 8px;
 }
 .m-gal-item {
-  background: #141211;
+  background: var(--surface-input);
   border: 1px solid var(--border);
   border-radius: 8px;
   overflow: hidden;
@@ -556,7 +546,7 @@ html, body {
   z-index: 30;
   height: calc(var(--nav-h) + env(safe-area-inset-bottom, 0px));
   padding-bottom: env(safe-area-inset-bottom, 0px);
-  background: rgba(20, 18, 17, 0.96);
+  background: var(--surface-topbar);
   backdrop-filter: blur(12px);
   border-top: 1px solid var(--border);
   display: flex;
@@ -669,7 +659,7 @@ html, body {
   width: 64px;
   height: 64px;
   border-radius: 6px;
-  background: #141211;
+  background: var(--surface-input);
   object-fit: contain;
   flex-shrink: 0;
 }
@@ -714,7 +704,7 @@ html, body {
   bottom: calc(var(--nav-h) + 14px + env(safe-area-inset-bottom, 0px));
   transform: translateX(-50%);
   z-index: 90;
-  background: rgba(30, 27, 25, 0.95);
+  background: var(--surface-meta);
   border: 1px solid var(--accent);
   color: var(--text);
   padding: 8px 14px;
@@ -840,7 +830,7 @@ html, body {
   margin-top: 4px;
 }
 .m-raw-card {
-  background: #151312;
+  background: var(--surface-card);
   border: 1px solid var(--border);
   border-radius: 8px;
   padding: 10px;
@@ -1070,4 +1060,26 @@ html, body {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+/* 方案 B：Obsidian Console 移动端覆写 */
+body.theme-obsidian .m-card,
+body.theme-obsidian .m-specs-grid,
+body.theme-obsidian .m-raw-card,
+body.theme-obsidian .m-job-card,
+body.theme-obsidian .m-batch-row {
+  border-radius: 14px;
+}
+body.theme-obsidian .m-sheet-panel {
+  border-radius: 18px 18px 0 0;
+}
+body.theme-obsidian .m-nav-item.active {
+  color: var(--accent);
+}
+body.theme-obsidian .m-plat-card {
+  border-radius: 14px;
+  border-top-width: 1px;
+}
+body.theme-obsidian .m-work-card {
+  border-radius: 12px;
 }

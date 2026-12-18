@@ -1,0 +1,75 @@
+/* RetroGameLib Server · 双主题共享 Design Tokens
+ * 默认：方案 A（Artbook 典藏画册 · 暖炭黑 + 赤陶橙）
+ * 切换：html.theme-obsidian / body.theme-obsidian（方案 B · Obsidian Console 曜石黑 + 纯白高亮）
+ */
+:root {
+  --bg: #111010;
+  --surface: #1b1817;
+  --surface-2: #24201e;
+  --surface-pane: #151312;
+  --surface-card: #171413;
+  --surface-elevated: #201c1a;
+  --surface-inset: #100e0d;
+  --surface-input: #141211;
+  --surface-topbar: rgba(17, 16, 16, 0.94);
+  --surface-meta: rgba(24, 21, 20, 0.88);
+  --border: rgba(235, 224, 208, 0.14);
+  --border-strong: rgba(235, 224, 208, 0.28);
+  --text: #f3ede4;
+  --muted: #a99e90;
+  --text-soft: #d7cec2;
+  --accent: #d97757;
+  --accent-hover: #e28668;
+  --accent-text: #160f0c;
+  --accent-soft: rgba(217, 119, 87, 0.16);
+  --accent-border: rgba(217, 119, 87, 0.45);
+  --accent-2: #4ea8de;
+  --accent-2-text: #07131c;
+  --ok: #3fb950;
+  --warn: #d29922;
+  --danger: #f85149;
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+  --radius-panel: 10px;
+  --radius-btn: 6px;
+  --focus-ring: rgba(217, 119, 87, 0.22);
+  --font-display: Georgia, "Noto Serif SC", "Songti SC", "STZhongsong", serif;
+  color-scheme: dark;
+}
+
+html.theme-obsidian,
+body.theme-obsidian {
+  --bg: #090b0f;
+  --surface: #131720;
+  --surface-2: #1a202c;
+  --surface-pane: #0d1017;
+  --surface-card: #131720;
+  --surface-elevated: #171c26;
+  --surface-inset: #090b0f;
+  --surface-input: #0b0d13;
+  --surface-topbar: rgba(9, 11, 15, 0.92);
+  --surface-meta: rgba(17, 21, 29, 0.92);
+  --border: rgba(255, 255, 255, 0.1);
+  --border-strong: rgba(255, 255, 255, 0.24);
+  --text: #f8fafc;
+  --muted: rgba(248, 250, 252, 0.56);
+  --text-soft: rgba(248, 250, 252, 0.8);
+  --accent: #ffffff;
+  --accent-hover: #f1f5f9;
+  --accent-text: #090b0f;
+  --accent-soft: rgba(255, 255, 255, 0.1);
+  --accent-border: rgba(255, 255, 255, 0.35);
+  --accent-2: #93c5fd;
+  --accent-2-text: #07131c;
+  --ok: #4ade80;
+  --warn: #fbbf24;
+  --danger: #f87171;
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --radius-panel: 14px;
+  --radius-btn: 999px;
+  --focus-ring: rgba(255, 255, 255, 0.18);
+  --font-display: "Inter", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+}
