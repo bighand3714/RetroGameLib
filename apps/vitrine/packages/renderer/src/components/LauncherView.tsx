@@ -12,6 +12,7 @@ import {
   moveSpatialFocus,
   setNavFocus,
 } from '../utils/spatialNav';
+import { AppsPanel } from './AppsPanel';
 import { GameMoreButton } from './GameMoreButton';
 import { HeroLaunchVersionButton } from './HeroLaunchVersionButton';
 import { Icons } from './Icons';
@@ -52,10 +53,6 @@ export const LauncherView: React.FC = () => {
   const { toggleLibrary: libraryHint } = useInputHints();
 
   const [ps4SubTab, setPs4SubTab] = useState<'overview' | 'versions'>('overview');
-  const [addAppOpen, setAddAppOpen] = useState(false);
-  const [newAppName, setNewAppName] = useState('');
-  const [newAppPkg, setNewAppPkg] = useState('');
-  const [newAppColor, setNewAppColor] = useState('#0284c7');
   const [railOffset, setRailOffset] = useState(0);
   const [railWindow, setRailWindow] = useState<{ start: number; count: number }>({ start: 0, count: 99 });
   const [railExtra, setRailExtra] = useState(18);
@@ -81,8 +78,6 @@ export const LauncherView: React.FC = () => {
   const railViewportRef = useRef<HTMLDivElement>(null);
   const railTrackRef = useRef<HTMLDivElement>(null);
   const lastRealGameIdRef = useRef<string>('');
-  const addAppModalRef = useRef<HTMLDivElement>(null);
-  const appsGridRef = useRef<HTMLDivElement>(null);
 
   const preset = frontendState.theme || 'ps5-3d';
   const limit = frontendState.global.launcherLimit || 10;
@@ -392,42 +387,15 @@ export const LauncherView: React.FC = () => {
           ? `立即播放 (${launcherVideoCountdown}s)`
           : '播放演示';
 
-  useEffect(() => {
-    if (addAppOpen && addAppModalRef.current) {
-      const raf = requestAnimationFrame(() => {
-        if (addAppModalRef.current) focusFirstInScope(addAppModalRef.current);
-      });
-      return () => cancelAnimationFrame(raf);
-    }
-    return undefined;
-  }, [addAppOpen]);
-
-  // 键盘与手柄：应用页磁贴 2D 导航、空状态按钮导航、以及游戏页 Rail ↔ CTA/顶栏过渡、演示视频快捷键
+  // 键盘与手柄：空状态按钮导航、以及游戏页 Rail ↔ CTA/顶栏过渡、演示视频快捷键
   useEffect(() => {
     const onNav = (ev: Event) => {
       const detail = (ev as CustomEvent<VitrineNavEventDetail>).detail;
       if (!detail) return;
 
-      if (addAppOpen) {
-        if (detail.kind === 'back') {
-          ev.preventDefault();
-          setAddAppOpen(false);
-          clearNavFocus();
-        }
-        return;
-      }
-
       if (getTopNavScope()) return;
 
-      if (launcherTab === 'apps') {
-        const cur = getCurrentNavFocus();
-        if (detail.kind === 'dir' && detail.dir && !cur && appsGridRef.current) {
-          ev.preventDefault();
-          const firstTile = appsGridRef.current.querySelector<HTMLElement>('.metro-tile');
-          if (firstTile) setNavFocus(firstTile);
-        }
-        return;
-      }
+      if (launcherTab === 'apps') return;
 
       if (detail.kind === 'video' && hasRealVideo && !isAllFocused) {
         ev.preventDefault();
@@ -583,7 +551,6 @@ export const LauncherView: React.FC = () => {
     window.addEventListener('vitrine:nav', onNav);
     return () => window.removeEventListener('vitrine:nav', onNav);
   }, [
-    addAppOpen,
     launcherTab,
     hasRealVideo,
     isAllFocused,
@@ -601,104 +568,12 @@ export const LauncherView: React.FC = () => {
   // ---------------- 应用页（纯净磁贴模式） ----------------
   if (launcherTab === 'apps') {
     return (
-      <div className="apps-view">
-        <div className="page-toolbar">
-          <div>
-            <h2 style={{ fontSize: 22, fontWeight: 800 }}>应用与工具</h2>
-            <p style={{ fontSize: 13, color: 'var(--text-muted)', marginTop: 4 }}>
-              快捷启动网页应用、串流工具或本地 URL Scheme
-            </p>
-          </div>
-          <button className="btn-primary btn-sm" onClick={() => setAddAppOpen(true)}>
-            <Icons.Plus size={14} />
-            <span>添加应用</span>
-          </button>
-        </div>
-
-        <div className="metro-grid" ref={appsGridRef}>
-          {frontendState.apps.map((app) => (
-            <div
-              key={app.id}
-              data-nav-item="true"
-              tabIndex={0}
-              className="metro-tile"
-              onClick={() => launchApp(app)}
-            >
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <span className="metro-icon-wrap" style={{ borderColor: app.color || 'rgba(255,255,255,0.16)' }}>
-                  {app.glyph}
-                </span>
-                {!app.preset && (
-                  <button
-                    className="btn-ghost btn-sm"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      removeAppTile(app.id);
-                    }}
-                  >
-                    移除
-                  </button>
-                )}
-              </div>
-              <div>
-                <div className="metro-name">{app.name}</div>
-                <div className="metro-sub">{app.packageName}</div>
-              </div>
-            </div>
-          ))}
-        </div>
-
-        {addAppOpen && (
-          <div className="modal-backdrop" data-nav-scope="add-app" onClick={() => setAddAppOpen(false)}>
-            <div ref={addAppModalRef} className="modal-panel" style={{ maxWidth: 460 }} onClick={(e) => e.stopPropagation()}>
-              <div className="modal-head">
-                <div>
-                  <div className="modal-head-kicker">Applications</div>
-                  <h3>添加应用磁贴</h3>
-                </div>
-                <button className="btn-ghost btn-sm" onClick={() => setAddAppOpen(false)}>
-                  <Icons.Close size={14} />
-                </button>
-              </div>
-              <div className="modal-body">
-                <label>
-                  应用名称
-                  <input className="input-field" value={newAppName} onChange={(e) => setNewAppName(e.target.value)} placeholder="如 Moonlight / RetroArch" />
-                </label>
-                <label>
-                  网页链接 / URL Scheme 或包名
-                  <input className="input-field" value={newAppPkg} onChange={(e) => setNewAppPkg(e.target.value)} placeholder="如 https://... 或 kodi://" />
-                </label>
-                <label>
-                  标识色调
-                  <input type="color" value={newAppColor} onChange={(e) => setNewAppColor(e.target.value)} style={{ display: 'block', marginTop: 4, width: 56, height: 30, border: 'none', background: 'transparent' }} />
-                </label>
-              </div>
-              <div className="modal-foot">
-                <button className="btn-ghost" onClick={() => setAddAppOpen(false)}>取消</button>
-                <button
-                  className="btn-primary"
-                  onClick={() => {
-                    if (!newAppName.trim()) return;
-                    addAppTile({
-                      name: newAppName.trim(),
-                      subtitle: '自定义应用',
-                      packageName: newAppPkg.trim() || 'custom.app',
-                      color: newAppColor,
-                      glyph: newAppName.trim().slice(0, 4).toUpperCase(),
-                    });
-                    setNewAppName('');
-                    setNewAppPkg('');
-                    setAddAppOpen(false);
-                  }}
-                >
-                  确认添加
-                </button>
-              </div>
-            </div>
-          </div>
-        )}
-      </div>
+      <AppsPanel
+        apps={frontendState.apps}
+        onLaunchApp={launchApp}
+        onAddApp={addAppTile}
+        onRemoveApp={removeAppTile}
+      />
     );
   }
 

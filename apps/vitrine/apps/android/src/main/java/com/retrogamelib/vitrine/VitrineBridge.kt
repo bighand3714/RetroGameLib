@@ -1,5 +1,6 @@
-package com.vitrine.dualscreen
+package com.retrogamelib.vitrine
 
+import android.app.Activity
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -241,6 +242,91 @@ class VitrineBridge(
         } catch (_: Exception) {
             false
         }
+    }
+
+    /**
+     * 按 ES-DE Android 方式启动已安装的 RetroArch 核心。
+     * 返回 JSON：{ ok, message, error? }，便于 Web 端区分没有核心/没有模拟器/没有存储权限。
+     */
+    @JavascriptInterface
+    fun launchExternalRom(platformId: String, romPath: String): String {
+        if (!hasStoragePermission()) {
+            return JSONObject().apply {
+                put("ok", false)
+                put("error", "storage_permission_required")
+                put("message", "需要授予 VITRINE “所有文件访问权限”才能启动外部模拟器")
+            }.toString()
+        }
+        val resolved = EmulatorLauncher.resolvePlan(context, platformId)
+        val plan = when (resolved) {
+            is EmulatorLauncher.PlanResult.Ready -> resolved.plan
+            is EmulatorLauncher.PlanResult.Failure -> {
+                return JSONObject().apply {
+                    put("ok", false)
+                    put("error", resolved.code)
+                    put("message", resolved.message)
+                }.toString()
+            }
+        }
+        var result = EmulatorLauncher.StartResult(false, "launch_failed", "无法启动模拟器")
+        val latch = java.util.concurrent.CountDownLatch(1)
+        mainHandler.post {
+            result = EmulatorLauncher.startPlan(context, plan, romPath)
+            latch.countDown()
+        }
+        try {
+            latch.await(2500, java.util.concurrent.TimeUnit.MILLISECONDS)
+        } catch (_: InterruptedException) {
+        }
+        return result.toJson()
+    }
+
+    /**
+     * 下载服务端 ROM 并交给外部模拟器。立即返回 started/错误 JSON；
+     * 下载和启动结果通过原生 Toast 告知，避免阻塞 WebView 桥线程。
+     */
+    @JavascriptInterface
+    fun downloadAndLaunchRom(
+        platformId: String,
+        releaseId: String,
+        fileName: String,
+        title: String,
+        accessToken: String
+    ): String {
+        return ExternalRomDownloader.start(
+            context,
+            platformId,
+            releaseId,
+            fileName,
+            title,
+            accessToken
+        )
+    }
+
+    @JavascriptInterface
+    fun hasRomFolderAccess(): Boolean {
+        return SafRomAccess.hasTreeCoveringRomsRoot(context)
+    }
+
+    /**
+     * 打开 Android 系统文件夹选择器，让用户授权 VITRINE 下载目录。
+     * PPSSPP / Dolphin 只需要这一次授权，之后会持久复用 SAF tree。
+     */
+    @JavascriptInterface
+    fun requestRomFolderAccess(): Boolean {
+        val activity = context as? Activity ?: return false
+        if (!hasStoragePermission()) return false
+        mainHandler.post {
+            try {
+                activity.startActivityForResult(
+                    SafRomAccess.newPickerIntent(),
+                    SafRomAccess.REQUEST_CODE_OPEN_TREE
+                )
+            } catch (_: Exception) {
+                // Android 版本不支持或没有 DocumentsUI 时由 Web 端提示；不要影响原生宿主
+            }
+        }
+        return true
     }
 
     private fun isHomeLauncherEnabled(): Boolean {

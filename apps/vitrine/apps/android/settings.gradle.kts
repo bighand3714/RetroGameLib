@@ -14,4 +14,4 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "vitrine-dualscreen"
+rootProject.name = "vitrine-android"

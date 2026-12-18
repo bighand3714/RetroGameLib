@@ -9,6 +9,7 @@ import type {
   IconSizeTier,
   LibraryGameItem,
   LibraryPlatformSummary,
+  LibraryReleaseItem,
   LibrarySource,
   ModelMode,
   QueuePosition,
@@ -18,11 +19,13 @@ import type {
 import {
   LaunchPrepareResponse,
   ScreenScraperSourceStatus,
+  authFetch,
   getApiBase,
   getApiToken,
   vitrineClient,
 } from '../api/vitrineClient';
 import { sound } from '../utils/audioEngine';
+import { type DualScreenRole, detectInitialScreenRole, isAndroidNativeHost } from '../utils/dualScreenBridge';
 import { makeFallbackCover, makeFallbackFanart, makeFallbackScreenshot } from '../utils/coverArt';
 import { deleteCachedRom, listCachedRoms, putCachedRom } from '../utils/opfsCache';
 import type { ParsedCardBundle } from '../utils/cardBundle';
@@ -144,7 +147,7 @@ const THEME_DEFAULT_ICON_SIZE: Record<FrontendTheme, IconSizeTier> = {
 };
 
 const ANDROID_EMULATOR_PACKAGES: Record<string, string> = {
-  '3ds': 'org.azahar_emu.azahar',
+  n3ds: 'org.azahar_emu.azahar',
   nds: 'me.magnum.melonds',
   psp: 'org.ppsspp.ppsspp',
   psx: 'com.github.stenzek.duckstation',
@@ -157,6 +160,33 @@ const ANDROID_EMULATOR_PACKAGES: Record<string, string> = {
   n64: 'org.mupen64plusae.v3.fzurita',
   megadrive: 'com.retroarch.aarch64',
 };
+
+/** Android 上由外部模拟器优先运行的平台（其余轻量平台优先使用内嵌 Web 核心） */
+const ANDROID_PREFER_EXTERNAL_PLATFORMS = new Set([
+  'psx',
+  'n64',
+  'nds',
+  'n3ds',
+  'psp',
+  'gc',
+  'wii',
+]);
+
+interface AndroidBridgeResult {
+  ok?: boolean;
+  status?: string;
+  error?: string;
+  message?: string;
+}
+
+function parseAndroidBridgeResult(raw: string): AndroidBridgeResult {
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? (parsed as AndroidBridgeResult) : {};
+  } catch {
+    return {};
+  }
+}
 
 function makeOfflineGame(
   id: string,
@@ -431,6 +461,11 @@ interface VitrineContextValue {
 
   route: AppRoute;
   setRoute: (r: AppRoute) => void;
+  dualRole: DualScreenRole;
+  dualActive: boolean;
+  setDualRole: React.Dispatch<React.SetStateAction<DualScreenRole>>;
+  dualAppsOpenNonce: number;
+  triggerDualAppsOpen: () => void;
   launcherTab: LauncherTab;
   setLauncherTab: (t: LauncherTab) => void;
   selectedPlatformId: string;
@@ -528,6 +563,12 @@ export const VitrineProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const toastTimerRef = useRef<number | null>(null);
 
   const [route, setRouteState] = useState<AppRoute>('launcher');
+  const [dualRole, setDualRole] = useState<DualScreenRole>(() => detectInitialScreenRole());
+  const dualActive = dualRole !== 'single';
+  const [dualAppsOpenNonce, setDualAppsOpenNonce] = useState<number>(0);
+  const triggerDualAppsOpen = useCallback(() => {
+    setDualAppsOpenNonce((n) => n + 1);
+  }, []);
   const [launcherTab, setLauncherTab] = useState<LauncherTab>('games');
   const [selectedPlatformId, setSelectedPlatformId] = useState<string>('famicom');
   const [selectedGameId, setSelectedGameId] = useState<string>('');
@@ -1162,6 +1203,110 @@ export const VitrineProvider: React.FC<{ children: React.ReactNode }> = ({ child
     []
   );
 
+  const ensureAndroidStorageForExternal = useCallback((): boolean => {
+    const bridge = window.VitrineAndroidBridge;
+    if (!bridge) return false;
+    if (!bridge.hasStoragePermission || bridge.hasStoragePermission()) return true;
+    bridge.requestStoragePermission?.();
+    showToast('请授予 VITRINE「所有文件访问权限」，授权后回来重新启动');
+    return false;
+  }, [showToast]);
+
+  const requestAndroidRomFolderAccess = useCallback((): void => {
+    window.VitrineAndroidBridge?.requestRomFolderAccess?.();
+    showToast('请在系统文件夹选择器中选择 VITRINE 文件夹，授权后重新点击启动');
+  }, [showToast]);
+
+  const launchServerRomExternally = useCallback(
+    async (game: LibraryGameItem, release: LibraryReleaseItem): Promise<boolean> => {
+      const bridge = window.VitrineAndroidBridge;
+      if (!bridge?.downloadAndLaunchRom) return false;
+      if (!ensureAndroidStorageForExternal()) return true;
+
+      try {
+        // 轻量预检只请求文件列表，不触发 ROM/多文件打包；authFetch 会在 401 时刷新当前档案 Token。
+        const preflight = await authFetch(vitrineClient.getRomFilesUrl(release.id), {
+          headers: { Accept: 'application/json' },
+        });
+        if (!preflight.ok) {
+          showToast(`读取 ROM 文件列表失败（HTTP ${preflight.status}）`);
+          return false;
+        }
+        const token = getApiToken();
+        if (!token) {
+          showToast('登录已失效，请重新登录账户后再启动游戏');
+          return false;
+        }
+        const result = parseAndroidBridgeResult(
+          bridge.downloadAndLaunchRom(
+            game.platformId,
+            release.id,
+            release.filename || 'rom.bin',
+            game.title,
+            token
+          )
+        );
+        if (result.ok) {
+          showToast(result.message || '正在下载并启动外部模拟器…');
+          return true;
+        }
+        if (result.error === 'storage_permission_required') {
+          ensureAndroidStorageForExternal();
+          return true;
+        }
+        if (result.error === 'folder_permission_required') {
+          requestAndroidRomFolderAccess();
+          return true;
+        }
+        showToast(result.message || '外部模拟器启动失败');
+        return false;
+      } catch (err) {
+        showToast(`外部模拟器启动失败：${(err as Error).message || '网络错误'}`);
+        return false;
+      }
+    },
+    [ensureAndroidStorageForExternal, requestAndroidRomFolderAccess, showToast]
+  );
+
+  const launchLocalRomExternally = useCallback(
+    (game: LibraryGameItem, release: LibraryReleaseItem): boolean => {
+      const bridge = window.VitrineAndroidBridge;
+      if (!bridge) return false;
+      if (bridge.launchExternalRom) {
+        if (!ensureAndroidStorageForExternal()) return true;
+        const result = parseAndroidBridgeResult(bridge.launchExternalRom(game.platformId, release.absPath));
+        if (result.ok) {
+          showToast(result.message || `已启动外部模拟器运行 ${game.title}`);
+          return true;
+        }
+        if (result.error === 'storage_permission_required') {
+          ensureAndroidStorageForExternal();
+          return true;
+        }
+        if (result.error === 'folder_permission_required') {
+          requestAndroidRomFolderAccess();
+          return true;
+        }
+        if (result.error === 'file_outside_saf_tree' && result.message) {
+          showToast(result.message);
+        }
+        // 没有检测到 RetroArch 核心/模拟器时继续尝试旧 standalone Intent；若仍失败则回到内嵌 Web 核心。
+      }
+      if (bridge.launchExternalEmulator) {
+        const pkg = ANDROID_EMULATOR_PACKAGES[game.platformId] || '';
+        if (pkg) {
+          const launched = bridge.launchExternalEmulator(pkg, release.absPath);
+          if (launched) {
+            showToast(`已拉起模拟器运行 ${game.title}`);
+            return true;
+          }
+        }
+      }
+      return false;
+    },
+    [ensureAndroidStorageForExternal, requestAndroidRomFolderAccess, showToast]
+  );
+
   const launchGame = useCallback(
     async (gameId: string, overrideReleaseId?: string) => {
       const game = games.find((g) => g.id === gameId);
@@ -1185,11 +1330,13 @@ export const VitrineProvider: React.FC<{ children: React.ReactNode }> = ({ child
       });
 
       const romAbs = targetRel?.absPath || '';
-      const pkg = ANDROID_EMULATOR_PACKAGES[game.platformId] || '';
-      if (romAbs && window.VitrineAndroidBridge?.launchExternalEmulator) {
-        const launched = window.VitrineAndroidBridge.launchExternalEmulator(pkg, romAbs);
-        if (launched) {
-          showToast(`已拉起模拟器运行 ${game.title}`);
+      if (isAndroidNativeHost() && targetRel) {
+        if (romAbs && launchLocalRomExternally(game, targetRel)) return;
+        if (
+          !romAbs &&
+          ANDROID_PREFER_EXTERNAL_PLATFORMS.has(game.platformId) &&
+          (await launchServerRomExternally(game, targetRel))
+        ) {
           return;
         }
       }
@@ -1239,7 +1386,15 @@ export const VitrineProvider: React.FC<{ children: React.ReactNode }> = ({ child
         },
       });
     },
-    [games, getGameConfig, showToast, startAccountPlay, updateGameConfig]
+    [
+      games,
+      getGameConfig,
+      launchLocalRomExternally,
+      launchServerRomExternally,
+      showToast,
+      startAccountPlay,
+      updateGameConfig,
+    ]
   );
 
   const launchCardBundleRom = useCallback(
@@ -1496,6 +1651,11 @@ export const VitrineProvider: React.FC<{ children: React.ReactNode }> = ({ child
     showToast,
     route,
     setRoute,
+    dualRole,
+    dualActive,
+    setDualRole,
+    dualAppsOpenNonce,
+    triggerDualAppsOpen,
     launcherTab,
     setLauncherTab,
     selectedPlatformId,

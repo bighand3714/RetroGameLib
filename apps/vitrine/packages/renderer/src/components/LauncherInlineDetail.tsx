@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import type { LibraryGameItem, ModelMode } from '@vitrine/core';
+import type { GameConfigEntry, LibraryGameItem, ModelMode } from '@vitrine/core';
 import { type SaveResolvePayload, getApiBase, vitrineClient } from '../api/vitrineClient';
 import { useVitrine } from '../store/VitrineContext';
 import { makeFallbackCover, makeFallbackScreenshot } from '../utils/coverArt';
@@ -15,8 +15,16 @@ import { SyncBadge } from './SyncBadge';
 interface LauncherInlineDetailProps {
   game: LibraryGameItem;
   active: boolean;
+  variant?: 'inline' | 'dual-aux';
+  gameConfigOverride?: GameConfigEntry;
+  onLaunchOverride?: (gameId: string, releaseId?: string) => void;
+  onSelectReleaseOverride?: (gameId: string, releaseId: string) => void;
+  onToggleInLauncherOverride?: (gameId: string) => void;
+  onOpenMenuOverride?: (gameId: string, tab?: 'menu' | 'config') => void;
+  onOpenDetailOverride?: (gameId: string) => void;
+  skipDetailFetch?: boolean;
   onSelectGameAndReturnTop: (gameId: string) => void;
-  onBackToTop: () => void;
+  onBackToTop?: () => void;
 }
 
 function formatPlayDuration(playSeconds?: number, playMinutesFallback?: number): string {
@@ -46,6 +54,14 @@ const REGION_LABEL: Record<string, string> = {
 export const LauncherInlineDetail: React.FC<LauncherInlineDetailProps> = ({
   game,
   active,
+  variant = 'inline',
+  gameConfigOverride,
+  onLaunchOverride,
+  onSelectReleaseOverride,
+  onToggleInLauncherOverride,
+  onOpenMenuOverride,
+  onOpenDetailOverride,
+  skipDetailFetch = false,
   onSelectGameAndReturnTop,
   onBackToTop,
 }) => {
@@ -73,11 +89,29 @@ export const LauncherInlineDetail: React.FC<LauncherInlineDetailProps> = ({
   const [cardModalOpen, setCardModalOpen] = useState(false);
   const [activeDocIdx, setActiveDocIdx] = useState<number | null>(null);
 
-  const cfg = getGameConfig(game.id);
+  const cfg = gameConfigOverride || getGameConfig(game.id);
   const eff = getEffectiveConfig(game);
   const modelMode = localModelOverride || eff.modelMode;
   const activeRel = game.releases.find((r) => r.id === cfg.selectedReleaseId) || game.releases[0];
   const base = getApiBase();
+
+  const doLaunch = (gid: string, rid?: string) => (onLaunchOverride ? onLaunchOverride(gid, rid) : launchGame(gid, rid));
+  const doSelectRelease = (gid: string, rid: string) =>
+    onSelectReleaseOverride ? onSelectReleaseOverride(gid, rid) : selectGameRelease(gid, rid, false);
+  const doOpenMenu = (gid: string, tab: 'menu' | 'config' = 'config') =>
+    onOpenMenuOverride ? onOpenMenuOverride(gid, tab) : openGameMenu(gid, tab);
+  const doOpenDetail = (gid: string) =>
+    onOpenDetailOverride ? onOpenDetailOverride(gid) : openGameDetail(gid, 'launcher');
+  const doToggleInLauncher = () => {
+    if (onToggleInLauncherOverride) {
+      onToggleInLauncherOverride(game.id);
+      return;
+    }
+    updateGameConfig(game.id, {
+      inLauncher: !cfg.inLauncher,
+      lastTouchAt: new Date().toISOString().replace('T', ' ').slice(0, 19),
+    });
+  };
 
   useEffect(() => {
     setActiveDocIdx(null);
@@ -86,9 +120,9 @@ export const LauncherInlineDetail: React.FC<LauncherInlineDetailProps> = ({
   }, [game.id, game.media?.screenshot, game.media?.miximage]);
 
   useEffect(() => {
-    if (!active || !backendOnline || !game.id) return;
+    if (!active || skipDetailFetch || !backendOnline || !game.id) return;
     loadGameDetail(game.id);
-  }, [active, backendOnline, game.id, loadGameDetail]);
+  }, [active, skipDetailFetch, backendOnline, game.id, loadGameDetail]);
 
   useEffect(() => {
     let cancelled = false;
@@ -206,7 +240,7 @@ export const LauncherInlineDetail: React.FC<LauncherInlineDetailProps> = ({
     game.metascore != null || gfRating != null || Boolean(game.ratingSs) || Boolean(game.gfStats?.lengthHours) || Boolean(game.gfStats?.difficulty);
 
   return (
-    <div className="launcher-detail-inner">
+    <div className={`launcher-detail-inner ${variant === 'dual-aux' ? 'is-dual-aux' : ''}`}>
       {/* 1. 顶部档案头 + 个人游玩条 + 融合启动框 */}
       <section className="ld-header-card">
         <div className="ld-header-left">
@@ -254,7 +288,13 @@ export const LauncherInlineDetail: React.FC<LauncherInlineDetailProps> = ({
         </div>
 
         <div className="ld-header-actions">
-          <HeroLaunchVersionButton game={game} dropdownPlacement="down" />
+          <HeroLaunchVersionButton
+            game={game}
+            dropdownPlacement="down"
+            gameConfigOverride={cfg}
+            onLaunchOverride={doLaunch}
+            onSelectReleaseOverride={doSelectRelease}
+          />
           {game.media?.manual && (
             <button type="button" className="btn-secondary" onClick={() => setManualOpen(true)}>
               <Icons.BookOpen size={14} />
@@ -264,22 +304,36 @@ export const LauncherInlineDetail: React.FC<LauncherInlineDetailProps> = ({
           <button
             type="button"
             className="btn-secondary"
-            onClick={() => openGameDetail(game.id, 'launcher')}
+            onClick={() => doOpenDetail(game.id)}
             title="打开全屏独立详情页"
           >
             <Icons.ExternalLink size={14} />
             <span>全屏档案</span>
           </button>
-          <button
-            type="button"
-            className="btn-circle-more"
-            onClick={onBackToTop}
-            title="回到首屏顶端 (↑ / Esc)"
-            aria-label="回到首屏"
-          >
-            <Icons.ArrowUp size={16} />
-          </button>
-          <GameMoreButton game={game} detailBackRoute="launcher" align="right" />
+          {variant !== 'dual-aux' && onBackToTop && (
+            <button
+              type="button"
+              className="btn-circle-more"
+              onClick={onBackToTop}
+              title="回到首屏顶端 (↑ / Esc)"
+              aria-label="回到首屏"
+            >
+              <Icons.ArrowUp size={16} />
+            </button>
+          )}
+          {variant === 'dual-aux' ? (
+            <button
+              type="button"
+              className="btn-circle-more"
+              onClick={() => doOpenMenu(game.id, 'menu')}
+              title="更多操作与设置"
+              aria-label="更多操作"
+            >
+              <Icons.More size={16} />
+            </button>
+          ) : (
+            <GameMoreButton game={game} detailBackRoute="launcher" align="right" />
+          )}
         </div>
       </section>
 
@@ -552,7 +606,7 @@ export const LauncherInlineDetail: React.FC<LauncherInlineDetailProps> = ({
                           type="button"
                           className="btn-ghost btn-sm"
                           style={{ padding: '4px 8px', fontSize: 11 }}
-                          onClick={() => selectGameRelease(game.id, rel.id, false)}
+                          onClick={() => doSelectRelease(game.id, rel.id)}
                         >
                           设为默认
                         </button>
@@ -562,7 +616,7 @@ export const LauncherInlineDetail: React.FC<LauncherInlineDetailProps> = ({
                           <Icons.Download size={12} />
                         </button>
                       )}
-                      <button type="button" className="btn-secondary btn-sm" style={{ padding: '5px 10px' }} onClick={() => launchGame(game.id, rel.id)} title="以此版本启动">
+                      <button type="button" className="btn-secondary btn-sm" style={{ padding: '5px 10px' }} onClick={() => doLaunch(game.id, rel.id)} title="以此版本启动">
                         <Icons.Play size={11} fill="currentColor" />
                       </button>
                     </div>
@@ -596,17 +650,12 @@ export const LauncherInlineDetail: React.FC<LauncherInlineDetailProps> = ({
               <button
                 type="button"
                 className="btn-ghost btn-sm"
-                onClick={() =>
-                  updateGameConfig(game.id, {
-                    inLauncher: !cfg.inLauncher,
-                    lastTouchAt: new Date().toISOString().replace('T', ' ').slice(0, 19),
-                  })
-                }
+                onClick={doToggleInLauncher}
               >
                 {cfg.inLauncher ? <Icons.Check size={12} /> : <Icons.Plus size={12} />}
                 <span>{cfg.inLauncher ? '已在启动页' : '加入启动页'}</span>
               </button>
-              <button type="button" className="btn-ghost btn-sm" onClick={() => openGameMenu(game.id, 'config')}>
+              <button type="button" className="btn-ghost btn-sm" onClick={() => doOpenMenu(game.id, 'config')}>
                 <Icons.Sliders size={12} />
                 <span>独立设置</span>
               </button>

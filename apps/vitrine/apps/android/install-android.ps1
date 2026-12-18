@@ -1,6 +1,7 @@
-﻿param(
+param(
     [string]$DeviceSerial = "",
     [string]$WirelessTarget = "",
+    [string]$ServerUrl = "",
     [switch]$UseUsbReverse = $true
 )
 
@@ -11,7 +12,7 @@ if (!(Test-Path $SdkAdb)) {
     throw "未找到 adb.exe: $SdkAdb"
 }
 
-$ApkPath = Join-Path $PSScriptRoot "build\outputs\apk\debug\vitrine-dualscreen-debug.apk"
+$ApkPath = Join-Path $PSScriptRoot "build\outputs\apk\debug\vitrine-android-debug.apk"
 if (!(Test-Path $ApkPath)) {
     throw "未找到已编译 APK: $ApkPath，请先执行 gradle assembleDebug"
 }
@@ -46,12 +47,16 @@ $target = if ($DeviceSerial) { $DeviceSerial } else { $onlineSerials[0] }
 Write-Host "选中目标设备: $target" -ForegroundColor Green
 
 if ($UseUsbReverse -and ($target -notmatch ':')) {
-    Write-Host "[3/4] 配置 USB 端口反向映射 tcp:8765 -> tcp:8765 ..." -ForegroundColor Cyan
-    & $SdkAdb -s $target reverse tcp:8765 tcp:8765
+    Write-Host "[3/4] 配置 USB 端口反向映射 tcp:8780 -> tcp:8780 ..." -ForegroundColor Cyan
+    & $SdkAdb -s $target reverse tcp:8780 tcp:8780
 }
 
-Write-Host "[4/4] 安装并启动 VITRINE 双屏客户端..." -ForegroundColor Cyan
+Write-Host "[4/4] 安装并启动 VITRINE..." -ForegroundColor Cyan
 & $SdkAdb -s $target install -r $ApkPath
-& $SdkAdb -s $target shell am start -n com.vitrine.dualscreen/.MainActivity
+$startArgs = @('-s', $target, 'shell', 'am', 'start', '-n', 'com.retrogamelib.vitrine/.MainActivity')
+if ($ServerUrl) {
+    $startArgs += @('--es', 'vitrine_server_url', $ServerUrl)
+}
+& $SdkAdb @startArgs
 
-Write-Host "完成！VITRINE 双屏客户端已安装并启动。" -ForegroundColor Green
+Write-Host "完成！VITRINE 已安装并启动。" -ForegroundColor Green

@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import type { LibraryGameItem, LibraryReleaseItem } from '@vitrine/core';
+import type { GameConfigEntry, LibraryGameItem, LibraryReleaseItem } from '@vitrine/core';
 import { useVitrine } from '../store/VitrineContext';
 import {
   type VitrineNavEventDetail,
@@ -12,6 +12,9 @@ interface HeroLaunchVersionButtonProps {
   game: LibraryGameItem;
   dropdownPlacement?: 'up' | 'down';
   compact?: boolean;
+  gameConfigOverride?: GameConfigEntry;
+  onLaunchOverride?: (gameId: string, releaseId?: string) => void;
+  onSelectReleaseOverride?: (gameId: string, releaseId: string) => void;
 }
 
 function formatSizeShort(bytes: number): string {
@@ -36,15 +39,28 @@ export const HeroLaunchVersionButton: React.FC<HeroLaunchVersionButtonProps> = (
   game,
   dropdownPlacement = 'up',
   compact = false,
+  gameConfigOverride,
+  onLaunchOverride,
+  onSelectReleaseOverride,
 }) => {
   const { getGameConfig, launchGame, selectGameRelease } = useVitrine();
   const [open, setOpen] = useState(false);
   const wrapRef = useRef<HTMLDivElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
 
-  const gcfg = getGameConfig(game.id);
+  const gcfg = gameConfigOverride || getGameConfig(game.id);
   const currentRel = game.releases.find((r) => r.id === gcfg.selectedReleaseId) || game.releases[0];
   const releases = game.releases || [];
+
+  const doLaunch = (gid: string, rid?: string) => {
+    if (onLaunchOverride) onLaunchOverride(gid, rid);
+    else launchGame(gid, rid);
+  };
+
+  const doSelectRelease = (gid: string, rid: string) => {
+    if (onSelectReleaseOverride) onSelectReleaseOverride(gid, rid);
+    else selectGameRelease(gid, rid, false);
+  };
 
   useEffect(() => {
     setOpen(false);
@@ -91,7 +107,7 @@ export const HeroLaunchVersionButton: React.FC<HeroLaunchVersionButtonProps> = (
         <button
           type="button"
           className="hero-launch-main"
-          onClick={() => launchGame(game.id, currentRel?.id)}
+          onClick={() => doLaunch(game.id, currentRel?.id)}
           title={currentRel ? `启动当前版本：${currentRel.label}` : '开始游玩'}
         >
           <span className="hero-launch-line1">
@@ -139,7 +155,7 @@ export const HeroLaunchVersionButton: React.FC<HeroLaunchVersionButtonProps> = (
                     className="hero-version-pick"
                     data-nav-default={selected ? 'true' : undefined}
                     onClick={() => {
-                      selectGameRelease(game.id, rel.id, false);
+                      doSelectRelease(game.id, rel.id);
                       setOpen(false);
                       clearNavFocus();
                     }}
@@ -166,7 +182,7 @@ export const HeroLaunchVersionButton: React.FC<HeroLaunchVersionButtonProps> = (
                     onClick={() => {
                       setOpen(false);
                       clearNavFocus();
-                      launchGame(game.id, rel.id);
+                      doLaunch(game.id, rel.id);
                     }}
                   >
                     <Icons.Play size={11} fill="currentColor" />

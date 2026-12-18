@@ -1,4 +1,4 @@
-package com.vitrine.dualscreen
+package com.retrogamelib.vitrine
 
 import android.content.BroadcastReceiver
 import android.content.Context

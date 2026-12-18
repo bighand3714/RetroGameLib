@@ -1,10 +1,44 @@
-import type { ModelMode } from '@vitrine/core';
-import { getApiBase, isAndroidStandaloneOrigin } from '../api/vitrineClient';
+import type {
+  AppTileItem,
+  GameConfigEntry,
+  LibraryGameItem,
+  ModelMode,
+} from '@vitrine/core';
 
+export type DualScreenRoute = 'launcher' | 'launcher-all' | 'library-platforms' | 'library-list' | 'game-detail';
+export type DualScreenLauncherTab = 'games' | 'apps';
 export type DualScreenRole = 'single' | 'simulated' | 'primary' | 'auxiliary';
 
+export type DualScreenCommand =
+  | { type: 'REQUEST_SNAPSHOT'; sender?: string; timestamp: number }
+  | { type: 'SELECT_GAME'; gameId: string; sender?: string; timestamp: number }
+  | { type: 'LAUNCH_GAME'; gameId: string; releaseId?: string; sender?: string; timestamp: number }
+  | { type: 'SELECT_RELEASE'; gameId: string; releaseId: string; sender?: string; timestamp: number }
+  | { type: 'TOGGLE_IN_LAUNCHER'; gameId: string; sender?: string; timestamp: number }
+  | { type: 'OPEN_GAME_MENU'; gameId: string; tab?: 'menu' | 'config'; sender?: string; timestamp: number }
+  | { type: 'OPEN_GAME_DETAIL'; gameId: string; sender?: string; timestamp: number }
+  | { type: 'LAUNCH_APP'; app: AppTileItem; sender?: string; timestamp: number }
+  | { type: 'ADD_APP'; app: Omit<AppTileItem, 'id'>; sender?: string; timestamp: number }
+  | { type: 'REMOVE_APP'; appId: string; sender?: string; timestamp: number };
+
+export interface DualScreenStateSnapshot {
+  route: DualScreenRoute;
+  launcherTab: DualScreenLauncherTab;
+  selectedPlatformId: string;
+  selectedGameId: string;
+  focusedGame?: LibraryGameItem;
+  focusedGameConfig?: GameConfigEntry;
+  apps?: AppTileItem[];
+  dualAppsOpenNonce?: number;
+  backendOnline?: boolean;
+}
+
 export interface DualScreenSyncPayload {
+  kind?: 'snapshot' | 'command';
   seq?: number;
+  snapshot?: DualScreenStateSnapshot;
+  command?: DualScreenCommand;
+  /** 向后兼容旧字段 */
   selectedGameId?: string;
   modelMode?: ModelMode;
   activePlatformId?: string;
@@ -39,6 +73,16 @@ export interface AndroidHardwareBridge {
   postToPeerScreen?: (jsonPayload: string) => void;
   /** 通过 Android Intent 启动外部模拟器 */
   launchExternalEmulator?: (packageName: string, romPath: string) => boolean;
+  /** 按 ES-DE Android 风格启动已安装的 RetroArch 核心（返回 JSON 字符串） */
+  launchExternalRom?: (platformId: string, romPath: string) => string;
+  /** 下载服务端 ROM 并交给外部模拟器（立即返回 started/错误 JSON） */
+  downloadAndLaunchRom?: (
+    platformId: string,
+    releaseId: string,
+    fileName: string,
+    title: string,
+    accessToken: string
+  ) => string;
   /** 独立本地模式：扫描本机 ROM 目录并返回 JSON */
   scanLocalGames?: () => string;
   /** 检查是否存在本地自定义 .glb 模型 */
@@ -46,6 +90,9 @@ export interface AndroidHardwareBridge {
   /** 存储权限状态与申请 */
   hasStoragePermission?: () => boolean;
   requestStoragePermission?: () => boolean;
+  /** PPSSPP/Dolphin 需要的 SAF 文件夹授权状态与系统选择器 */
+  hasRomFolderAccess?: () => boolean;
+  requestRomFolderAccess?: () => boolean;
   /** 可选远程服务端配置与开机自启动 / Home 桌面设置 */
   getServerUrl?: () => string;
   setRemoteServerUrl?: (url: string) => void;
@@ -63,7 +110,7 @@ declare global {
   }
 }
 
-const CHANNEL_NAME = 'vitrine-dual-screen-bus';
+const CHANNEL_NAME = 'vitrine-dual-screen-bus-v2';
 
 export function detectInitialScreenRole(): DualScreenRole {
   try {
@@ -96,14 +143,18 @@ export function hasAndroidSecondaryDisplay(): boolean {
   return false;
 }
 
+/**
+ * RP Duo / 同机双屏实时联动总线：
+ * 纯走 BroadcastChannel（同源窗口）与 VitrineAndroidBridge.postToPeerScreen（Android 原生双 WebView），
+ * 移除多余 650ms HTTP 轮询，保证主副屏毫秒级同步且零无谓请求开销。
+ */
 export class DualScreenBus {
   private channel: BroadcastChannel | null = null;
   private senderId = `scr-${Math.random().toString(36).slice(2, 8)}`;
-  private lastSeq = 0;
+  private seqCounter = 0;
   private listeners = new Set<(payload: DualScreenSyncPayload) => void>();
-  private pollTimer: number | null = null;
 
-  constructor(private enableRelayPolling: boolean) {
+  constructor(_enableRelayPolling = false) {
     try {
       if (typeof BroadcastChannel !== 'undefined') {
         this.channel = new BroadcastChannel(CHANNEL_NAME);
@@ -130,11 +181,6 @@ export class DualScreenBus {
         // ignore
       }
     };
-
-    const shouldPollRemote = !isAndroidStandaloneOrigin() || Boolean(getApiBase());
-    if (this.enableRelayPolling && shouldPollRemote) {
-      this.startRelayPolling();
-    }
   }
 
   private emit(payload: DualScreenSyncPayload) {
@@ -146,8 +192,9 @@ export class DualScreenBus {
     return () => this.listeners.delete(cb);
   }
 
-  async publish(payload: DualScreenSyncPayload, useHttpRelay = true): Promise<void> {
-    const wrapped = { ...payload, _sender: this.senderId };
+  publish(payload: DualScreenSyncPayload): void {
+    this.seqCounter += 1;
+    const wrapped = { ...payload, seq: this.seqCounter, _sender: this.senderId };
     try {
       this.channel?.postMessage(wrapped);
     } catch {
@@ -158,66 +205,20 @@ export class DualScreenBus {
     } catch {
       // ignore
     }
-    const shouldRelayHttp = useHttpRelay && (!isAndroidStandaloneOrigin() || Boolean(getApiBase()));
-    if (shouldRelayHttp) {
-      try {
-        const base = getApiBase();
-        const res = await fetch(`${base}/api/v2/dual-screen/state`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            ...payload,
-            lastEvent: payload.lastEvent
-              ? { ...payload.lastEvent, sender: this.senderId }
-              : undefined,
-          }),
-        });
-        if (res.ok) {
-          const data = await res.json();
-          if (typeof data?.dualScreen?.seq === 'number') {
-            this.lastSeq = Math.max(this.lastSeq, data.dualScreen.seq);
-          }
-        }
-      } catch {
-        // 离线或无服务端时仅依靠 BroadcastChannel / NativeBridge
-      }
-    }
   }
 
-  setRelayPolling(enabled: boolean) {
-    this.enableRelayPolling = enabled;
-    if (enabled && !this.pollTimer) {
-      this.startRelayPolling();
-    } else if (!enabled && this.pollTimer) {
-      window.clearInterval(this.pollTimer);
-      this.pollTimer = null;
-    }
+  publishSnapshot(snapshot: DualScreenStateSnapshot): void {
+    this.publish({ kind: 'snapshot', snapshot });
   }
 
-  private startRelayPolling() {
-    if (this.pollTimer) return;
-    this.pollTimer = window.setInterval(async () => {
-      try {
-        const base = getApiBase();
-        const res = await fetch(`${base}/api/v2/dual-screen/state`);
-        if (!res.ok) return;
-        const data = await res.json();
-        const ds = data?.dualScreen as DualScreenSyncPayload | undefined;
-        if (!ds || typeof ds.seq !== 'number') return;
-        if (ds.seq > this.lastSeq) {
-          this.lastSeq = ds.seq;
-          if (ds.lastEvent?.sender !== this.senderId) {
-            this.emit(ds);
-          }
-        }
-      } catch {
-        // ignore
-      }
-    }, 650);
+  sendCommand(command: DualScreenCommand): void {
+    this.publish({
+      kind: 'command',
+      command: { ...command, sender: this.senderId },
+    });
   }
 
   dispose() {
-    if (this.pollTimer) window.clearInterval(this.pollTimer);
     this.channel?.close();
   }
 }

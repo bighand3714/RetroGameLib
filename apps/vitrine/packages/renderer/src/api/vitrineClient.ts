@@ -263,11 +263,29 @@ function getPlatformAccent(pid: string): string {
   return PLATFORM_ACCENTS[pid] || '#38bdf8';
 }
 
+function toAndroidMediaProxyUrl(url: string, base: string): string {
+  if (!isAndroidStandaloneOrigin()) return url;
+  const remoteBase = base || getApiBase();
+  // HTTP 服务端：WebView 页面源是 HTTPS 虚拟源，直接给 <img>/<video>/纹理用 http:// 会被 mixed-content 拦截。
+  // 统一改走虚拟源的 /android-media/*，由原生 shouldInterceptRequest 转发到服务端。
+  if (!remoteBase || !/^http:\/\//i.test(remoteBase)) return url;
+  try {
+    const remote = new URL(remoteBase);
+    const target = new URL(url, remote.origin);
+    if (target.origin !== remote.origin) return url;
+    return `${window.location.origin}/android-media${target.pathname}${target.search}`;
+  } catch {
+    return url;
+  }
+}
+
 function toFullUrl(base: string, rel?: string): string | undefined {
   if (!rel) return undefined;
-  if (/^https?:\/\//i.test(rel) || rel.startsWith('data:')) return rel;
+  if (rel.startsWith('data:')) return rel;
+  if (/^https?:\/\//i.test(rel)) return toAndroidMediaProxyUrl(rel, base);
   const cleanRel = rel.startsWith('/') ? rel : `/${rel}`;
-  return base ? `${base}${cleanRel}` : cleanRel;
+  if (!base) return cleanRel;
+  return toAndroidMediaProxyUrl(`${base}${cleanRel}`, base);
 }
 
 export function decodeHtmlEntities(input?: string): string {
@@ -772,6 +790,11 @@ export const vitrineClient = {
   getRomDownloadUrl: (releaseId: string, archive = false): string => {
     const base = getApiBase();
     return `${base}/api/v2/roms/${encodeURIComponent(releaseId)}/download${archive ? '?archive=1' : ''}`;
+  },
+
+  getRomFilesUrl: (releaseId: string): string => {
+    const base = getApiBase();
+    return `${base}/api/v2/roms/${encodeURIComponent(releaseId)}/files`;
   },
 
   getSaveDownloadUrl: (saveKey: string, historyName?: string): string => {

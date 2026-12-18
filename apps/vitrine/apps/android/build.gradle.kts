@@ -4,15 +4,15 @@ plugins {
 }
 
 android {
-    namespace = "com.vitrine.dualscreen"
+    namespace = "com.retrogamelib.vitrine"
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.vitrine.dualscreen"
+        applicationId = "com.retrogamelib.vitrine"
         minSdk = 26
         targetSdk = 35
         versionCode = 1
-        versionName = "0.2.0"
+        versionName = "0.1.0"
     }
 
     buildTypes {
@@ -35,7 +35,7 @@ android {
         variant.outputs
             .map { it as com.android.build.gradle.internal.api.BaseVariantOutputImpl }
             .forEach { output ->
-                output.outputFileName = "vitrine-dualscreen-${variant.name}.apk"
+                output.outputFileName = "vitrine-android-${variant.name}.apk"
             }
     }
 }

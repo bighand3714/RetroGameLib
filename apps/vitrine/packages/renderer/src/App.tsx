@@ -1,5 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
-import type { ModelMode } from '@vitrine/core';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { LAUNCHER_ALL_ID, VitrineProvider, useVitrine } from './store/VitrineContext';
 import { vitrineClient } from './api/vitrineClient';
 import { LauncherView } from './components/LauncherView';
@@ -10,7 +9,7 @@ import { GameMenuModal } from './components/GameMenuModal';
 import { SettingsModal } from './components/SettingsModal';
 import { LaunchOverlay, TaskTray, VersionModal } from './components/VersionAndLaunchModals';
 import { ConfirmModal } from './components/ConfirmModal';
-import { DualScreenView } from './components/DualScreenView';
+import { DualAuxShell } from './components/DualAuxShell';
 import { useAuth } from './store/authContext';
 import { RETRO_WASM_CORES } from './components/WebRetroPlayer';
 import { makeFallbackFanart } from './utils/coverArt';
@@ -32,11 +31,18 @@ import {
 } from './utils/spatialNav';
 import {
   DualScreenBus,
-  DualScreenRole,
-  detectInitialScreenRole,
+  type DualScreenCommand,
+  type DualScreenStateSnapshot,
   hasAndroidSecondaryDisplay,
 } from './utils/dualScreenBridge';
 import './styles/tactile.css';
+
+// 实体手柄方向输入节奏：按住后等待一段时间再连发，避免一次按压连续跳过多个条目。
+const GAMEPAD_HOLD_DELAY_MS = 400;
+const GAMEPAD_REPEAT_INTERVAL_MS = 180;
+// 左摇杆方向阈值带迟滞，避免摇杆在临界值附近抖动时反复触发。
+const GAMEPAD_STICK_ENTER_THRESHOLD = 0.62;
+const GAMEPAD_STICK_RELEASE_THRESHOLD = 0.35;
 
 const PS4WavesBackground: React.FC = () => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -167,8 +173,14 @@ const VitrineShell: React.FC = () => {
     showToast,
     route,
     setRoute,
+    dualRole,
+    dualActive,
+    setDualRole,
+    dualAppsOpenNonce,
+    triggerDualAppsOpen,
     launcherTab,
     setLauncherTab,
+    selectedPlatformId,
     launcherGames,
     games,
     frontendState,
@@ -179,7 +191,14 @@ const VitrineShell: React.FC = () => {
     openGameMenu,
     openSettings,
     launchGame,
-    getEffectiveConfig,
+    launchApp,
+    selectGameRelease,
+    updateGameConfig,
+    addAppTile,
+    removeAppTile,
+    loadGameDetail,
+    getGameConfig,
+    getMergedGameDisplay,
     versionModal,
     gameMenu,
     settingsModal,
@@ -200,10 +219,8 @@ const VitrineShell: React.FC = () => {
   const inputHints = INPUT_HINTS[inputModality];
   useInputModalityDetector();
 
-  // 双屏状态：支持单屏、F10 虚拟分屏、Android 物理双屏 (?screen=primary / ?screen=auxiliary)
-  const [dualRole, setDualRole] = useState<DualScreenRole>(() => detectInitialScreenRole());
-  const [dualModelMode, setDualModelMode] = useState<ModelMode>('cart');
-  const [manualPage, setManualPage] = useState<number>(1);
+  // RP Duo 双屏状态：'single' | 'simulated' | 'primary' | 'auxiliary'
+  const [auxSnapshot, setAuxSnapshot] = useState<DualScreenStateSnapshot | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQ, setSearchQ] = useState('');
   const [searchBusy, setSearchBusy] = useState(false);
@@ -212,6 +229,9 @@ const VitrineShell: React.FC = () => {
   >([]);
   const busRef = useRef<DualScreenBus | null>(null);
   const autoAttachedRef = useRef<boolean>(false);
+  const detailPrefetchedRef = useRef<string>('');
+  const executeDualCommandRef = useRef<(cmd: DualScreenCommand) => void>(() => {});
+  const publishLiveSnapshotRef = useRef<() => void>(() => {});
   const searchModalRef = useRef<HTMLDivElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
 
@@ -281,21 +301,31 @@ const VitrineShell: React.FC = () => {
   }, [searchOpen, searchQ, backendOnline, games]);
 
   useEffect(() => {
-    const bus = new DualScreenBus(dualRole !== 'single');
+    const active = dualRole === 'primary' || dualRole === 'auxiliary';
+    const bus = new DualScreenBus(active);
     busRef.current = bus;
+    if (!active) {
+      return () => bus.dispose();
+    }
     const unsub = bus.subscribe((payload) => {
-      if (payload.selectedGameId) setSelectedGameId(payload.selectedGameId);
-      if (payload.modelMode) setDualModelMode(payload.modelMode);
-      if (typeof payload.manualPage === 'number') setManualPage(payload.manualPage);
-      if (payload.lastEvent?.type === 'LAUNCH_GAME' && payload.lastEvent.gameId && dualRole === 'primary') {
-        launchGame(payload.lastEvent.gameId, payload.lastEvent.releaseId);
+      if (dualRole === 'auxiliary' && payload.kind === 'snapshot' && payload.snapshot) {
+        setAuxSnapshot(payload.snapshot);
+      } else if (dualRole === 'primary' && payload.kind === 'command' && payload.command) {
+        if (payload.command.type === 'REQUEST_SNAPSHOT') {
+          publishLiveSnapshotRef.current();
+        } else {
+          executeDualCommandRef.current(payload.command);
+        }
       }
     });
+    if (dualRole === 'auxiliary') {
+      bus.sendCommand({ type: 'REQUEST_SNAPSHOT', sender: 'auxiliary', timestamp: Date.now() });
+    }
     return () => {
       unsub();
       bus.dispose();
     };
-  }, [dualRole, setSelectedGameId, launchGame]);
+  }, [dualRole]);
 
   // 仅在首次启动检测到 Android 物理副屏时自动进入双屏（退出后不再强行重新拉回）
   useEffect(() => {
@@ -306,7 +336,7 @@ const VitrineShell: React.FC = () => {
       const ok = window.VitrineAndroidBridge?.openAuxiliaryPresentation?.(auxUrl);
       if (ok) setDualRole('primary');
     }
-  }, [dualRole]);
+  }, [dualRole, setDualRole]);
 
   const enterDualScreen = useCallback(() => {
     autoAttachedRef.current = true;
@@ -319,7 +349,7 @@ const VitrineShell: React.FC = () => {
       }
     }
     setDualRole('simulated');
-  }, []);
+  }, [setDualRole]);
 
   const exitDualScreen = useCallback(() => {
     autoAttachedRef.current = true;
@@ -332,7 +362,7 @@ const VitrineShell: React.FC = () => {
     } catch {
       // ignore
     }
-  }, []);
+  }, [setDualRole]);
 
   useEffect(() => {
     const onEnterDual = () => enterDualScreen();
@@ -340,68 +370,14 @@ const VitrineShell: React.FC = () => {
     return () => window.removeEventListener('vitrine:enter-dual-screen', onEnterDual);
   }, [enterDualScreen]);
 
-  const handleDualSelectGame = useCallback(
-    (gid: string) => {
-      setSelectedGameId(gid);
-      const target = games.find((g) => g.id === gid);
-      const nextMode = target ? getEffectiveConfig(target).modelMode : dualModelMode;
-      setDualModelMode(nextMode);
-      setManualPage(1);
-      busRef.current?.publish({
-        selectedGameId: gid,
-        modelMode: nextMode,
-        manualPage: 1,
-        lastEvent: { type: 'SYNC_FOCUS_WORK', gameId: gid, timestamp: Date.now() },
-      });
-    },
-    [dualModelMode, games, getEffectiveConfig, setSelectedGameId]
-  );
-
-  const handleDualToggleModel = useCallback(() => {
-    const next: ModelMode =
-      dualModelMode === 'box' ? 'cart' : dualModelMode === 'cart' ? 'vc' : 'box';
-    setDualModelMode(next);
-    busRef.current?.publish({
-      modelMode: next,
-      lastEvent: { type: 'TOGGLE_MODEL', timestamp: Date.now() },
-    });
-  }, [dualModelMode]);
-
-  const handleDualManualPage = useCallback((page: number) => {
-    setManualPage(page);
-    busRef.current?.publish({
-      manualPage: page,
-      lastEvent: { type: 'PAGE_MANUAL', timestamp: Date.now() },
-    });
-  }, []);
-
-  const handleDualLaunch = useCallback(
-    (gid: string, rid?: string) => {
-      if (dualRole === 'auxiliary') {
-        busRef.current?.publish({
-          selectedGameId: gid,
-          lastEvent: { type: 'LAUNCH_GAME', gameId: gid, releaseId: rid, timestamp: Date.now() },
-        });
-      }
-      launchGame(gid, rid);
-    },
-    [dualRole, launchGame]
-  );
-
-  const handleOpenExternalAux = useCallback(() => {
-    const auxUrl = `${window.location.origin}${window.location.pathname}?screen=auxiliary`;
-    if (window.VitrineAndroidBridge?.openAuxiliaryPresentation) {
-      const opened = window.VitrineAndroidBridge.openAuxiliaryPresentation(auxUrl);
-      if (opened) {
-        setDualRole('primary');
-        showToast('已在 Android 物理副屏开启下屏控制台');
-        return;
-      }
-    }
-    window.open(auxUrl, 'vitrine-aux-screen', 'width=820,height=620');
-    setDualRole('primary');
-    showToast('已打开独立副屏窗口，主屏切换为纯净 3D 上屏');
-  }, [showToast]);
+  useEffect(() => {
+    const onExitDual = () => {
+      autoAttachedRef.current = true;
+      setDualRole('single');
+    };
+    window.addEventListener('vitrine:exit-dual-screen', onExitDual);
+    return () => window.removeEventListener('vitrine:exit-dual-screen', onExitDual);
+  }, [setDualRole]);
 
   const visibleLauncherGames = launcherGames.slice(0, frontendState.global.launcherLimit || 10);
   const lastNavTickRef = useRef<number>(0);
@@ -468,7 +444,6 @@ const VitrineShell: React.FC = () => {
       if (gameMenu) return closeGameMenu();
       if (versionModal) return closeVersionModal();
       if (settingsModal.open) return closeSettings();
-      if (dualRole !== 'single') return exitDualScreen();
       if (getCurrentNavFocus()?.closest('.top-nav')) {
         clearNavFocus();
         return;
@@ -477,6 +452,7 @@ const VitrineShell: React.FC = () => {
       if (route === 'launcher-all' || route === 'library-list' || route === 'library-platforms') {
         return setRoute('launcher');
       }
+      if (dualRole === 'simulated') return exitDualScreen();
     },
     [
       confirmState,
@@ -504,7 +480,7 @@ const VitrineShell: React.FC = () => {
       const scope = getTopNavScope();
       if (
         !scope &&
-        dualRole === 'single' &&
+        dualRole !== 'auxiliary' &&
         route === 'launcher' &&
         launcherTab === 'games' &&
         visibleLauncherGames.length > 0 &&
@@ -533,7 +509,7 @@ const VitrineShell: React.FC = () => {
         if (first) activateNavElement(first, source);
         return;
       }
-      if (dualRole === 'single' && route === 'launcher' && launcherTab === 'games' && selectedGameId) {
+      if (dualRole !== 'auxiliary' && route === 'launcher' && launcherTab === 'games' && selectedGameId) {
         if (selectedGameId === LAUNCHER_ALL_ID) {
           setRoute('launcher-all');
         } else {
@@ -547,24 +523,29 @@ const VitrineShell: React.FC = () => {
   const handleShoulderAction = useCallback(
     (shoulder: 'l1' | 'r1' | 'l2' | 'r2', source: NavSource) => {
       if (dispatchVitrineNav({ kind: 'shoulder', shoulder, source })) return;
-      if (getTopNavScope() || dualRole !== 'single') return;
+      if (getTopNavScope() || dualRole === 'auxiliary') return;
       if (shoulder === 'l1') {
         if (route === 'launcher') {
-          setLauncherTab(launcherTab === 'games' ? 'apps' : 'games');
+          if (dualActive) {
+            triggerDualAppsOpen();
+          } else {
+            setLauncherTab(launcherTab === 'games' ? 'apps' : 'games');
+          }
         } else {
+          setLauncherTab('games');
           setRoute('launcher');
         }
       } else if (shoulder === 'l2') {
         setRoute(route === 'launcher' || route === 'launcher-all' ? 'library-list' : 'launcher');
       }
     },
-    [dualRole, route, launcherTab, setLauncherTab, setRoute]
+    [dualRole, dualActive, route, launcherTab, setLauncherTab, setRoute, triggerDualAppsOpen]
   );
 
   const handleContextualAction = useCallback(
     (kind: 'more' | 'detail' | 'menu' | 'video', source: NavSource) => {
       if (dispatchVitrineNav({ kind, source })) return;
-      if (getTopNavScope() || dualRole !== 'single') return;
+      if (getTopNavScope() || dualRole === 'auxiliary') return;
       if (!selectedGameId || selectedGameId === LAUNCHER_ALL_ID) return;
       if (kind === 'menu') {
         openGameMenu(selectedGameId, 'menu');
@@ -755,15 +736,36 @@ const VitrineShell: React.FC = () => {
     exitDualScreen,
   ]);
 
-  // 全场景 Gamepad API 轮询（4 向十字键 + 左摇杆连发加速 + 右摇杆滚动 + 全功能键映射）
+  // 手柄处理函数通过 ref 取最新值，避免 selectedGameId 等变化导致轮询 effect 重建、重置按住计时。
+  const gamepadActionsRef = useRef({
+    back: handleBackAction,
+    confirm: handleConfirmAction,
+    contextual: handleContextualAction,
+    shoulder: handleShoulderAction,
+    dir: handleDirAction,
+  });
+  useEffect(() => {
+    gamepadActionsRef.current = {
+      back: handleBackAction,
+      confirm: handleConfirmAction,
+      contextual: handleContextualAction,
+      shoulder: handleShoulderAction,
+      dir: handleDirAction,
+    };
+  });
+
+  // 全场景 Gamepad API 轮询（4 向十字键 + 左摇杆连发控制 + 右摇杆滚动 + 全功能键映射）
   useEffect(() => {
     let holdDir: NavDir | null = null;
     let holdStartAt = 0;
     let lastRepeatAt = 0;
+    let stickXActive = false;
+    let stickYActive = false;
     let raf = 0;
 
     const poll = () => {
       if (!isEmulatorPlaying) {
+        const actions = gamepadActionsRef.current;
         const pads = navigator.getGamepads ? navigator.getGamepads() : [];
         const pad = Array.from(pads || []).find((p): p is Gamepad => Boolean(p && p.connected));
         if (pad) {
@@ -778,10 +780,17 @@ const VitrineShell: React.FC = () => {
           const rStickX = pad.axes?.[2] ?? 0;
           const rStickY = pad.axes?.[3] ?? 0;
 
-          const dirUp = pressed[12] || axisY < -0.55 || hatY < -0.55;
-          const dirDown = pressed[13] || axisY > 0.55 || hatY > 0.55;
-          const dirLeft = pressed[14] || axisX < -0.55 || hatX < -0.55;
-          const dirRight = pressed[15] || axisX > 0.55 || hatX > 0.55;
+          stickXActive =
+            Math.abs(axisX) >
+            (stickXActive ? GAMEPAD_STICK_RELEASE_THRESHOLD : GAMEPAD_STICK_ENTER_THRESHOLD);
+          stickYActive =
+            Math.abs(axisY) >
+            (stickYActive ? GAMEPAD_STICK_RELEASE_THRESHOLD : GAMEPAD_STICK_ENTER_THRESHOLD);
+
+          const dirUp = pressed[12] || (stickYActive && axisY < 0) || hatY < -0.55;
+          const dirDown = pressed[13] || (stickYActive && axisY > 0) || hatY > 0.55;
+          const dirLeft = pressed[14] || (stickXActive && axisX < 0) || hatX < -0.55;
+          const dirRight = pressed[15] || (stickXActive && axisX > 0) || hatX > 0.55;
 
           let curDir: NavDir | null = null;
           if (dirUp && !dirDown) curDir = 'up';
@@ -790,37 +799,40 @@ const VitrineShell: React.FC = () => {
           else if (dirRight && !dirLeft) curDir = 'right';
 
           if (edge(1)) {
-            handleBackAction('gamepad');
+            actions.back('gamepad');
           } else if (edge(0)) {
-            handleConfirmAction('gamepad');
+            actions.confirm('gamepad');
           } else if (edge(2)) {
-            handleContextualAction('more', 'gamepad');
+            actions.contextual('more', 'gamepad');
           } else if (edge(3)) {
-            handleContextualAction('detail', 'gamepad');
+            actions.contextual('detail', 'gamepad');
           } else if (edge(4)) {
-            handleShoulderAction('l1', 'gamepad');
+            actions.shoulder('l1', 'gamepad');
           } else if (edge(5)) {
-            handleShoulderAction('r1', 'gamepad');
+            actions.shoulder('r1', 'gamepad');
           } else if (edge(6)) {
-            handleShoulderAction('l2', 'gamepad');
+            actions.shoulder('l2', 'gamepad');
           } else if (edge(7)) {
-            handleShoulderAction('r2', 'gamepad');
+            actions.shoulder('r2', 'gamepad');
           } else if (edge(8) && !confirmState) {
             setSearchOpen((v) => !v);
           } else if (edge(9)) {
-            handleContextualAction('menu', 'gamepad');
+            actions.contextual('menu', 'gamepad');
           } else if (edge(11)) {
-            handleContextualAction('video', 'gamepad');
+            actions.contextual('video', 'gamepad');
           } else if (curDir) {
             const now = performance.now();
             if (curDir !== holdDir) {
               holdDir = curDir;
               holdStartAt = now;
               lastRepeatAt = now;
-              handleDirAction(curDir, 'gamepad');
-            } else if (now - holdStartAt >= 210 && now - lastRepeatAt >= 90) {
+              actions.dir(curDir, 'gamepad');
+            } else if (
+              now - holdStartAt >= GAMEPAD_HOLD_DELAY_MS &&
+              now - lastRepeatAt >= GAMEPAD_REPEAT_INTERVAL_MS
+            ) {
               lastRepeatAt = now;
-              handleDirAction(curDir, 'gamepad');
+              actions.dir(curDir, 'gamepad');
             }
           } else {
             holdDir = null;
@@ -828,6 +840,10 @@ const VitrineShell: React.FC = () => {
 
           scrollActiveContainerWithStick(rStickX, rStickY);
           gamepadButtonsRef.current = pressed;
+        } else {
+          holdDir = null;
+          stickXActive = false;
+          stickYActive = false;
         }
       }
       raf = requestAnimationFrame(poll);
@@ -838,11 +854,6 @@ const VitrineShell: React.FC = () => {
   }, [
     isEmulatorPlaying,
     confirmState,
-    handleBackAction,
-    handleConfirmAction,
-    handleContextualAction,
-    handleShoulderAction,
-    handleDirAction,
   ]);
 
   const preset = frontendState.theme || 'ps5-3d';
@@ -876,30 +887,129 @@ const VitrineShell: React.FC = () => {
     : '';
   const blurBackdrop = Boolean(backdropUrl) && (isDetail || showBgVideo);
 
-  // 如果是双屏模式（simulated / primary / auxiliary），直接呈现双屏职责视图
-  if (dualRole !== 'single' && activeGame) {
+  const liveSnapshotGameRaw = isLauncherGames
+    ? launcherFocusedGame || activeGame
+    : activeGame;
+  const liveSnapshotGame = useMemo(
+    () => (liveSnapshotGameRaw ? getMergedGameDisplay(liveSnapshotGameRaw) : undefined),
+    [liveSnapshotGameRaw, getMergedGameDisplay]
+  );
+  const liveDualSnapshot = useMemo<DualScreenStateSnapshot>(
+    () => ({
+      route,
+      launcherTab,
+      selectedPlatformId,
+      selectedGameId: effectiveSelectedId || liveSnapshotGame?.id || '',
+      focusedGame: liveSnapshotGame,
+      focusedGameConfig: liveSnapshotGame ? getGameConfig(liveSnapshotGame.id) : undefined,
+      apps: frontendState.apps,
+      dualAppsOpenNonce,
+      backendOnline,
+    }),
+    [
+      route,
+      launcherTab,
+      selectedPlatformId,
+      effectiveSelectedId,
+      liveSnapshotGame,
+      getGameConfig,
+      frontendState.apps,
+      dualAppsOpenNonce,
+      backendOnline,
+    ]
+  );
+
+  const executeDualCommand = useCallback(
+    (cmd: DualScreenCommand) => {
+      switch (cmd.type) {
+        case 'SELECT_GAME':
+          setSelectedGameId(cmd.gameId);
+          break;
+        case 'LAUNCH_GAME':
+          void launchGame(cmd.gameId, cmd.releaseId);
+          break;
+        case 'SELECT_RELEASE':
+          selectGameRelease(cmd.gameId, cmd.releaseId, false);
+          break;
+        case 'TOGGLE_IN_LAUNCHER': {
+          const inL = Boolean(getGameConfig(cmd.gameId).inLauncher);
+          updateGameConfig(cmd.gameId, {
+            inLauncher: !inL,
+            lastTouchAt: new Date().toISOString().replace('T', ' ').slice(0, 19),
+          });
+          break;
+        }
+        case 'OPEN_GAME_MENU':
+          openGameMenu(cmd.gameId, cmd.tab || 'menu');
+          break;
+        case 'OPEN_GAME_DETAIL':
+          openGameDetail(cmd.gameId, route);
+          break;
+        case 'LAUNCH_APP':
+          launchApp(cmd.app);
+          break;
+        case 'ADD_APP':
+          addAppTile(cmd.app);
+          break;
+        case 'REMOVE_APP':
+          removeAppTile(cmd.appId);
+          break;
+        case 'REQUEST_SNAPSHOT':
+          busRef.current?.publishSnapshot(liveDualSnapshot);
+          break;
+      }
+    },
+    [
+      setSelectedGameId,
+      launchGame,
+      selectGameRelease,
+      getGameConfig,
+      updateGameConfig,
+      openGameMenu,
+      openGameDetail,
+      route,
+      launchApp,
+      addAppTile,
+      removeAppTile,
+      liveDualSnapshot,
+    ]
+  );
+
+  executeDualCommandRef.current = executeDualCommand;
+  publishLiveSnapshotRef.current = () => {
+    if (dualRole === 'primary') {
+      busRef.current?.publishSnapshot(liveDualSnapshot);
+    }
+  };
+
+  // 双屏模式下主屏/虚拟上屏预拉取焦点作品详情，确保下屏元数据与图片列表完整
+  useEffect(() => {
+    if (loading || !dualActive || dualRole === 'auxiliary') return;
+    const gid = liveSnapshotGame?.id;
+    if (!gid || !backendOnline) return;
+    if (detailPrefetchedRef.current === gid) return;
+    detailPrefetchedRef.current = gid;
+    void loadGameDetail(gid);
+  }, [loading, dualActive, dualRole, backendOnline, liveSnapshotGame?.id, loadGameDetail]);
+
+  // 物理双屏主屏向副屏实时广播状态快照
+  useEffect(() => {
+    if (dualRole !== 'primary') return;
+    busRef.current?.publishSnapshot(liveDualSnapshot);
+  }, [dualRole, liveDualSnapshot]);
+
+  // RP Duo 物理副屏 (?screen=auxiliary) 专用下屏视图
+  if (dualRole === 'auxiliary') {
     return (
-      <div className="vitrine-shell">
-        <DualScreenView
-          mode={dualRole}
-          game={activeGame}
-          modelMode={dualModelMode}
-          manualPage={manualPage}
-          onSelectGame={handleDualSelectGame}
-          onToggleModelMode={handleDualToggleModel}
-          onChangeManualPage={handleDualManualPage}
-          onTriggerLaunch={handleDualLaunch}
+      <div className="vitrine-shell is-aux-screen">
+        <DualAuxShell
+          role="auxiliary"
+          snapshot={auxSnapshot || liveDualSnapshot}
+          onCommand={(cmd) => busRef.current?.sendCommand(cmd)}
           onExitDual={exitDualScreen}
-          onOpenExternalAux={handleOpenExternalAux}
         />
-        <VersionModal />
-        <GameMenuModal />
-        <SettingsModal />
-        <LaunchOverlay />
-        <ConfirmModal />
-        <TaskTray />
         {toastText && (
-          <div style={{ position: 'fixed', top: 18, left: '50%', transform: 'translateX(-50%)', zIndex: 130, padding: '8px 18px', borderRadius: 999, background: '#131720', border: '1px solid rgba(255,255,255,0.22)', color: '#f8fafc', fontSize: 12.5, fontWeight: 600 }}>
+          <div style={{ position: 'fixed', top: 14, left: '50%', transform: 'translateX(-50%)', zIndex: 130, padding: '7px 16px', borderRadius: 999, background: '#131720', border: '1px solid rgba(255,255,255,0.22)', color: '#f8fafc', fontSize: 12, fontWeight: 600 }}>
             {toastText}
           </div>
         )}
@@ -907,8 +1017,8 @@ const VitrineShell: React.FC = () => {
     );
   }
 
-  return (
-    <div className="vitrine-shell">
+  const upperShellJsx = (
+    <div className={`vitrine-shell ${dualRole === 'simulated' ? 'is-sim-upper' : ''}`}>
       {preset === 'ps4' && !showBgVideo ? (
         <PS4WavesBackground />
       ) : preset !== 'ns' || blurBackdrop ? (
@@ -950,13 +1060,17 @@ const VitrineShell: React.FC = () => {
             <button
               type="button"
               role="tab"
-              aria-selected={isLauncher && launcherTab === 'apps'}
-              className={`nav-tab ${isLauncher && launcherTab === 'apps' ? 'is-active' : ''}`}
+              aria-selected={!dualActive && isLauncher && launcherTab === 'apps'}
+              className={`nav-tab ${!dualActive && isLauncher && launcherTab === 'apps' ? 'is-active' : ''}`}
               onClick={() => {
-                setRoute('launcher');
-                setLauncherTab('apps');
+                if (dualActive) {
+                  triggerDualAppsOpen();
+                } else {
+                  setRoute('launcher');
+                  setLauncherTab('apps');
+                }
               }}
-              title={inputModality === 'gamepad' ? '应用 (L1 切换游戏/应用)' : '应用 (快捷键 1)'}
+              title={dualActive ? '在下屏展开应用页 (L1)' : inputModality === 'gamepad' ? '应用 (L1 切换游戏/应用)' : '应用 (快捷键 1)'}
             >
               应用
             </button>
@@ -1139,6 +1253,32 @@ const VitrineShell: React.FC = () => {
       )}
     </div>
   );
+
+  if (dualRole === 'simulated') {
+    return (
+      <div className="rpduo-sim-shell">
+        <div className="rpduo-sim-top">
+          {upperShellJsx}
+        </div>
+        <div className="rpduo-sim-hinge" aria-hidden="true">
+          <span className="rpduo-sim-hinge-pill" />
+          <span className="rpduo-sim-hinge-label">RP Duo · 16:9 上屏 / 4:3 下屏 (F10 退出)</span>
+        </div>
+        <div className="rpduo-sim-bottom">
+          <div className="rpduo-sim-aux-frame">
+            <DualAuxShell
+              role="simulated"
+              snapshot={liveDualSnapshot}
+              onCommand={executeDualCommand}
+              onExitDual={exitDualScreen}
+            />
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  return upperShellJsx;
 };
 
 export const App: React.FC = () => (

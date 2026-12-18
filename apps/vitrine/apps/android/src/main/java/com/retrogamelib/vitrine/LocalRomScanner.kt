@@ -1,4 +1,4 @@
-package com.vitrine.dualscreen
+package com.retrogamelib.vitrine
 
 import android.net.Uri
 import android.os.Environment

@@ -14,6 +14,7 @@ import { useVitrine, SettingsTab } from '../store/VitrineContext';
 import { sound } from '../utils/audioEngine';
 import { clearAllCachedRoms, getCacheBackendKind, listCachedRoms } from '../utils/opfsCache';
 import { type VitrineNavEventDetail, focusFirstInScope } from '../utils/spatialNav';
+import { isAndroidNativeHost } from '../utils/dualScreenBridge';
 import { CardBundleModal } from './CardBundleModal';
 import { Icons } from './Icons';
 
@@ -53,6 +54,7 @@ export const SettingsModal: React.FC = () => {
   const [probeMsg, setProbeMsg] = useState('');
   const [ssStatusMsg, setSsStatusMsg] = useState('');
   const [cardImportOpen, setCardImportOpen] = useState(false);
+  const androidHost = isAndroidNativeHost();
 
   const cachedList = listCachedRoms();
   const cachedTotalBytes = cachedList.reduce((acc, c) => acc + c.sizeBytes, 0);
@@ -101,9 +103,11 @@ export const SettingsModal: React.FC = () => {
   });
 
   const handleTestConnection = async () => {
-    setApiBase(apiBaseInput);
-    setAdminUrl(adminUrlInput);
-    setLegacyToken(apiTokenInput);
+    if (!androidHost) {
+      setApiBase(apiBaseInput);
+      setAdminUrl(adminUrlInput);
+      setLegacyToken(apiTokenInput);
+    }
     setProbeMsg('正在探测 /api/v2/health ...');
     try {
       const h = await vitrineClient.getHealth();
@@ -211,12 +215,13 @@ export const SettingsModal: React.FC = () => {
 
               <div className="form-grid-2">
                 <label>
-                  服务端地址（留空默认同源代理）
+                  {androidHost ? '服务端地址（由 App 设置管理）' : '服务端地址（留空默认同源代理）'}
                   <input
                     className="input-field"
                     value={apiBaseInput}
                     onChange={(e) => setApiBaseInput(e.target.value)}
-                    placeholder="留空 = 自动代理"
+                    placeholder={androidHost ? '请在 App 设置中配置' : '留空 = 自动代理'}
+                    disabled={androidHost}
                   />
                 </label>
                 <label>
@@ -244,6 +249,14 @@ export const SettingsModal: React.FC = () => {
                 <button className="btn-primary btn-sm" onClick={handleTestConnection}>
                   保存并测试连接
                 </button>
+                {androidHost && (
+                  <button
+                    className="btn-secondary btn-sm"
+                    onClick={() => window.VitrineAndroidBridge?.openServerSettings?.()}
+                  >
+                    打开 App 服务端设置
+                  </button>
+                )}
                 <button className="btn-secondary btn-sm" onClick={() => refreshAll(false)}>
                   <Icons.Refresh size={13} />
                   <span>刷新目录</span>
@@ -315,7 +328,8 @@ export const SettingsModal: React.FC = () => {
                 </button>
               </div>
 
-              <details className="info-banner-muted">
+              {!androidHost && (
+                <details className="info-banner-muted">
                 <summary style={{ cursor: 'pointer', fontWeight: 600, color: 'var(--text)' }}>
                   端口映射与离线说明
                 </summary>
@@ -323,7 +337,8 @@ export const SettingsModal: React.FC = () => {
                   <div>• 同源单端口模式：服务端地址留空，所有 API、封面与 ROM 请求自动代理至服务端。</div>
                   <div>• 独立直连模式：如需指定远端地址（如 http://127.0.0.1:18780），填入上方服务端地址并测试连接即可。</div>
                 </div>
-              </details>
+                </details>
+              )}
             </>
           )}
 

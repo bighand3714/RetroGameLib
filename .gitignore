@@ -66,7 +66,7 @@ docs/specs/fc-cart-back/examples/generated/*.png
 .gradle/
 local.properties
 *.apk
-apps/vitrine/apps/android-dualscreen/src/main/assets/vitrine/
+apps/vitrine/apps/android/src/main/assets/vitrine/
 
 # 服务端本地数据中心（保留目录骨架、README 与 .env.example，忽略运行时资产/凭据/存档）
 data/RetroGameLib/raw/*

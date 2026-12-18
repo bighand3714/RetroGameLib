@@ -37,6 +37,14 @@ function cacheStatus(status: AuthStatusPayload): void {
   }
 }
 
+function isAuxiliaryScreen(): boolean {
+  try {
+    return new URLSearchParams(window.location.search).get('screen') === 'auxiliary';
+  } catch {
+    return false;
+  }
+}
+
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [mode, setMode] = useState<AuthMode>('loading');
   const [status, setStatus] = useState<AuthStatusPayload | null>(null);
@@ -58,10 +66,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setAuthError('');
       if (next.accounts_initialized) {
         const currentId = getActiveProfileId();
-        setProfiles(loadProfiles());
+        const loadedProfiles = loadProfiles();
+        setProfiles(loadedProfiles);
         setActiveId(currentId);
-        // 每次启动都展示一次档案选择（类似客厅主机的用户选择），不自动以旧档案进入。
-        setHasEntered(false);
+        // 主屏每次启动展示档案选择；副屏跟随主屏，直接使用已选中的本机档案。
+        const auxiliaryReady =
+          isAuxiliaryScreen() &&
+          loadedProfiles.some((profile) => profile.id === currentId && !profile.requiresLogin);
+        setHasEntered(auxiliaryReady);
         setSwitcherOpen(false);
         setMode('accounts');
       } else {
@@ -75,16 +87,32 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (cached?.accounts_initialized) {
         // 曾确认是账户模式但暂时连不上：仍展示缓存档案，进入后可走离线本地数据。
         setStatus(cached);
-        setProfiles(loadProfiles());
-        setActiveId(getActiveProfileId());
-        setHasEntered(false);
+        const loadedProfiles = loadProfiles();
+        const currentId = getActiveProfileId();
+        setProfiles(loadedProfiles);
+        setActiveId(currentId);
+        const auxiliaryReady =
+          isAuxiliaryScreen() &&
+          loadedProfiles.some((profile) => profile.id === currentId && !profile.requiresLogin);
+        setHasEntered(auxiliaryReady);
         setSwitcherOpen(false);
         setMode('accounts');
         setAuthError('暂时无法连接服务端。可先用本机缓存档案进入离线模式，联网后需重新确认登录。');
       } else {
-        // 旧服务端没有账户接口时保持兼容模式；其他网络失败也允许本地离线运行。
-        setMode('legacy');
-        setHasEntered(true);
+        if (window.VitrineAndroidBridge) {
+          // Android 掌机端始终连服务端账号服务：连接失败时停在登录门禁并提示，不切到本机独立模式
+          setStatus(null);
+          setProfiles(loadProfiles());
+          setActiveId(getActiveProfileId());
+          setHasEntered(false);
+          setSwitcherOpen(false);
+          setMode('accounts');
+          setAuthError('无法连接服务端账号服务。请检查网络连接，并在右下角 App 设置中确认服务端地址。');
+        } else {
+          // 旧服务端没有账户接口时保持兼容模式；其他网络失败也允许本地离线运行。
+          setMode('legacy');
+          setHasEntered(true);
+        }
       }
     }
   }, []);

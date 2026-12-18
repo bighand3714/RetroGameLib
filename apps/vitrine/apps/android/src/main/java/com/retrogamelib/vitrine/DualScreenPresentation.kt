@@ -1,4 +1,4 @@
-package com.vitrine.dualscreen
+package com.retrogamelib.vitrine
 
 import android.annotation.SuppressLint
 import android.app.Presentation

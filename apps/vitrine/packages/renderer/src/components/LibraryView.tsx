@@ -1,4 +1,4 @@
-import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { LibraryGameItem, LibraryGridDensity } from '@vitrine/core';
 import { vitrineClient } from '../api/vitrineClient';
 import { useVitrine } from '../store/VitrineContext';
@@ -54,6 +54,7 @@ function getDensityTarget(density: LibraryGridDensity): { targetW: number; gap: 
 export const LibraryView: React.FC = () => {
   const {
     backendOnline,
+    dualActive,
     platforms,
     games,
     frontendState,
@@ -110,8 +111,26 @@ export const LibraryView: React.FC = () => {
   const alphaBarListRef = useRef<HTMLDivElement>(null);
   const alphaBarGridRef = useRef<HTMLDivElement>(null);
 
-  const viewMode = frontendState.global.libraryViewMode || 'list';
+  const [dualViewOverride, setDualViewOverride] = useState<'grid' | 'list' | null>(() =>
+    dualActive ? 'grid' : null
+  );
+  useEffect(() => {
+    setDualViewOverride(dualActive ? 'grid' : null);
+  }, [dualActive]);
+  const viewMode = dualActive
+    ? dualViewOverride || 'grid'
+    : frontendState.global.libraryViewMode || 'list';
   const gridDensity: LibraryGridDensity = frontendState.global.libraryGridDensity || 'medium';
+  const setLibraryViewMode = useCallback(
+    (nextMode: 'list' | 'grid') => {
+      if (dualActive) {
+        setDualViewOverride(nextMode);
+      } else {
+        updateGlobalSettings({ libraryViewMode: nextMode });
+      }
+    },
+    [dualActive, updateGlobalSettings]
+  );
 
   const visiblePlatforms = useMemo(() => {
     return showEmptyPlatforms ? platforms : platforms.filter((p) => p.count > 0);
@@ -347,7 +366,7 @@ export const LibraryView: React.FC = () => {
         ev.preventDefault();
         sound.playSelect();
         clearNavFocus();
-        updateGlobalSettings({ libraryViewMode: viewMode === 'list' ? 'grid' : 'list' });
+        setLibraryViewMode(viewMode === 'list' ? 'grid' : 'list');
         return;
       }
 
@@ -593,7 +612,7 @@ export const LibraryView: React.FC = () => {
     activePlatformId,
     setSelectedPlatformId,
     viewMode,
-    updateGlobalSettings,
+    setLibraryViewMode,
     previewGame,
     platformGames,
     selectedGameId,
@@ -752,7 +771,7 @@ export const LibraryView: React.FC = () => {
               role="tab"
               aria-selected={viewMode === 'list'}
               className={`lib-mode-btn ${viewMode === 'list' ? 'is-active' : ''}`}
-              onClick={() => updateGlobalSettings({ libraryViewMode: 'list' })}
+              onClick={() => setLibraryViewMode('list')}
             >
               <Icons.List size={13} />
               <span>列表</span>
@@ -762,7 +781,7 @@ export const LibraryView: React.FC = () => {
               role="tab"
               aria-selected={viewMode === 'grid'}
               className={`lib-mode-btn ${viewMode === 'grid' ? 'is-active' : ''}`}
-              onClick={() => updateGlobalSettings({ libraryViewMode: 'grid' })}
+              onClick={() => setLibraryViewMode('grid')}
             >
               <Icons.Grid size={13} />
               <span>图块</span>
@@ -1051,7 +1070,9 @@ export const LibraryView: React.FC = () => {
                           clearNavFocus();
                           setActiveLetter(lt);
                           setSelectedGameId(g.id);
-                          openGameDetail(g.id, 'library-list');
+                          if (!dualActive || focused) {
+                            openGameDetail(g.id, 'library-list');
+                          }
                         }}
                       >
                         <div className="lib-grid-cover" style={{ aspectRatio: String(ratio) }}>

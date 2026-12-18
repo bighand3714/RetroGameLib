@@ -8,11 +8,33 @@
     <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
     <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
 
+    <!-- Android 11+ package visibility: external emulator discovery -->
+    <queries>
+        <package android:name="com.retroarch.aarch64" />
+        <package android:name="com.retroarch.ra32" />
+        <package android:name="com.retroarch" />
+        <package android:name="org.ppsspp.ppsspp" />
+        <package android:name="org.ppsspp.ppssppgold" />
+        <package android:name="me.magnum.melondualds" />
+        <package android:name="me.magnum.melondualds.playstore" />
+        <package android:name="me.magnum.melondualds.nightly" />
+        <package android:name="me.magnum.melonds" />
+        <package android:name="me.magnum.melonds.nightly" />
+        <package android:name="org.azahar_emu.azahar" />
+        <package android:name="io.github.rfandango.azahar" />
+        <package android:name="io.github.lime3ds.android" />
+        <package android:name="io.github.azaharplus.android" />
+        <package android:name="org.dolphinemu.dolphinemu" />
+        <package android:name="org.mupen64plusae.v3.fzurita" />
+        <package android:name="com.github.stenzek.duckstation" />
+        <package android:name="xyz.aethersx2.android" />
+    </queries>
+
     <application
         android:allowBackup="true"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"
-        android:label="VITRINE 双屏"
+        android:label="VITRINE"
         android:supportsRtl="true"
         android:usesCleartextTraffic="true">
 
@@ -34,7 +56,7 @@
             android:name=".HomeLauncherAlias"
             android:enabled="false"
             android:exported="true"
-            android:label="VITRINE 双屏桌面"
+            android:label="VITRINE 桌面"
             android:targetActivity=".MainActivity">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -52,5 +74,11 @@
                 <action android:name="android.intent.action.LOCKED_BOOT_COMPLETED" />
             </intent-filter>
         </receiver>
+
+        <provider
+            android:name=".RomContentProvider"
+            android:authorities="${applicationId}.roms"
+            android:exported="false"
+            android:grantUriPermissions="true" />
     </application>
 </manifest>
