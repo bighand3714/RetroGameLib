@@ -1395,7 +1395,7 @@ button:disabled {
   min-height: 0;
   display: flex;
   flex-direction: column;
-  padding: 6px 8px 12px;
+  padding: 6px 8px 0;
   gap: 12px;
   animation: tabContentEnter 0.2s cubic-bezier(0.22, 1, 0.36, 1);
 }
@@ -1450,6 +1450,10 @@ button:disabled {
   text-overflow: ellipsis;
   white-space: nowrap;
   text-align: left;
+}
+
+.lib-plat-dropdown-short {
+  display: none;
 }
 
 .lib-plat-dropdown-btn:hover,
@@ -2036,7 +2040,7 @@ button:disabled {
   flex: 1;
   min-height: 0;
   display: flex;
-  gap: 4px;
+  gap: 8px;
 }
 
 .library-grid-body .artbook-alpha-bar {
@@ -2453,7 +2457,11 @@ button:disabled {
 
 /* ---------------- 底部极简提示条 ---------------- */
 .bottom-legend {
-  position: relative;
+  /* 浮在 main-viewport 最底部：让封面/内容真正延伸到页面底边，渐变阴影才叠得到内容 */
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
   z-index: 20;
   height: calc(22px + env(safe-area-inset-bottom, 0px));
   flex: 0 0 auto;

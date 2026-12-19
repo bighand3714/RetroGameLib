@@ -197,7 +197,15 @@ export const LauncherView: React.FC = () => {
       if (useLayeredDetail) {
         // 矮屏（960×540 / 960×470、F10 模拟上屏等）下收紧三阶轨道留白；
         // 桌面舞台 (stageH > 520) 的数值保持原样，确保 1080p 零回归。
-        const measuredStageH = stageRef.current?.clientHeight || vh - 96;
+        const rawStageH = stageRef.current?.clientHeight || vh - 96;
+        // 底部提示条已改为绝对定位浮层、不再占 main-viewport 高度；启动页舞台仍按扣除提示条后的
+        // 可用高度排版，避免队列方块压到渐隐区下方的提示文字上。（矮屏提示条被隐藏时高度为 0）
+        const legendEl = document.querySelector<HTMLElement>('.vitrine-shell > .bottom-legend');
+        const legendH =
+          legendEl && getComputedStyle(legendEl).display !== 'none'
+            ? legendEl.getBoundingClientRect().height
+            : 0;
+        const measuredStageH = Math.max(0, rawStageH - legendH);
         const isCompactStage = measuredStageH <= 520;
         const stageH = Math.max(isCompactStage ? 240 : 360, measuredStageH);
         const titleReserve = eff?.showText ? 24 : 0;

@@ -802,10 +802,28 @@ export const LibraryView: React.FC = () => {
               type="button"
               className={`lib-plat-dropdown-btn ${platformDropdownOpen ? 'is-open' : ''}`}
               onClick={() => setPlatformDropdownOpen((v) => !v)}
-              title="选择游戏平台"
+              title={`选择游戏平台（当前：${currentPlatform?.name || activePlatformId}）`}
               aria-expanded={platformDropdownOpen}
             >
-              <span>{currentPlatform?.name || activePlatformId}</span>
+              <span className="lib-plat-dropdown-name">
+                {currentPlatform?.name || activePlatformId}
+              </span>
+              <span
+                className="lib-plat-dropdown-short"
+                style={
+                  {
+                    '--plat-name-scale': String(
+                      1 /
+                        Math.max(
+                          1,
+                          (currentPlatform?.short || currentPlatform?.name || activePlatformId || '').length
+                        )
+                    ),
+                  } as React.CSSProperties
+                }
+              >
+                {currentPlatform?.short || currentPlatform?.name || activePlatformId}
+              </span>
               <span className="lib-plat-dropdown-count" style={{ color: 'var(--text-muted)', fontWeight: 600 }}>
                 ({platformGames.length})
               </span>

@@ -28,6 +28,8 @@
     --ui-stage-pad-x: 20px;
     --ui-topnav-h: 44px;
     --ui-modal-pad: 10px;
+    --lib-gba-btn-w: 48px;
+    --lib-plat-fit: 62px;
   }
 
   /* ---------- 壳层：顶栏 / 底栏 ---------- */
@@ -262,7 +264,7 @@
 
   /* ---------- 游戏库 ---------- */
   .library-shell {
-    padding: 4px var(--ui-pad-x) 8px;
+    padding: 4px 8px 0;
     gap: 8px;
   }
   .library-topbar {
@@ -948,6 +950,10 @@
    只做点状收敛，不改顶栏/底栏结构与 200% 档的紧凑规则。
    ========================================================================== */
 @media (min-width: 1025px) and (max-width: 1400px) and (max-height: 800px) {
+  :root {
+    --lib-gba-btn-w: 53px;
+    --lib-plat-fit: 72px;
+  }
   /* 全部启动项：150% 下字体不再跟着整体放大太多 */
   .launcher-all-body {
     padding: 8px 10px 10px;
@@ -970,15 +976,14 @@
 
   /* 游戏库：压缩左右大边距 / 字母栏宽度，把空间还给内容 */
   .library-shell {
-    padding: 6px 0 10px 0;
+    padding: 6px 8px 0 8px;
     gap: 8px;
   }
   .library-topbar {
     gap: 8px;
-    padding: 0 4px;
   }
   .library-grid-body {
-    gap: 0;
+    gap: 8px;
   }
   .artbook-alpha-bar {
     width: 18px;
@@ -1030,6 +1035,13 @@
   }
   .lib-filter-select {
     display: inline-block;
+    width: 56px;
+    padding: 4px 2px;
+    text-align: center;
+    text-align-last: center;
+    appearance: none;
+    -webkit-appearance: none;
+    background-image: none;
   }
   .lib-mode-btn {
     padding: 5px 8px;
@@ -1043,6 +1055,31 @@
     height: 15px;
   }
   .lib-plat-dropdown-count {
+    display: none;
+  }
+  .lib-plat-dropdown-btn {
+    width: var(--lib-gba-btn-w, 53px);
+    max-width: var(--lib-gba-btn-w, 53px);
+    padding-left: 2px;
+    padding-right: 2px;
+    justify-content: center;
+    gap: 0;
+  }
+  .lib-plat-dropdown-name {
+    display: none;
+  }
+  .lib-plat-dropdown-short {
+    display: inline-block;
+    flex: 0 1 auto;
+    min-width: 0;
+    text-align: center;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: clip;
+    font-size: clamp(8px, calc(var(--lib-plat-fit, 72px) * var(--plat-name-scale, 0.2)), 12px);
+    line-height: 1.1;
+  }
+  .lib-plat-dropdown-btn > svg {
     display: none;
   }
 }
