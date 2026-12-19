@@ -21,17 +21,44 @@ export function resolveTileMetrics(
   innerWidth: number,
   viewportHeight: number
 ): TileMetrics {
-  const focusScale = size === 'large' ? 1.12 : size === 'small' ? 1.38 : 1.24;
-  const preferredShortEdge =
-    size === 'large'
+  // 仅矮屏 + 窄宽同时满足时进入紧凑档；1280×720 及以上桌面返回原公式结果，逐像素不变。
+  const isCompactViewport = viewportHeight <= 600 && innerWidth <= 1160;
+  const focusScale = isCompactViewport
+    ? size === 'large'
+      ? 1.1
+      : size === 'small'
+        ? 1.28
+        : 1.18
+    : size === 'large'
+      ? 1.12
+      : size === 'small'
+        ? 1.38
+        : 1.24;
+  const preferredShortEdge = isCompactViewport
+    ? size === 'large'
+      ? Math.min(140, Math.max(96, Math.round(viewportHeight * 0.2)))
+      : size === 'small'
+        ? Math.min(70, Math.max(46, Math.round(viewportHeight * 0.09)))
+        : Math.min(104, Math.max(72, Math.round(viewportHeight * 0.155)))
+    : size === 'large'
       ? Math.min(260, Math.max(120, Math.round(viewportHeight * 0.25)))
       : size === 'small'
         ? Math.min(92, Math.max(54, Math.round(viewportHeight * 0.095)))
         : Math.min(164, Math.max(92, Math.round(viewportHeight * 0.165)));
-  const gap = size === 'small' ? 10 : size === 'large' ? 18 : 14;
+  const gap = isCompactViewport
+    ? size === 'small'
+      ? 8
+      : size === 'large'
+        ? 12
+        : 10
+    : size === 'small'
+      ? 10
+      : size === 'large'
+        ? 18
+        : 14;
   const columns = Math.max(3, Math.round((innerWidth + gap) / (preferredShortEdge + gap)));
   const shortEdge = Math.max(
-    52,
+    isCompactViewport ? 44 : 52,
     Math.floor((innerWidth - (columns - 1) * gap) / (columns + (focusScale - 1)))
   );
   return { shortEdge, gap, focusScale, columns };

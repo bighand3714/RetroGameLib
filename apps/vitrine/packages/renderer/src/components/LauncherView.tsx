@@ -195,18 +195,28 @@ export const LauncherView: React.FC = () => {
       const extra = isMini ? 0 : Number((((scale - 1) * fittedTileW) / 2).toFixed(2));
 
       if (useLayeredDetail) {
-        const stageH = Math.max(360, stageRef.current?.clientHeight || vh - 96);
+        // 矮屏（960×540 / 960×470、F10 模拟上屏等）下收紧三阶轨道留白；
+        // 桌面舞台 (stageH > 520) 的数值保持原样，确保 1080p 零回归。
+        const measuredStageH = stageRef.current?.clientHeight || vh - 96;
+        const isCompactStage = measuredStageH <= 520;
+        const stageH = Math.max(isCompactStage ? 240 : 360, measuredStageH);
         const titleReserve = eff?.showText ? 24 : 0;
         // 以封面区 .c-tile-art 底部与未选中封面底边严格齐平为基准计算向上突出偏移
         const nextFocusedTileYOffset = -Number(((rawScale - 1) * rawFittedTileW).toFixed(2));
-        const tier0TopPad = Math.max(58, Math.ceil(-nextFocusedTileYOffset) + 18);
+        const tier0TopPad = isCompactStage
+          ? Math.max(28, Math.ceil(-nextFocusedTileYOffset) + 10)
+          : Math.max(58, Math.ceil(-nextFocusedTileYOffset) + 18);
         const tier0StripH = tier0TopPad + rawFittedTileW + titleReserve + 16;
-        const tier1TopPad = 12;
+        const tier1TopPad = isCompactStage ? 8 : 12;
         const tier1IconEnd = tier1TopPad + rawFittedTileW;
-        const tier1BottomPad = Math.max(56, Math.ceil((rawScale - 1) * rawFittedTileW) + 38);
+        const tier1BottomPad = isCompactStage
+          ? Math.max(28, Math.ceil((rawScale - 1) * rawFittedTileW) + 20)
+          : Math.max(56, Math.ceil((rawScale - 1) * rawFittedTileW) + 38);
         const nextBottomY = Math.max(0, stageH - tier0StripH - 4);
-        const nextHeroPadBottom = Math.ceil(rawFittedTileW * rawScale + titleReserve) + 46;
-        const nextDetailPadTop = tier1TopPad + Math.ceil(rawFittedTileW * rawScale) + 28;
+        const nextHeroPadBottom =
+          Math.ceil(rawFittedTileW * rawScale + titleReserve) + (isCompactStage ? 24 : 46);
+        const nextDetailPadTop =
+          tier1TopPad + Math.ceil(rawFittedTileW * rawScale) + (isCompactStage ? 16 : 28);
         queueWrapRef.current?.style.setProperty('--tier0-top-pad', `${tier0TopPad}px`);
         queueWrapRef.current?.style.setProperty('--tier1-bottom-pad', `${tier1BottomPad}px`);
         queueWrapRef.current?.style.setProperty('--tier1-icon-end', `${tier1IconEnd}px`);

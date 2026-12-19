@@ -150,7 +150,7 @@ export const ManualModal: React.FC<ManualModalProps> = ({ game, initialPdfUrl, o
       <div
         ref={panelRef}
         className="modal-panel"
-        style={{ maxWidth: 960, height: '88dvh' }}
+        style={{ maxWidth: 'min(960px, calc(100vw - 20px))', height: 'min(88dvh, calc(100dvh - 20px))' }}
         onClick={(e) => e.stopPropagation()}
       >
         <div className="modal-head">

@@ -1083,3 +1083,41 @@ body.theme-obsidian .m-plat-card {
 body.theme-obsidian .m-work-card {
   border-radius: 12px;
 }
+
+/* ==================== RP Duo / 手机横屏（RP Duo 200% 下屏 653×490 等） ==================== */
+@media (min-width: 600px) and (max-width: 1024px) and (orientation: landscape) {
+  :root {
+    --nav-h: 46px;
+  }
+  .m-topbar {
+    height: 42px;
+    padding: 0 10px;
+  }
+  .m-view {
+    padding: 8px 10px 12px;
+  }
+  .m-plat-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .m-plat-card {
+    padding: 8px 10px;
+  }
+  .m-works-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .m-works-grid.list-mode {
+    grid-template-columns: 1fr;
+  }
+  .m-detail-body {
+    padding: 8px 10px;
+    gap: 8px;
+  }
+  .m-filter-strip {
+    gap: 6px;
+  }
+  .m-works-grid .m-work-thumb {
+    aspect-ratio: 16 / 9;
+  }
+}

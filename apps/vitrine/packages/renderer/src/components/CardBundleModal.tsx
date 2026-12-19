@@ -149,7 +149,7 @@ export const CardBundleModal: React.FC<CardBundleModalProps> = ({
               title="移动鼠标查看全息高光 · 点击翻面"
               style={{
                 width: 260,
-                height: 364,
+                height: 'min(364px, 46dvh)',
                 margin: '0 auto',
                 cursor: 'pointer',
                 borderRadius: 18,

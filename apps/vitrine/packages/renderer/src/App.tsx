@@ -1204,7 +1204,7 @@ const VitrineShell: React.FC = () => {
                   未找到匹配的游戏作品
                 </div>
               )}
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 6, maxHeight: 360, overflowY: 'auto' }} className="vitrine-scroll">
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6, maxHeight: 'min(360px, 46dvh)', overflowY: 'auto' }} className="vitrine-scroll">
                 {searchHits.map((hit) => (
                   <button
                     key={hit.id}
