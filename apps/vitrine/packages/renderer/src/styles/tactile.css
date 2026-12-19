@@ -1561,9 +1561,9 @@ button:disabled {
   scrollbar-width: none;
   -ms-overflow-style: none;
   /* 留出焦点框（outline + 阴影）的空间，避免横向滚动容器把光标裁掉 */
-  padding: 7px 2px;
+  padding: 7px 8px;
   margin: -5px 0;
-  scroll-padding-inline: 8px;
+  scroll-padding-inline: 10px;
 }
 .lib-plat-strip::-webkit-scrollbar {
   display: none;
