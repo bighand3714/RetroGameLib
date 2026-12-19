@@ -1,82 +1,66 @@
-# VITRINE · RetroGameLib
+# RetroGameLib
 
-> 把私人复古游戏收藏，放进一座可以走进去的展馆。
+> 自托管复古游戏库：Python 服务端 + VITRINE Web 前端。
 
-VITRINE 是一套可自托管的复古游戏库管理与展示前端：从 ROM 扫描、资料与媒体整理、Miximage 合成，到多端展示、账户隔离和云存档，都放在同一套本地优先的工作流里。
+RetroGameLib 当前由两个 Web 部分组成：
 
-一个 Python 服务端负责数据与计算，Web、Electron 桌面端和 Android 客户端共用同一个展柜前端。默认连接局域网里的服务端，也可以部署到 Unraid 或任何能运行 Docker 的机器。
+- **服务端 / 管理台**（`apps/server`）：扫描 ROM、整理作品与版本、抓取元数据和媒体、生成 Miximage、管理账户/设备/云存档，并提供 `/api/v2` HTTP API 与内置管理页面。
+- **VITRINE Web App**（`apps/vitrine/packages/renderer`）：给日常浏览、检索、查看资料和启动游戏用的前端；入口是启动页，另有应用页和游戏库视图。
 
-## 界面
+两者通过 API 解耦：服务端负责数据与写入，VITRINE 负责交互与展示；生产部署时由 VITRINE 的 nginx 反向代理到服务端。
 
-| 藏品库房 · Archive | 展馆大厅 · Hall |
-| :---: | :---: |
-| ![藏品库房](docs/research/assets/actual/actual-01-archive-multi.png) | ![展馆大厅](docs/research/assets/actual/actual-04-hall.png) |
-| **RP Duo 双屏** | **开盒选版** |
-| ![RP Duo 双屏](docs/research/assets/actual/actual-03-dual-screen.png) | ![开盒选版](docs/research/assets/actual/actual-05-variant.png) |
-
-## 核心能力
-
-### 扫描、刮削与媒体整理
-
-- 扫描 `ROMS_ROOT` 下的平铺 ROM，按平台识别作品并建立指纹绑定；支持 CRC32 / SHA1 校验与多版本归并。
-- 整理多地区名称、发行日期、厂商、类型、游玩人数、评分等元数据，并支持 ScreenScraper、GameFAQs 等来源的补全与人工覆盖。
-- 下载并管理封面（2D 正/背/侧、3D 盒）、卡带/光盘、Logo、Fanart、截图、地图、说明书等媒体；所有运行数据保存在 `DATA_ROOT`，与 ROM 分开。
-- 同一地区存在多张不同媒体时分别保存，使用 `_2`、`_3` 后缀；相同 CRC/MD5 的重复内容自动去重；多碟 `support` 按碟序排列，不会互相覆盖。
-
-### Miximage v2
-
-在服务端将封面、盘面/卡带、Logo、截图与实体遮罩合成为平台风格的展示图。支持平台级与全局规则、多区域选择、多碟并排布局、在线预览、布局编辑和指纹缓存。
-
-### 展柜前端 VITRINE
-
-- 3D 展馆、藏品库房、Launcher 与游戏详情；支持主题、键盘和手柄操作。
-- 开盒选版、原版说明书 PDF 阅读、版本档案与快捷启动。
-- Android 宿主可拉起外部模拟器（RetroArch 与已接入的 standalone 模拟器）；在 RP Duo 类双屏掌机上，副屏可作为说明/控制台使用。
-
-### 账户、设备与云存档
-
-- 账户、角色和设备管理；首次由服务端初始化 owner，客户端只负责登录与本机账户切换。
-- 游玩时间、最近游玩和云存档按账户隔离；服务端提供账户级存档索引与上传接口。
-- 服务端自带管理 Web UI；详细边界见 [账户系统设计](docs/design/account-system.md)。
-
-## 系统结构
+## 架构
 
 ```text
-VITRINE Web · Electron · Android（共享 React 渲染层）
-                         │  HTTP / JSON /api/v2
-                         ▼
-                apps/server（Python）
-        扫描 · 刮削 · Miximage · 账户/设备 · 云存档
-             │                             │
-        ROMS_ROOT（只读）             DATA_ROOT（可备份）
-        ROM / 多文件包               元数据 / 媒体 / 存档 / 数据库
+浏览器
+  ├─ http://<server>:8780/          服务端 Web 管理台 + /account 账户中心
+  └─ http://<server>:4173/          VITRINE Web App（静态前端）
+          │  /api/ · /media/ · /account
+          ▼
+    apps/server（Python HTTP 服务）
+      ├─ scanner / ss_client / gamefaqs_service   扫描、刮削与媒体整理
+      ├─ miximage                                  Miximage v2 合成与缓存
+      ├─ accounts / saves / file_manager           账户、云存档与文件管理
+      ├─ library.db + DATA_ROOT                    运行时索引和数据
+      └─ ROMS_ROOT（只读）                         ROM 文件
 ```
 
-客户端不保存厂商凭据；所有刮削、媒体下载、账户与存档都经过服务端。
+开发模式下，Vite（5173）使用同一组代理路径把请求转发给服务端；独立直连时也可以在 VITRINE 设置里指定服务端 API 地址。
 
-## 仓库导航
+## 两个 Web 端
 
-| 路径 | 内容 | 状态 |
-| --- | --- | --- |
-| [`apps/server/`](apps/server/) | Python 服务端与 Web 管理界面，唯一部署单元 | ACTIVE |
-| [`apps/vitrine/`](apps/vitrine/) | VITRINE 前端 monorepo：共享渲染层、Electron 桌面端与 Android WebView 宿主 | ACTIVE |
-| [`packages/scraper/`](packages/scraper/) | 可独立安装的 ScreenScraper 抓取库与 CLI | LIB |
-| [`docs/`](docs/) | 设计、调研、规范、ADR 与历史存档 | DOC |
-| [`tools/`](tools/) | 资产生成、旧工作台、GameFAQs 用户脚本等研发工具 | TOOL |
-| [`assets/`](assets/) | 品牌、3D 源模型、参考图片与演示媒体 | ASSET |
-| [`fixtures/roms_example/`](fixtures/roms_example/) | 59 个平台的 ROM 命名与扫描夹具 | FIXTURE |
-| [`data/`](data/) | 运行时数据中心，仅目录骨架与环境变量示例入库 | RUNTIME |
-| [`scripts/`](scripts/) | 跨模块入口：测试等 | — |
+### 服务端管理台 · `/`
 
-完整职责与迁移规则见 [仓库布局](docs/REPO_LAYOUT.md)。
+服务端自带的管理页面，入口流程是 **平台馆藏 → 平台作品列表 → 作品详情**：
+
+- **馆藏与扫描**：平台排序、空平台显示、平台内搜索/筛选、ROM 绑定；作品详情中查看多版本/多碟合并列表。
+- **刮削与资料**：ScreenScraper 绑定、候选搜索与刮削；GameFAQs 数据总览、档案导入、绑定和封面缓存。
+- **媒体管理**：分区域媒体画廊、上传/替换/追加、跨平台或跨区域借用、说明书与汉化文档；同区多张不同媒体使用 `_2` 后缀保存，重复内容去重。
+- **Miximage**：预览与演示视频切换、Miximage 工作室、规则预览、平台/全局偏好、缓存清理和全库重建。
+- **任务与维护**：后台任务进度、单任务并发保护、运行日志、文件管理、原始数据查看、ScreenScraper/GameFAQs 档案管理与离线回填。
+- **账户中心 · `/account`**：初始化 owner、账户与角色、密码、设备和会话管理；首次启动还可使用页面设置向导。
+
+服务端 Web UI 用于**管理**；日常玩游戏的启动页和游戏库是下面的 VITRINE Web App。
+
+### VITRINE Web App · `apps/vitrine/packages/renderer`
+
+VITRINE 是一个 React + Vite 前端，当前主视图为：
+
+- **游戏**：启动页（Launcher），展示常用游戏、背景/视频和快捷启动；
+- **应用**：应用入口页；
+- **游戏库**：平台与作品浏览、搜索、筛选和列表/图标视图；
+- **作品详情**：多版本/多碟选择、版本说明、媒体展示、说明书阅读、云存档状态和版本启动。
+
+它通过服务端 API 获取作品库，并复用同一个账户会话；游玩开始、心跳与结束记录会写回账户的游玩数据。前端支持键鼠和手柄导航、全局搜索、主题/布局设置及浏览器内嵌模拟器。当前已配置的浏览器运行核心覆盖 FC/NES、SFC、GB/GBC/GBA、MD/SMS/GG、PC Engine、Atari 2600、WonderSwan、Neo Geo Pocket、街机/CPS/Neo Geo、PS1、N64 等平台；无法在浏览器内运行的形式会走对应宿主或外部启动路径。
+
+同一套渲染层也被 Electron 和 Android 宿主复用；本 README 的主线是浏览器版。Android 宿主说明见 [`apps/vitrine/apps/android/README.md`](apps/vitrine/apps/android/README.md)。
 
 ## 快速开始
 
 ### 环境要求
 
 - Python 3.10+（Docker 镜像使用 Python 3.12）
-- 客户端开发：Node.js 22、pnpm 12.16.1
-- Android 构建另需 JDK 17 与 Android SDK 35，详见 [Android 宿主说明](apps/vitrine/apps/android/README.md)
+- Web 前端开发：Node.js 22、pnpm 12.16.1
 
 ### 启动服务端
 
@@ -88,36 +72,44 @@ python -m pip install -r requirements.txt
 powershell -ExecutionPolicy Bypass -File apps/server/scripts/start.ps1 -LocalOnly
 ```
 
-打开 `http://127.0.0.1:8780/`。首次运行默认把 `fixtures/roms_example/` 当作 ROM 根目录、`data/RetroGameLib/` 当作数据中心；真实库用环境变量覆盖：
-
-```powershell
-$env:ROMS_ROOT = "D:\roms"
-$env:DATA_ROOT = "D:\RetroGameLib"
-```
-
-首次使用在 `http://127.0.0.1:8780/account` 创建 owner；也可以在服务端目录执行：
+打开 `http://127.0.0.1:8780/`，按首次设置向导完成初始化。也可以直接在服务端目录创建第一个 owner：
 
 ```powershell
 cd apps/server
 python -m server.accounts create-owner --handle owner --password "your-strong-password"
 ```
 
-联网刮削前，请通过服务端设置向导或未跟踪的 `_server/.env` 配置自己的 ScreenScraper 凭据。**不要把真实账号、密码或 API URL 提交到仓库。** 没有凭据时仍可启动服务、扫描本地 ROM 和使用手工媒体/元数据。
-
-### 运行 VITRINE 客户端
+默认以 `fixtures/roms_example/` 为 ROM 根目录、`data/RetroGameLib/` 为数据中心；真实库用环境变量覆盖：
 
 ```powershell
-# 在仓库根目录：安装依赖并启动渲染层 + Electron 桌面端
-pnpm --dir apps/vitrine install
-pnpm --dir apps/vitrine dev
+$env:ROMS_ROOT = "D:\roms"
+$env:DATA_ROOT = "D:\RetroGameLib"
+```
 
-# 仅构建全部前端包
+联网刮削与媒体下载需要 ScreenScraper 凭据，可在服务端管理台的设置向导中配置；真实凭据只放在本地未跟踪的 `_server/.env` 或服务端设置中，不要提交到仓库。
+
+### 启动 VITRINE Web App
+
+```powershell
+# 在仓库根目录执行
+pnpm --dir apps/vitrine install
+pnpm --dir apps/vitrine dev:renderer
+```
+
+打开 `http://127.0.0.1:5173/`。开发服务器默认把 `/api`、`/media`、`/account` 等代理到 `http://127.0.0.1:8780`；服务端在其他地址时设置：
+
+```powershell
+$env:VITE_API_PROXY_TARGET = "http://192.168.1.10:8780"
+pnpm --dir apps/vitrine dev:renderer
+```
+
+生产构建：
+
+```powershell
 pnpm --dir apps/vitrine -r build
 ```
 
-浏览器端可通过 [`apps/vitrine/scripts/start-web-remote.ps1`](apps/vitrine/scripts/start-web-remote.ps1) 启动开发/预览模式，并指定服务端地址；Android 构建与安装见 [Android 宿主说明](apps/vitrine/apps/android/README.md)。
-
-### 运行测试
+### 测试与 CI
 
 ```powershell
 python -m pip install -r requirements-dev.txt
@@ -134,29 +126,48 @@ pnpm --dir apps/vitrine -r build
 
 CI 配置见 [`.github/workflows/ci.yml`](.github/workflows/ci.yml)。
 
-### 部署到 Unraid
+## 部署
+
+服务端与 VITRINE Web App 分别部署：
 
 ```powershell
+# 服务端：默认端口 8780
 powershell -ExecutionPolicy Bypass -File apps/server/scripts/deploy_unraid.ps1 -UnraidHost <IP>
+
+# 前端：默认端口 4173，nginx 反向代理到服务端
+powershell -ExecutionPolicy Bypass -File apps/vitrine/scripts/deploy_unraid.ps1 -UnraidHost <IP>
 ```
 
-服务端镜像定义在 [`apps/server/Dockerfile`](apps/server/Dockerfile)，Compose 文件在 [`apps/server/docker-compose.unraid.yml`](apps/server/docker-compose.unraid.yml)。生产数据通过 `ROMS_ROOT`、`DATA_ROOT` 挂载。
+- 服务端镜像：[`apps/server/Dockerfile`](apps/server/Dockerfile)，挂载 `ROMS_ROOT`、`DATA_ROOT`。
+- 前端镜像：[`apps/vitrine/Dockerfile`](apps/vitrine/Dockerfile) 与 [`nginx.conf.template`](apps/vitrine/nginx.conf.template)；nginx 提供静态页面，并代理 `/api`、`/media`、`/gamefaqs-cover`、`/also-playing-covers` 与 `/account`。
+- 默认端口：服务端 `8780`，VITRINE `4173`（见 [`apps/vitrine/docker-compose.unraid.yml`](apps/vitrine/docker-compose.unraid.yml)）。
+
+## 仓库结构
+
+| 路径 | 当前用途 |
+| --- | --- |
+| [`apps/server/`](apps/server/) | 服务端代码、内置管理台、账户中心、API、Docker 镜像与部署脚本 |
+| [`apps/vitrine/packages/renderer/`](apps/vitrine/packages/renderer/) | VITRINE Web 前端（React + Vite） |
+| [`apps/vitrine/packages/core/`](apps/vitrine/packages/core/) | 前端共享类型与核心工具 |
+| [`apps/vitrine/apps/`](apps/vitrine/apps/) | Electron / Android 宿主（Web 主线之外的壳层） |
+| [`packages/scraper/`](packages/scraper/) | 可独立安装的 ScreenScraper 抓取库 |
+| [`docs/`](docs/) | 设计、调研、ADR 与文档入口 |
+| [`data/`](data/) | 运行时数据中心，只保留骨架与 `.env.example` |
+| [`fixtures/`](fixtures/) | 测试夹具与演示 ROM 清单 |
+| [`tools/`](tools/)、[`assets/`](assets/) | 研发工具与静态源资产 |
 
 ## 数据与安全
 
-- `ROMS_ROOT` 视为只读来源；`DATA_ROOT` 是元数据、媒体、存档、日志和数据库的写入位置，应按实际需要备份。
+- `ROMS_ROOT` 作为只读 ROM 来源；`DATA_ROOT` 存放元数据、媒体、Miximage、存档、日志与运行时数据库。
 - `data/RetroGameLib/_server/accounts.db` 保存账户/设备等不可从 ROM 重建的数据，应与数据中心一起备份。
-- `roms/`、`cache/`、运行时的 `data/RetroGameLib/*`、`_scratch/` 不进入 Git；只保留目录骨架与 `.env.example`。
-- 浏览器、桌面端和 Android 客户端都只连接服务端；第三方服务凭据放在服务端的本地 `.env` 或设置向导中，不随客户端分发。
+- `roms/`、`cache/`、运行时的 `data/RetroGameLib/*`、`_scratch/` 不进入 Git。
+- 第三方凭据只保存在服务端 `.env` 或服务端设置中；客户端不保存或分发 ScreenScraper 凭据。
 
-## 文档入口
+## 文档
 
 - [文档总入口](docs/README.md)
-- [仓库布局与归属规则](docs/REPO_LAYOUT.md)
-- [架构决策（ADR）](docs/decisions/)
+- [服务端说明](apps/server/README.md)
+- [仓库布局](docs/REPO_LAYOUT.md)
 - [账户系统设计](docs/design/account-system.md)
-- [Miximage 规则、配置与缓存 v2](docs/design/miximage-v2.md)
-- [VITRINE 前端重设计需求](docs/design/VITRINE-前端重设计需求.md)
-- [Android 宿主与外部模拟器](apps/vitrine/apps/android/README.md)
-
-> VITRINE 仍在持续开发，接口和界面可能变化；涉及目录、部署和接口的决策请先更新对应文档与 ADR。
+- [Miximage v2](docs/design/miximage-v2.md)
+- [Android 宿主说明](apps/vitrine/apps/android/README.md)
