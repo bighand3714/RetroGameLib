@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { AccountGate } from '../components/AccountGate';
 import { accountClient, type AuthStatusPayload, type AccountRequestError } from '../api/accountClient';
 import {
@@ -269,9 +270,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         <React.Fragment key="legacy">{children}</React.Fragment>
       ) : null}
 
-      {mode === 'accounts' && hasEntered && activeProfile && switcherOpen ? (
-        <AccountGate overlay onClose={closeSwitcher} />
-      ) : null}
+      {mode === 'accounts' && hasEntered && activeProfile && switcherOpen ? (() => {
+        const auxHost = typeof document !== 'undefined' ? document.getElementById('rpduo-aux-modal-host') : null;
+        const overlayNode = <AccountGate overlay onClose={closeSwitcher} />;
+        return auxHost ? createPortal(overlayNode, auxHost) : overlayNode;
+      })() : null}
     </AuthContext.Provider>
   );
 };

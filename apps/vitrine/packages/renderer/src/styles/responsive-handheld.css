@@ -13,8 +13,8 @@
    ========================================================================== */
 
 :root {
-  --ui-pad-x: 36px;
-  --ui-stage-pad-x: 48px;
+  --ui-pad-x: 16px;
+  --ui-stage-pad-x: 20px;
   --ui-topnav-h: 58px;
   --ui-modal-pad: 20px;
 }
@@ -29,7 +29,7 @@
     --ui-topnav-h: 44px;
     --ui-modal-pad: 10px;
     --lib-gba-btn-w: 118px;
-    --lib-plat-fit: 192px;
+    --lib-plat-fit: 158px;
   }
 
   /* ---------- 壳层：顶栏 / 底栏 ---------- */
@@ -84,6 +84,33 @@
     max-width: min(620px, 66vw);
     gap: 5px;
   }
+  .launcher-hero-screen .frameless-hero {
+    flex: 1 1 auto;
+    min-height: 0;
+    align-items: stretch;
+    padding-top: 6px;
+  }
+  .launcher-hero-screen .frameless-left {
+    height: 100%;
+    min-height: 0;
+    justify-content: flex-end;
+  }
+  .launcher-hero-screen .hero-logo-wrap {
+    flex: 0 1 auto;
+    width: min(100%, 29.17vw);
+    height: min(296px, 15.42vw);
+    min-height: 0;
+    align-items: flex-end;
+    justify-content: flex-start;
+    margin-bottom: 4px;
+  }
+  .launcher-hero-screen .hero-wheel-logo {
+    max-height: 100%;
+    max-width: 100%;
+    width: auto;
+    height: auto;
+    object-position: left bottom;
+  }
   .hero-logo-wrap {
     height: clamp(44px, 11dvh, 72px);
     margin-bottom: 0;
@@ -115,7 +142,7 @@
   .console-queue-wrap.is-floating.is-docked-top .console-queue-strip,
   .console-queue-wrap.is-floating.is-mini .console-queue-strip {
     padding-left: var(--ui-stage-pad-x);
-    padding-right: var(--ui-stage-pad-x);
+    padding-right: 0;
   }
   .launcher-detail-sheet {
     padding-left: var(--ui-stage-pad-x);
@@ -271,16 +298,17 @@
     padding-bottom: 18px;
   }
   .library-topbar {
-    flex-wrap: wrap;
-    gap: 6px 10px;
+    flex-wrap: nowrap;
+    gap: 8px;
   }
   .library-platform-bar {
-    flex: 1 1 100%;
+    flex: 1 1 0;
+    min-width: 0;
   }
   .library-controls-right {
-    flex: 1 1 100%;
-    justify-content: flex-start;
-    flex-wrap: wrap;
+    flex: 0 0 auto;
+    justify-content: flex-end;
+    flex-wrap: nowrap;
     gap: 6px;
   }
   .lib-search-box {
@@ -566,6 +594,19 @@
    Tier 1-H · 矮屏垂直压缩
    ========================================================================== */
 @media (max-width: 1200px) and (max-height: 580px) {
+  .launcher-hero-screen .hero-logo-wrap {
+    flex: 0 1 auto;
+    width: min(100%, 29.17vw);
+    height: min(296px, 15.42vw);
+    min-height: 0;
+    align-items: flex-end;
+    justify-content: flex-start;
+    margin-bottom: 2px;
+  }
+  .launcher-hero-screen .hero-wheel-logo {
+    height: auto;
+    max-height: 100%;
+  }
   .hero-logo-wrap {
     height: clamp(42px, 10dvh, 64px);
   }
@@ -653,7 +694,7 @@
   .console-queue-wrap.is-floating.is-docked-top .console-queue-strip,
   .console-queue-wrap.is-floating.is-mini .console-queue-strip {
     padding-left: var(--ui-stage-pad-x);
-    padding-right: var(--ui-stage-pad-x);
+    padding-right: 0;
   }
   .launcher-detail-sheet {
     padding-left: var(--ui-stage-pad-x);
@@ -665,6 +706,7 @@
 
   /* 游戏库：双栏堆叠为“上列表 / 下预览” */
   .library-controls-right {
+    flex-wrap: nowrap;
     gap: 4px;
   }
   .lib-search-box {
@@ -773,6 +815,43 @@
 }
 
 @container rpduo-aux (max-width: 720px) {
+  .rpduo-aux-topnav {
+    padding: 5px 10px;
+    gap: 6px;
+  }
+  .rpduo-aux-navtabs {
+    gap: 9px;
+  }
+  .rpduo-aux-navtab {
+    font-size: 12px;
+    padding: 3px 1px 5px;
+  }
+  .rpduo-aux-filter-btn {
+    font-size: 10.5px;
+    padding: 3px 5px;
+  }
+  .rpduo-aux-icon-btn,
+  .rpduo-aux-avatar-btn {
+    width: 26px;
+    height: 26px;
+  }
+  .launcher-detail-inner.is-dual-aux.is-three-block {
+    padding: 8px 10px 12px;
+    gap: 8px;
+  }
+  .ld-dual-card {
+    padding: 9px 10px;
+    gap: 7px;
+  }
+  .ld-dual-title {
+    font-size: 14.5px;
+  }
+  .ld-dual-visual-stage {
+    height: 150px;
+  }
+  .ld-charts-grid {
+    grid-template-columns: 1fr;
+  }
   .launcher-detail-inner.is-dual-aux {
     padding: 8px 10px 12px;
     gap: 8px;
@@ -955,7 +1034,7 @@
 @media (min-width: 1025px) and (max-width: 1400px) and (max-height: 800px) {
   :root {
     --lib-gba-btn-w: 118px;
-    --lib-plat-fit: 192px;
+    --lib-plat-fit: 158px;
   }
   /* 全部启动项：150% 下字体不再跟着整体放大太多 */
   .launcher-all-body {
@@ -986,7 +1065,7 @@
     gap: 8px;
   }
   .library-grid-body {
-    gap: 8px;
+    gap: 0;
   }
   .artbook-alpha-bar {
     width: 18px;
@@ -1000,7 +1079,7 @@
     font-size: 9.5px;
   }
   .library-grid-scroll {
-    padding: 6px 0 48px 0;
+    padding: 6px var(--lib-grid-side-pad, 10px) 48px var(--lib-grid-side-pad, 10px);
   }
   .artbook-split {
     gap: 12px;
@@ -1063,8 +1142,8 @@
   .lib-plat-dropdown-btn {
     width: var(--lib-gba-btn-w, 118px);
     max-width: var(--lib-gba-btn-w, 118px);
-    padding-left: 2px;
-    padding-right: 2px;
+    padding-left: 10px;
+    padding-right: 10px;
     justify-content: center;
     gap: 0;
   }
@@ -1076,10 +1155,17 @@
     white-space: nowrap;
     overflow: hidden;
     text-overflow: clip;
-    font-size: clamp(3px, calc(var(--lib-plat-fit, 192px) * var(--plat-name-scale, 0.2)), 12px);
+    font-size: clamp(8px, calc(var(--lib-plat-fit, 158px) * var(--plat-name-scale, 0.2)), 12px);
     line-height: 1.1;
   }
   .lib-plat-dropdown-btn > svg {
+    display: none;
+  }
+}
+
+/* 缩放倍率 > 140%（1920 / 1.40 ≈ 1371px）时隐藏启动页上屏简介 */
+@media (max-width: 1371px) {
+  .launcher-hero-screen .hero-sub {
     display: none;
   }
 }

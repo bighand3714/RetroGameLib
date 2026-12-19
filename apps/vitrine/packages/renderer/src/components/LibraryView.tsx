@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import type { LibraryGameItem } from '@vitrine/core';
+import type { IconSizeTier, LibraryGameItem } from '@vitrine/core';
 import { vitrineClient } from '../api/vitrineClient';
 import { useVitrine } from '../store/VitrineContext';
 import { sound } from '../utils/audioEngine';
@@ -20,7 +20,42 @@ import { MarqueeTitle } from './MarqueeTitle';
 import { SyncBadge } from './SyncBadge';
 import { RETRO_WASM_CORES } from './WebRetroPlayer';
 import { triggerBlobDownload } from '../utils/download';
-import { resolveTileMetrics } from '../utils/tileSizing';
+import { useHorizontalDragScroll } from '../utils/horizontalDragScroll';
+
+/**
+ * 游戏库图标墙等面积基准计算：
+ * 以 100%（1920px）为锚点，按 100% / 150% / 200% 分段线性平滑提升物理尺寸（1.00× → 1.14× → 1.28×），
+ * 避免随浏览器矮屏缩水，也不在 100% 或 200% 时暴涨。
+ */
+function resolveLibraryGridBase(size: IconSizeTier, viewportWidth: number): { baseEdge: number; gap: number } {
+  const b100 = size === 'large' ? 204 : size === 'small' ? 128 : 164;
+  const vw = Math.max(320, viewportWidth);
+  const zoom = Math.max(1, Math.min(2.2, 1920 / vw));
+  const physMul =
+    zoom <= 1.5
+      ? 1 + (zoom - 1) * 0.28 // 1.00 -> 1.14 (100% -> 150%)
+      : 1.14 + (zoom - 1.5) * 0.28; // 1.14 -> 1.28 (150% -> 200%)
+  const baseEdge = Math.max(64, Math.round((b100 * physMul) / zoom));
+  const gap =
+    zoom >= 1.85
+      ? size === 'large'
+        ? 11
+        : size === 'small'
+          ? 8
+          : 10
+      : zoom >= 1.35
+        ? size === 'large'
+          ? 12
+          : size === 'small'
+            ? 9
+            : 11
+        : size === 'large'
+          ? 14
+          : size === 'small'
+            ? 10
+            : 12;
+  return { baseEdge, gap };
+}
 
 const ALPHABET_KEYS = ['#', ...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('')];
 
@@ -34,12 +69,34 @@ const SQUARE_PLATFORMS = new Set([
   'msx',
   'pc88',
 ]);
-const LANDSCAPE_PLATFORMS = new Set(['sfc', 'n64']);
+const LANDSCAPE_PLATFORMS = new Set(['gba', 'n64']);
+const TALL_PORTRAIT_PLATFORMS = new Set(['sfc']);
 
 function getDefaultCoverRatio(platformId: string): number {
   if (SQUARE_PLATFORMS.has(platformId)) return 1;
+  if (TALL_PORTRAIT_PLATFORMS.has(platformId)) return 0.62;
+  if (platformId === 'gba') return 1.45;
   if (LANDSCAPE_PLATFORMS.has(platformId)) return 1.32;
-  return 0.74;
+  return 0.72;
+}
+
+/** 少数服从多数：从当前平台已加载的真实封面中按 竖/方/横 三桶取主流桶中位数比例。 */
+function computeDominantRatio(samples: number[], fallback: number): number {
+  if (samples.length < 2) return fallback;
+  const portrait: number[] = [];
+  const square: number[] = [];
+  const landscape: number[] = [];
+  for (const r of samples) {
+    if (r < 0.88) portrait.push(r);
+    else if (r <= 1.12) square.push(r);
+    else landscape.push(r);
+  }
+  let best = portrait;
+  if (square.length > best.length) best = square;
+  if (landscape.length > best.length) best = landscape;
+  if (best.length === 0) return fallback;
+  best.sort((a, b) => a - b);
+  return best[Math.floor(best.length / 2)];
 }
 
 function getGameLetter(g: LibraryGameItem): string {
@@ -93,6 +150,14 @@ export const LibraryView: React.FC = () => {
     frontendState,
     selectedPlatformId,
     setSelectedPlatformId,
+    libraryBindFilter: bindFilter,
+    setLibraryBindFilter: setBindFilter,
+    librarySearchQuery: searchQuery,
+    setLibrarySearchQuery: setSearchQuery,
+    showEmptyPlatforms,
+    setShowEmptyPlatforms,
+    dualLibraryViewMode,
+    setDualLibraryViewMode,
     selectedGameId,
     setSelectedGameId,
     updateGlobalSettings,
@@ -108,7 +173,6 @@ export const LibraryView: React.FC = () => {
     showToast,
   } = useVitrine();
 
-  const [bindFilter, setBindFilter] = useState<'all' | 'bound' | 'unbound'>('all');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc');
   const [activeLetter, setActiveLetter] = useState<string>('');
 
@@ -123,9 +187,7 @@ export const LibraryView: React.FC = () => {
       showToast(`下载 ROM 失败: ${(err as Error).message}`);
     }
   };
-  const [searchQuery, setSearchQuery] = useState('');
   const [libSearchExpanded, setLibSearchExpanded] = useState(false);
-  const [showEmptyPlatforms, setShowEmptyPlatforms] = useState(false);
   const [platformDropdownOpen, setPlatformDropdownOpen] = useState(false);
   const [stageMode, setStageMode] = useState<'miximage' | '3d' | 'video'>('miximage');
   const [stageHeight, setStageHeight] = useState(320);
@@ -135,6 +197,43 @@ export const LibraryView: React.FC = () => {
     availWidth: 0,
   });
   const [coverRatios, setCoverRatios] = useState<Record<string, number>>({});
+  const pendingRatiosRef = useRef<Record<string, number>>({});
+  const ratioRafRef = useRef<number | null>(null);
+
+  const queueCoverRatio = useCallback((gameId: string, ar: number) => {
+    const prevPending = pendingRatiosRef.current[gameId];
+    if (prevPending !== undefined && Math.abs(prevPending - ar) < 0.01) return;
+    pendingRatiosRef.current[gameId] = ar;
+    if (ratioRafRef.current !== null) return;
+    ratioRafRef.current = requestAnimationFrame(() => {
+      ratioRafRef.current = null;
+      const batch = pendingRatiosRef.current;
+      pendingRatiosRef.current = {};
+      const keys = Object.keys(batch);
+      if (keys.length === 0) return;
+      setCoverRatios((prev) => {
+        let changed = false;
+        const next = { ...prev };
+        for (const id of keys) {
+          const v = batch[id];
+          if (next[id] === undefined || Math.abs(next[id] - v) >= 0.01) {
+            next[id] = v;
+            changed = true;
+          }
+        }
+        return changed ? next : prev;
+      });
+    });
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (ratioRafRef.current !== null) {
+        cancelAnimationFrame(ratioRafRef.current);
+        ratioRafRef.current = null;
+      }
+    };
+  }, []);
 
   const listRef = useRef<HTMLDivElement>(null);
   const gridRef = useRef<HTMLDivElement>(null);
@@ -149,25 +248,21 @@ export const LibraryView: React.FC = () => {
   const alphaBarGridRef = useRef<HTMLDivElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
 
-  const [dualViewOverride, setDualViewOverride] = useState<'grid' | 'list' | null>(() =>
-    dualActive ? 'grid' : null
-  );
-  useEffect(() => {
-    setDualViewOverride(dualActive ? 'grid' : null);
-  }, [dualActive]);
+  const { dragScrollProps: platStripDragProps } = useHorizontalDragScroll<HTMLDivElement>();
+
   const viewMode = dualActive
-    ? dualViewOverride || 'grid'
+    ? dualLibraryViewMode || 'grid'
     : frontendState.global.libraryViewMode || 'list';
   const iconSize = frontendState.global.iconSize;
   const setLibraryViewMode = useCallback(
     (nextMode: 'list' | 'grid') => {
       if (dualActive) {
-        setDualViewOverride(nextMode);
+        setDualLibraryViewMode(nextMode);
       } else {
         updateGlobalSettings({ libraryViewMode: nextMode });
       }
     },
-    [dualActive, updateGlobalSettings]
+    [dualActive, setDualLibraryViewMode, updateGlobalSettings]
   );
 
   const visiblePlatforms = useMemo(() => {
@@ -344,15 +439,16 @@ export const LibraryView: React.FC = () => {
     if (!el || viewMode !== 'grid') return;
 
     const recalcGrid = () => {
-      const style = getComputedStyle(el);
-      const padX = (parseFloat(style.paddingLeft) || 0) + (parseFloat(style.paddingRight) || 0);
-      const availW = Math.max(240, el.clientWidth - padX);
-      const metrics = resolveTileMetrics(iconSize, availW, window.innerHeight || 900, window.innerWidth || availW);
-      const nextAvail = Math.round(availW);
+      const vw = window.innerWidth || el.clientWidth;
+      const { baseEdge, gap } = resolveLibraryGridBase(iconSize, vw);
+      // 左侧（字母快速跳转栏 → 封面）与右侧（封面 → 滚动条）使用严格相同的对称间距，并随封面间隔协调缩放
+      const sidePad = Math.max(8, Math.min(14, Math.round(gap * 0.85)));
+      el.style.setProperty('--lib-grid-side-pad', `${sidePad}px`);
+      const nextAvail = Math.max(240, Math.floor(el.clientWidth - sidePad * 2));
       setGridMetrics((prev) =>
-        prev.shortEdge === metrics.shortEdge && prev.gap === metrics.gap && prev.availWidth === nextAvail
+        prev.shortEdge === baseEdge && prev.gap === gap && prev.availWidth === nextAvail
           ? prev
-          : { shortEdge: metrics.shortEdge, gap: metrics.gap, availWidth: nextAvail }
+          : { shortEdge: baseEdge, gap, availWidth: nextAvail }
       );
     };
 
@@ -738,62 +834,152 @@ export const LibraryView: React.FC = () => {
     previewGame?.media?.cover ||
     (previewGame ? makeFallbackCover(previewGame.title, previewGame.titleEn, previewGame.platformShort, previewGame.accent) : '');
 
-  // 图标墙按行铺满：以统一的「格子短边」为基准宽度，满分一行时按可用宽度等比拉伸（短边随之同比例略增），
-  // 把原先右侧因封面比例不一留下的大片空白吃掉；最后一行仅在接近铺满时拉伸。
-  const gridCardWidths = useMemo(() => {
-    const S = gridMetrics.shortEdge;
-    const gap = gridMetrics.gap;
+  // 图标墙等面积 + 少数服从多数 + 全局统一微调排版：
+  // 1) 统计当前平台已加载真实封面的主流比例 dominantRatio（无封面/未加载游戏自动跟随主流比例，零闪烁且贴合真实图库）；
+  // 2) width = B * sqrt(r), height = B / sqrt(r)，若少数异形封面的高度超过主流高度 H_dom，则等比限高至 H_dom（不裁切、不变形）；
+  // 3) 全局 scale 仅在 [0.97, 1.05] 微调，优先靠浮动行内间隔 [minGap, maxGap] 贴满右侧，保证 100%/150%/200% 三档观感准确；
+  // 4) 全墙共享同一个 scale，相同长宽比的封面在不同行之间显示宽高完全一致。
+  const gridLayout = useMemo(() => {
+    const B = gridMetrics.shortEdge;
+    const G = gridMetrics.gap;
     const availW = gridMetrics.availWidth;
-    const base = platformGames.map((raw) => {
-      const ratio = coverRatios[raw.id] ?? getDefaultCoverRatio(raw.platformId);
-      return Math.round(S * Math.max(1, ratio));
+    const fallbackRatio = getDefaultCoverRatio(activePlatformId);
+    const realSamples: number[] = [];
+    for (const raw of platformGames) {
+      const hasRealCover = Boolean(raw.media?.cover || raw.media?.miximage);
+      const r = coverRatios[raw.id];
+      if (hasRealCover && r !== undefined) realSamples.push(r);
+    }
+    const dominantRatio = computeDominantRatio(realSamples, fallbackRatio);
+    const dominantHeight = B / Math.sqrt(dominantRatio);
+
+    const cardRatios = platformGames.map((raw) => {
+      const hasRealCover = Boolean(raw.media?.cover || raw.media?.miximage);
+      return hasRealCover && coverRatios[raw.id] !== undefined ? coverRatios[raw.id] : dominantRatio;
     });
-    if (!availW || base.length === 0) return base;
-    const rows: number[][] = [];
-    let row: number[] = [];
-    let rowW = 0;
-    for (let i = 0; i < base.length; i++) {
-      const w = base[i];
-      const add = row.length ? gap + w : w;
-      if (row.length > 0 && rowW + add > availW) {
-        rows.push(row);
-        row = [i];
-        rowW = w;
-      } else {
-        row.push(i);
-        rowW += add;
+    const baseWidths = cardRatios.map((r) => {
+      const naturalH = B / Math.sqrt(r);
+      // 少数异形封面高度不得超过多数封面主流高度，超出时按原比例等比缩小
+      const cappedH = Math.min(naturalH, dominantHeight);
+      return cappedH * r;
+    });
+
+    if (!availW || platformGames.length === 0) {
+      return {
+        cardWidths: baseWidths.map((w) => Math.max(1, Math.round(w))),
+        cardRatios,
+        rows: platformGames.length
+          ? [{ indices: platformGames.map((_, i) => i), gap: G, isFlush: false }]
+          : [],
+        rowGap: G + 6,
+      };
+    }
+
+    const minGap = Math.max(6, Math.round(G * 0.6));
+    const maxGap = Math.min(30, Math.max(G + 12, Math.round(G * 2.0)));
+
+    const packAtScale = (scale: number) => {
+      const widths = baseWidths.map((bw) => Math.max(1, Math.round(bw * scale)));
+      const rows: { indices: number[]; sumW: number }[] = [];
+      let cur: number[] = [];
+      let sumW = 0;
+      for (let i = 0; i < widths.length; i++) {
+        const w = widths[i];
+        const neededW = cur.length === 0 ? w : sumW + w + cur.length * minGap;
+        if (cur.length > 0 && neededW > availW) {
+          rows.push({ indices: cur, sumW });
+          cur = [i];
+          sumW = w;
+        } else {
+          cur.push(i);
+          sumW += w;
+        }
+      }
+      if (cur.length > 0) rows.push({ indices: cur, sumW });
+      return { widths, rows };
+    };
+
+    const initial = packAtScale(1);
+    let bestScale = 1;
+    if (initial.rows.length > 1) {
+      let bestScore = Infinity;
+      for (let s = 97; s <= 105; s += 1) {
+        const scale = s / 100;
+        const { rows } = packAtScale(scale);
+        const fullRows = rows.slice(0, -1);
+        if (fullRows.length === 0) continue;
+        let maxDev = 0;
+        let sumDev = 0;
+        let overflowPenalty = 0;
+        for (const r of fullRows) {
+          const k = r.indices.length;
+          if (k < 2) {
+            overflowPenalty += 60;
+            continue;
+          }
+          const exactGap = (availW - r.sumW) / (k - 1);
+          if (exactGap > maxGap) {
+            overflowPenalty += (exactGap - maxGap) * 4 + 40;
+          } else if (exactGap < minGap) {
+            overflowPenalty += (minGap - exactGap) * 6 + 60;
+          }
+          const dev = Math.abs(exactGap - G);
+          if (dev > maxDev) maxDev = dev;
+          sumDev += dev;
+        }
+        const avgDev = sumDev / fullRows.length;
+        const score = maxDev + avgDev * 0.4 + Math.abs(scale - 1) * 18 + overflowPenalty;
+        if (score < bestScore) {
+          bestScore = score;
+          bestScale = scale;
+        }
       }
     }
-    if (row.length) rows.push(row);
-    const widths = base.slice();
-    rows.forEach((r, rowIdx) => {
-      if (r.length === 0) return;
-      const gaps = (r.length - 1) * gap;
-      const sumBase = r.reduce((s, i) => s + base[i], 0);
-      if (sumBase + gaps > availW) {
-        if (r.length === 1) widths[r[0]] = Math.max(1, availW);
-        return;
+
+    const chosen = packAtScale(bestScale);
+    const fullGaps: number[] = [];
+    for (let i = 0; i < chosen.rows.length - 1; i++) {
+      const r = chosen.rows[i];
+      if (r.indices.length >= 2) {
+        fullGaps.push((availW - r.sumW) / (r.indices.length - 1));
       }
-      const factor = (availW - gaps) / sumBase;
-      const isLast = rowIdx === rows.length - 1;
-      if (isLast && factor > 1.15) return;
-      let used = 0;
-      r.forEach((i, k) => {
-        if (k === r.length - 1) {
-          widths[i] = Math.max(1, availW - gaps - used);
-        } else {
-          const w = Math.max(1, Math.round(base[i] * factor));
-          widths[i] = w;
-          used += w;
+    }
+    const avgGap = fullGaps.length
+      ? fullGaps.reduce((acc, v) => acc + v, 0) / fullGaps.length
+      : G;
+
+    const rows = chosen.rows.map((r, rowIdx) => {
+      const isLast = rowIdx === chosen.rows.length - 1;
+      const k = r.indices.length;
+      if (k < 2) {
+        return { indices: r.indices, gap: G, isFlush: false };
+      }
+      const exactGap = (availW - r.sumW) / (k - 1);
+      if (!isLast) {
+        if (exactGap <= maxGap + 4) {
+          return { indices: r.indices, gap: exactGap, isFlush: true };
         }
-      });
+        return { indices: r.indices, gap: Math.min(maxGap, exactGap), isFlush: false };
+      }
+      // 最后一行若刚好能自然铺满也贴齐右缘，否则按上方平均间隔左对齐
+      if (exactGap >= minGap && exactGap <= maxGap) {
+        return { indices: r.indices, gap: exactGap, isFlush: true };
+      }
+      return { indices: r.indices, gap: Math.max(minGap, Math.min(maxGap, Math.round(avgGap))), isFlush: false };
     });
-    return widths;
-  }, [platformGames, coverRatios, gridMetrics]);
+
+    return {
+      cardWidths: chosen.widths,
+      cardRatios,
+      rows,
+      rowGap: Math.round(G * bestScale) + 6,
+    };
+  }, [activePlatformId, platformGames, coverRatios, gridMetrics]);
 
   return (
     <div className="library-shell">
-      {/* 合并为单行纯净主机筛选条：左侧平台选择 + 右侧过滤/搜索/视图切换 */}
+      {/* 双屏模式下平台标签栏与工具按钮全部下移到下屏顶部；单屏保留单行筛选条 */}
+      {!dualActive && (
       <div className="library-topbar">
         <div className="library-platform-bar">
           <div className="lib-plat-dropdown-wrap" ref={dropdownWrapRef}>
@@ -881,11 +1067,7 @@ export const LibraryView: React.FC = () => {
           <div
             className="lib-plat-strip"
             ref={platStripRef}
-            onWheel={(e) => {
-              if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
-                e.currentTarget.scrollLeft += e.deltaY;
-              }
-            }}
+            {...platStripDragProps}
           >
             {visiblePlatforms.map((p) => {
               const active = p.id === activePlatformId;
@@ -1021,6 +1203,7 @@ export const LibraryView: React.FC = () => {
           </div>
         </div>
       </div>
+      )}
 
       {/* 下方游戏工作区 */}
       <div className="library-workspace">
@@ -1278,93 +1461,97 @@ export const LibraryView: React.FC = () => {
               ) : (
                 <div
                   className={`library-grid-wall size-${iconSize}`}
-                  style={{
-                    gap: `${gridMetrics.gap + 6}px ${gridMetrics.gap}px`,
-                  }}
+                  style={{ gap: `${gridLayout.rowGap}px` }}
                 >
-                  {platformGames.map((raw, idx) => {
-                    const g = getMergedGameDisplay(raw);
-                    const lt = getGameLetter(raw);
-                    const cover =
-                      g.media?.cover ||
-                      g.media?.miximage ||
-                      makeFallbackCover(g.title, g.titleEn, g.platformShort, g.accent);
-                    const ratio = coverRatios[g.id] ?? getDefaultCoverRatio(g.platformId);
-                    const focused = previewGame?.id === g.id;
-                    // 封面短边以当前「方块图标大小」档位为基准；长边随封面自身比例自然延伸，
-                    // 行内再按可用宽度等比铺满（见 gridCardWidths）。
-                    const cardWidth =
-                      gridCardWidths[idx] ?? Math.round(gridMetrics.shortEdge * Math.max(1, ratio));
-                    return (
-                      <div
-                        key={g.id}
-                        data-game-id={g.id}
-                        data-letter={lt}
-                        className={`lib-grid-card ${focused ? 'is-active' : ''}`}
-                        style={{ width: `${cardWidth}px` }}
-                        onClick={() => {
-                          clearNavFocus();
-                          setActiveLetter(lt);
-                          setSelectedGameId(g.id);
-                          if (!dualActive || focused) {
-                            openGameDetail(g.id, 'library-list');
-                          }
-                        }}
-                      >
-                        <div className="lib-grid-cover" style={{ aspectRatio: String(ratio) }}>
-                          <img
-                            src={cover}
-                            alt={g.title}
-                            loading="lazy"
-                            onLoad={(e) => {
-                              const img = e.currentTarget;
-                              if (img.naturalWidth > 0 && img.naturalHeight > 0) {
-                                const ar = Number(
-                                  Math.max(0.62, Math.min(1.55, img.naturalWidth / img.naturalHeight)).toFixed(3)
-                                );
-                                setCoverRatios((prev) =>
-                                  prev[g.id] && Math.abs(prev[g.id] - ar) < 0.02 ? prev : { ...prev, [g.id]: ar }
-                                );
+                  {gridLayout.rows.map((row, rowIdx) => (
+                    <div
+                      key={rowIdx}
+                      className={`lib-grid-row ${row.isFlush ? 'is-flush' : ''}`}
+                      style={row.isFlush ? undefined : { columnGap: `${row.gap}px` }}
+                    >
+                      {row.indices.map((idx) => {
+                        const raw = platformGames[idx];
+                        const g = getMergedGameDisplay(raw);
+                        const lt = getGameLetter(raw);
+                        const hasRealCover = Boolean(g.media?.cover || g.media?.miximage);
+                        const cover = hasRealCover
+                          ? g.media?.cover || g.media?.miximage!
+                          : makeFallbackCover(g.title, g.titleEn, g.platformShort, g.accent);
+                        const ratio = gridLayout.cardRatios[idx] ?? getDefaultCoverRatio(g.platformId);
+                        const focused = previewGame?.id === g.id;
+                        const cardWidth =
+                          gridLayout.cardWidths[idx] ?? Math.round(gridMetrics.shortEdge * Math.sqrt(ratio));
+                        return (
+                          <div
+                            key={g.id}
+                            data-game-id={g.id}
+                            data-letter={lt}
+                            className={`lib-grid-card ${focused ? 'is-active' : ''}`}
+                            style={{ width: `${cardWidth}px` }}
+                            onClick={() => {
+                              clearNavFocus();
+                              setActiveLetter(lt);
+                              setSelectedGameId(g.id);
+                              if (!dualActive || focused) {
+                                openGameDetail(g.id, 'library-list');
                               }
                             }}
-                          />
-                          <div className="lib-grid-hover-bar">
-                            <button
-                              type="button"
-                              className="lib-grid-quick-btn is-play"
-                              title="启动游戏"
-                              aria-label="启动游戏"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setSelectedGameId(g.id);
-                                launchGame(g.id);
-                              }}
-                            >
-                              <Icons.Play size={13} fill="currentColor" />
-                            </button>
-                            <button
-                              type="button"
-                              className="lib-grid-quick-btn"
-                              title="独立设置与菜单 (+)"
-                              aria-label="更多操作"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setSelectedGameId(g.id);
-                                openGameMenu(g.id, 'menu');
-                              }}
-                            >
-                              <Icons.More size={14} />
-                            </button>
+                          >
+                            <div className="lib-grid-cover" style={{ aspectRatio: String(ratio) }}>
+                              <img
+                                src={cover}
+                                alt={g.title}
+                                loading="lazy"
+                                onLoad={(e) => {
+                                  if (!hasRealCover) return;
+                                  const img = e.currentTarget;
+                                  if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+                                    const rawAr = Math.max(0.62, Math.min(1.55, img.naturalWidth / img.naturalHeight));
+                                    // 按 0.02 量化长宽比，并通过 rAF 合并批量更新，避免多图并发加载时连续重排
+                                    const ar = Number((Math.round(rawAr * 50) / 50).toFixed(2));
+                                    queueCoverRatio(g.id, ar);
+                                  }
+                                }}
+                              />
+                              <div className="lib-grid-hover-bar">
+                                <button
+                                  type="button"
+                                  className="lib-grid-quick-btn is-play"
+                                  title="启动游戏"
+                                  aria-label="启动游戏"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setSelectedGameId(g.id);
+                                    launchGame(g.id);
+                                  }}
+                                >
+                                  <Icons.Play size={13} fill="currentColor" />
+                                </button>
+                                <button
+                                  type="button"
+                                  className="lib-grid-quick-btn"
+                                  title="独立设置与菜单 (+)"
+                                  aria-label="更多操作"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setSelectedGameId(g.id);
+                                    openGameMenu(g.id, 'menu');
+                                  }}
+                                >
+                                  <Icons.More size={14} />
+                                </button>
+                              </div>
+                            </div>
+                            <MarqueeTitle
+                              text={g.title}
+                              active={focused}
+                              className="lib-grid-title"
+                            />
                           </div>
-                        </div>
-                        <MarqueeTitle
-                          text={g.title}
-                          active={focused}
-                          className="lib-grid-title"
-                        />
-                      </div>
-                    );
-                  })}
+                        );
+                      })}
+                    </div>
+                  ))}
                 </div>
               )}
             </div>

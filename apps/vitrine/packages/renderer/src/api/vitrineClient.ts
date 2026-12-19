@@ -160,10 +160,17 @@ interface RawServerWork {
   } | null;
   gamefaqs_data?: {
     game?: {
+      platform?: string;
+      other_platforms?: string[];
+      game_credits?: Record<string, Record<string, string[]>>;
       community_stats?: {
-        rating?: { score?: string | number };
-        difficulty?: { level?: string };
-        length?: { hours?: string | number };
+        rating?: { score?: string | number; total_votes?: number; votes?: number; breakdown?: Record<string, number | string | { count?: number; pct?: number; percent?: number; votes?: number }> };
+        difficulty?: { level?: string; score?: number; consensus?: string; total_votes?: number; votes?: number; breakdown?: Record<string, number | string | { count?: number; pct?: number; percent?: number; votes?: number }> };
+        length?: { hours?: string | number; score?: string | number; consensus?: string | number; total_votes?: number; votes?: number; breakdown?: Record<string, number | string | { count?: number; pct?: number; percent?: number; votes?: number }> };
+        collection?: {
+          ownership?: { breakdown?: Record<string, number | string | { count?: number; pct?: number; percent?: number; votes?: number }> };
+          progress?: { breakdown?: Record<string, number | string | { count?: number; pct?: number; percent?: number; votes?: number }> };
+        };
       };
       also_playing?: Array<{
         title?: string;
@@ -563,10 +570,38 @@ export function mapServerWorkToGame(
   const gfStats = gfStatsRaw
     ? {
         rating: gfStatsRaw.rating?.score ?? null,
-        difficulty: gfStatsRaw.difficulty?.level ?? null,
-        lengthHours: gfStatsRaw.length?.hours ?? null,
+        ratingVotes: gfStatsRaw.rating?.total_votes ?? gfStatsRaw.rating?.votes ?? null,
+        ratingBreakdown: gfStatsRaw.rating?.breakdown || undefined,
+        difficulty: gfStatsRaw.difficulty?.level ?? gfStatsRaw.difficulty?.consensus ?? null,
+        difficultyScore: typeof gfStatsRaw.difficulty?.score === 'number' ? gfStatsRaw.difficulty.score : null,
+        difficultyVotes: gfStatsRaw.difficulty?.total_votes ?? gfStatsRaw.difficulty?.votes ?? null,
+        difficultyBreakdown: gfStatsRaw.difficulty?.breakdown || undefined,
+        lengthHours: gfStatsRaw.length?.hours ?? gfStatsRaw.length?.score ?? gfStatsRaw.length?.consensus ?? null,
+        lengthVotes: gfStatsRaw.length?.total_votes ?? gfStatsRaw.length?.votes ?? null,
+        lengthBreakdown: gfStatsRaw.length?.breakdown || undefined,
+        ownershipBreakdown: gfStatsRaw.collection?.ownership?.breakdown || undefined,
+        progressBreakdown: gfStatsRaw.collection?.progress?.breakdown || undefined,
       }
     : undefined;
+
+  const creditsRaw = w.gamefaqs_data?.game?.game_credits;
+  const credits =
+    creditsRaw && typeof creditsRaw === 'object'
+      ? Object.entries(creditsRaw)
+          .map(([plat, roleMap]) => {
+            const roles =
+              roleMap && typeof roleMap === 'object'
+                ? Object.entries(roleMap)
+                    .filter(([, names]) => Array.isArray(names) && names.length > 0)
+                    .map(([role, names]) => ({
+                      role: decodeHtmlEntities(role),
+                      names: names.map((n) => decodeHtmlEntities(String(n))).filter(Boolean),
+                    }))
+                : [];
+            return { platform: decodeHtmlEntities(plat), roles };
+          })
+          .filter((entry) => entry.roles.length > 0)
+      : undefined;
 
   const alsoPlayingRaw = w.gamefaqs_data?.game?.also_playing;
   const alsoPlaying = Array.isArray(alsoPlayingRaw)
@@ -621,6 +656,7 @@ export function mapServerWorkToGame(
     ratingGf: w.rating_gf ?? undefined,
     metascore: w.metascore ?? undefined,
     gfStats,
+    credits: credits && credits.length > 0 ? credits : undefined,
     alsoPlaying,
     mediaGallery,
     bindStatus: w.bind_status || 'unbound',

@@ -1,8 +1,10 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { LibraryGameItem, ModelMode } from '@vitrine/core';
+import { useAuth } from '../store/authContext';
 import { useVitrine } from '../store/VitrineContext';
 import { makeFallbackCover, makeFallbackScreenshot } from '../utils/coverArt';
 import type { DualScreenCommand, DualScreenStateSnapshot } from '../utils/dualScreenBridge';
+import { useHorizontalDragScroll } from '../utils/horizontalDragScroll';
 import { AppsPanel } from './AppsPanel';
 import { HeroLaunchVersionButton } from './HeroLaunchVersionButton';
 import { Icons } from './Icons';
@@ -10,11 +12,15 @@ import { LauncherInlineDetail } from './LauncherInlineDetail';
 import { ManualModal } from './ManualModal';
 import { Showcase3D } from './Showcase3D';
 import { SyncBadge } from './SyncBadge';
+import { RETRO_WASM_CORES } from './WebRetroPlayer';
 
 interface DualAuxShellProps {
   role: 'simulated' | 'auxiliary';
   snapshot: DualScreenStateSnapshot;
   onCommand: (cmd: DualScreenCommand) => void;
+  onOpenSearch?: () => void;
+  onOpenSettings?: () => void;
+  onOpenAccount?: () => void;
   onExitDual?: () => void;
 }
 
@@ -138,19 +144,36 @@ export const DualAuxShell: React.FC<DualAuxShellProps> = ({
   role,
   snapshot,
   onCommand,
+  onOpenSearch,
+  onOpenSettings,
+  onOpenAccount,
   onExitDual,
 }) => {
-  const { frontendState, games, getGameConfig, getEffectiveConfig, getMergedGameDisplay } = useVitrine();
+  const { activeProfile } = useAuth();
+  const {
+    frontendState,
+    games,
+    platforms: ctxPlatforms,
+    getGameConfig,
+    getEffectiveConfig,
+    getMergedGameDisplay,
+  } = useVitrine();
   const [libTab, setLibTab] = useState<'metadata' | 'video'>('metadata');
   const [appsOpen, setAppsOpen] = useState(false);
   const [manualOpen, setManualOpen] = useState(false);
   const [libVisualMode, setLibVisualMode] = useState<'cover' | 'miximage' | '3d'>('miximage');
   const [localModelOverride, setLocalModelOverride] = useState<ModelMode | null>(null);
+  const [platformDropdownOpen, setPlatformDropdownOpen] = useState(false);
+  const [libSearchOpen, setLibSearchOpen] = useState(false);
 
   const dragStartYRef = useRef<number | null>(null);
   const drawerDragStartYRef = useRef<number | null>(null);
   const lastAppsNonceRef = useRef<number>(snapshot.dualAppsOpenNonce || 0);
   const bodyScrollRef = useRef<HTMLDivElement>(null);
+  const dropdownWrapRef = useRef<HTMLDivElement>(null);
+  const platStripRef = useRef<HTMLDivElement>(null);
+  const libSearchInputRef = useRef<HTMLInputElement>(null);
+  const { dragScrollProps: platStripDragProps } = useHorizontalDragScroll<HTMLDivElement>();
 
   useEffect(() => {
     const nextNonce = snapshot.dualAppsOpenNonce || 0;
@@ -175,6 +198,24 @@ export const DualAuxShell: React.FC<DualAuxShellProps> = ({
   const modelMode = localModelOverride || eff?.modelMode || 'box';
   const appsList = snapshot.apps || frontendState.apps;
   const isLibraryRoute = snapshot.route === 'library-list' || snapshot.route === 'library-platforms';
+  const isLauncherRoute = !isLibraryRoute;
+
+  const platformsList = snapshot.platforms && snapshot.platforms.length > 0 ? snapshot.platforms : ctxPlatforms;
+  const showEmptyPlatforms = Boolean(snapshot.showEmptyPlatforms);
+  const visiblePlatforms = useMemo(
+    () => (showEmptyPlatforms ? platformsList : platformsList.filter((p) => p.count > 0)),
+    [platformsList, showEmptyPlatforms]
+  );
+  const activePlatformId = snapshot.selectedPlatformId || visiblePlatforms[0]?.id || platformsList[0]?.id || '';
+  const currentPlatform = useMemo(
+    () => platformsList.find((p) => p.id === activePlatformId) || visiblePlatforms[0] || platformsList[0],
+    [platformsList, visiblePlatforms, activePlatformId]
+  );
+
+  const bindFilter = snapshot.libraryBindFilter || 'all';
+  const libSearchQuery = snapshot.librarySearchQuery || '';
+  const libViewMode = snapshot.libraryViewMode || 'grid';
+  const boundStatsByPlatform = snapshot.boundStatsByPlatform || {};
 
   useEffect(() => {
     setLocalModelOverride(null);
@@ -186,6 +227,55 @@ export const DualAuxShell: React.FC<DualAuxShellProps> = ({
   useEffect(() => {
     if (bodyScrollRef.current) bodyScrollRef.current.scrollTop = 0;
   }, [focusedGame?.id, snapshot.route]);
+
+  useEffect(() => {
+    if (!isLibraryRoute) {
+      setPlatformDropdownOpen(false);
+      setLibSearchOpen(false);
+    }
+  }, [isLibraryRoute]);
+
+  useEffect(() => {
+    const strip = platStripRef.current;
+    if (!strip || !activePlatformId || !isLibraryRoute) return;
+    const activeEl = strip.querySelector<HTMLElement>(`[data-platform-id="${activePlatformId}"]`);
+    if (activeEl) {
+      activeEl.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'center' });
+    }
+  }, [activePlatformId, isLibraryRoute]);
+
+  useEffect(() => {
+    if (!platformDropdownOpen) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (dropdownWrapRef.current && !dropdownWrapRef.current.contains(e.target as Node)) {
+        setPlatformDropdownOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setPlatformDropdownOpen(false);
+    };
+    window.addEventListener('pointerdown', onPointerDown);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('pointerdown', onPointerDown);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [platformDropdownOpen]);
+
+  useEffect(() => {
+    if (!libSearchOpen) return;
+    const t = requestAnimationFrame(() => libSearchInputRef.current?.focus());
+    const onPointerDown = (e: PointerEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target?.closest('.ds-lib-search-popover') || target?.closest('.ds-lib-search-toggle')) return;
+      setLibSearchOpen(false);
+    };
+    window.addEventListener('pointerdown', onPointerDown);
+    return () => {
+      cancelAnimationFrame(t);
+      window.removeEventListener('pointerdown', onPointerDown);
+    };
+  }, [libSearchOpen]);
 
   const handleOpenHandlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     dragStartYRef.current = e.clientY;
@@ -217,172 +307,452 @@ export const DualAuxShell: React.FC<DualAuxShellProps> = ({
 
   const emitCmd = (cmd: DualScreenCommand) => onCommand({ ...cmd, timestamp: Date.now() });
 
-  const renderLibraryAux = (game: LibraryGameItem) => {
-    const coverUrl = game.media?.cover || makeFallbackCover(game.title, game.titleEn, game.platformShort, game.accent);
-    const visualSrc =
-      libVisualMode === 'miximage' && game.media?.miximage
-        ? game.media.miximage
-        : game.media?.screenshot || coverUrl;
-    const gfRating = game.ratingGf ?? game.gfStats?.rating;
+  const renderLibraryAux = (game?: LibraryGameItem) => {
+    const platCount =
+      typeof snapshot.platformGameCount === 'number' ? snapshot.platformGameCount : currentPlatform?.count ?? 0;
 
     return (
       <div className="ds-lib-aux">
-        <div className="ds-lib-aux-head">
-          <div style={{ minWidth: 0, flex: '1 1 auto' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-              <strong className="ds-lib-aux-title">{game.title}</strong>
-              <span className="pill-badge">{game.platformShort}</span>
-              <SyncBadge state={game.syncState} compact />
-            </div>
-            {game.titleEn && game.titleEn !== game.title && (
-              <div className="ds-lib-aux-sub">{game.titleEn}</div>
+        {/* 双屏游戏库下屏最上方：平台选择下拉按钮 + 可鼠标/触摸横向滚动的平台标签行 */}
+        <div className="ds-lib-plat-bar">
+          <div className="ds-lib-plat-dropdown-wrap" ref={dropdownWrapRef}>
+            <button
+              type="button"
+              className={`ds-lib-plat-dropdown-btn ${platformDropdownOpen ? 'is-open' : ''}`}
+              onClick={() => setPlatformDropdownOpen((v) => !v)}
+              aria-expanded={platformDropdownOpen}
+              title={`切换游戏平台（当前：${currentPlatform?.name || activePlatformId}）`}
+            >
+              <span className="ds-lib-plat-dropdown-name">{currentPlatform?.name || activePlatformId}</span>
+              <span className="ds-lib-plat-dropdown-cnt">({platCount})</span>
+              <Icons.ChevronDown size={12} />
+            </button>
+
+            {platformDropdownOpen && (
+              <div className="ds-lib-plat-dropdown-menu" role="menu">
+                <div className="lib-plat-dropdown-head">
+                  <span>所有平台 ({visiblePlatforms.length})</span>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <label
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 5,
+                        fontSize: 11,
+                        color: 'var(--text-muted)',
+                        cursor: 'pointer',
+                      }}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={showEmptyPlatforms}
+                        onChange={(e) => emitCmd({ type: 'SET_SHOW_EMPTY_PLATFORMS', show: e.target.checked, timestamp: Date.now() })}
+                      />
+                      <span>空平台</span>
+                    </label>
+                    <button
+                      type="button"
+                      className="btn-ghost btn-sm"
+                      onClick={() => emitCmd({ type: 'REFRESH_LIBRARY', timestamp: Date.now() })}
+                      title="刷新目录"
+                    >
+                      <Icons.Refresh size={12} />
+                    </button>
+                  </div>
+                </div>
+                <div className="lib-plat-dropdown-list vitrine-scroll">
+                  {visiblePlatforms.map((p) => {
+                    const active = p.id === activePlatformId;
+                    const webOk = p.id === 'famicom' || Boolean(RETRO_WASM_CORES[p.id]);
+                    const stats = boundStatsByPlatform[p.id];
+                    return (
+                      <button
+                        key={p.id}
+                        type="button"
+                        className={`lib-plat-dropdown-item ${active ? 'is-active' : ''}`}
+                        onClick={() => {
+                          emitCmd({ type: 'SELECT_PLATFORM', platformId: p.id, timestamp: Date.now() });
+                          setPlatformDropdownOpen(false);
+                        }}
+                      >
+                        <span
+                          className="lib-plat-dot"
+                          style={{ background: active ? '#ffffff' : 'rgba(255,255,255,0.28)' }}
+                        />
+                        <span className="lib-plat-item-name">{p.name}</span>
+                        <span className="lib-plat-item-meta">
+                          {webOk && <span className="pill-badge synced">直玩</span>}
+                          {stats && stats.total > 0 && (
+                            <span className="lib-plat-item-stat">
+                              {stats.bound}/{stats.total}
+                            </span>
+                          )}
+                          <span className="pill-badge">{p.count}</span>
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
             )}
           </div>
 
-          <div className="ds-lib-aux-controls">
-            <div className="stage-mode-capsule" role="tablist" aria-label="下屏游戏库模式">
-              <button
-                type="button"
-                role="tab"
-                aria-selected={libTab === 'metadata'}
-                className={`stage-capsule-btn ${libTab === 'metadata' ? 'is-active' : ''}`}
-                onClick={() => setLibTab('metadata')}
-              >
-                <Icons.Info size={12} />
-                <span>元数据</span>
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={libTab === 'video'}
-                className={`stage-capsule-btn ${libTab === 'video' ? 'is-active' : ''}`}
-                onClick={() => setLibTab('video')}
-              >
-                <Icons.Film size={12} />
-                <span>演示视频</span>
-              </button>
-            </div>
-
-            <HeroLaunchVersionButton
-              game={game}
-              dropdownPlacement="down"
-              compact={true}
-              gameConfigOverride={gameCfg}
-              onLaunchOverride={(gid, rid) => emitCmd({ type: 'LAUNCH_GAME', gameId: gid, releaseId: rid, timestamp: Date.now() })}
-              onSelectReleaseOverride={(gid, rid) => emitCmd({ type: 'SELECT_RELEASE', gameId: gid, releaseId: rid, timestamp: Date.now() })}
-            />
+          <div className="ds-lib-plat-strip" ref={platStripRef} {...platStripDragProps}>
+            {visiblePlatforms.map((p) => {
+              const active = p.id === activePlatformId;
+              return (
+                <button
+                  key={p.id}
+                  type="button"
+                  data-platform-id={p.id}
+                  className={`ds-lib-plat-tab ${active ? 'is-active' : ''}`}
+                  onClick={() => emitCmd({ type: 'SELECT_PLATFORM', platformId: p.id, timestamp: Date.now() })}
+                  title={`${p.name} (${p.count})`}
+                >
+                  {p.short || p.name}
+                </button>
+              );
+            })}
           </div>
         </div>
 
-        <div className="ds-lib-aux-body vitrine-scroll" ref={bodyScrollRef}>
-          {libTab === 'video' ? (
-            <LibraryAuxVideoStage game={game} />
-          ) : (
-            <div className="ds-lib-meta-grid">
-              <div className="detail-card ds-lib-meta-media">
-                <div className="detail-card-head">
-                  <span className="detail-card-label">视觉与封面</span>
-                  <div className="stage-mode-capsule">
-                    <button
-                      type="button"
-                      className={`stage-capsule-btn ${libVisualMode === 'miximage' ? 'is-active' : ''}`}
-                      onClick={() => setLibVisualMode('miximage')}
-                    >
-                      Miximage
-                    </button>
-                    <button
-                      type="button"
-                      className={`stage-capsule-btn ${libVisualMode === 'cover' ? 'is-active' : ''}`}
-                      onClick={() => setLibVisualMode('cover')}
-                    >
-                      封面/截图
-                    </button>
-                    <button
-                      type="button"
-                      className={`stage-capsule-btn ${libVisualMode === '3d' ? 'is-active' : ''}`}
-                      onClick={() => setLibVisualMode('3d')}
-                    >
-                      3D
-                    </button>
-                  </div>
+        {!game ? (
+          <div className="rpduo-aux-empty" style={{ flex: 1 }}>
+            <Icons.Gamepad size={24} />
+            <strong>当前筛选条件暂无作品</strong>
+          </div>
+        ) : (
+          <>
+            <div className="ds-lib-aux-head">
+              <div style={{ minWidth: 0, flex: '1 1 auto' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                  <strong className="ds-lib-aux-title">{game.title}</strong>
+                  <span className="pill-badge">{game.platformShort}</span>
+                  <SyncBadge state={game.syncState} compact />
                 </div>
-                <div className="ds-lib-media-box">
-                  {libVisualMode === '3d' ? (
-                    <Showcase3D
-                      game={game}
-                      modelMode={modelMode}
-                      interactive={true}
-                      frameless={true}
-                      showRing={false}
-                      spatialBg={false}
-                      height={180}
-                      onToggleMode={() =>
-                        setLocalModelOverride(modelMode === 'box' ? 'cart' : modelMode === 'cart' ? 'vc' : 'box')
-                      }
-                    />
-                  ) : (
-                    <img src={visualSrc} alt={game.title} />
-                  )}
-                </div>
+                {game.titleEn && game.titleEn !== game.title && (
+                  <div className="ds-lib-aux-sub">{game.titleEn}</div>
+                )}
               </div>
 
-              <div className="detail-card ds-lib-meta-info">
-                <div className="detail-card-head">
-                  <span className="detail-card-label">作品档案与评分</span>
-                  <div style={{ display: 'flex', gap: 6 }}>
-                    {game.media?.manual && (
-                      <button type="button" className="btn-ghost btn-sm" onClick={() => setManualOpen(true)}>
-                        <Icons.BookOpen size={12} />
-                        <span>说明书</span>
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      className="btn-ghost btn-sm"
-                      onClick={() => emitCmd({ type: 'TOGGLE_IN_LAUNCHER', gameId: game.id, timestamp: Date.now() })}
-                    >
-                      {gameCfg.inLauncher ? <Icons.Check size={12} /> : <Icons.Plus size={12} />}
-                      <span>{gameCfg.inLauncher ? '已在启动页' : '加入启动页'}</span>
-                    </button>
-                    <button
-                      type="button"
-                      className="btn-ghost btn-sm"
-                      onClick={() => emitCmd({ type: 'OPEN_GAME_MENU', gameId: game.id, tab: 'config', timestamp: Date.now() })}
-                    >
-                      <Icons.Sliders size={12} />
-                    </button>
-                  </div>
+              <div className="ds-lib-aux-controls">
+                <div className="stage-mode-capsule" role="tablist" aria-label="下屏游戏库模式">
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={libTab === 'metadata'}
+                    className={`stage-capsule-btn ${libTab === 'metadata' ? 'is-active' : ''}`}
+                    onClick={() => setLibTab('metadata')}
+                  >
+                    <Icons.Info size={12} />
+                    <span>元数据</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={libTab === 'video'}
+                    className={`stage-capsule-btn ${libTab === 'video' ? 'is-active' : ''}`}
+                    onClick={() => setLibTab('video')}
+                  >
+                    <Icons.Film size={12} />
+                    <span>演示视频</span>
+                  </button>
                 </div>
 
-                <div className="meta-facts">
-                  {game.metascore != null && <span className="meta-fact-chip">Metascore {game.metascore}</span>}
-                  {gfRating != null && <span className="meta-fact-chip">GameFAQs {gfRating}/5</span>}
-                  {game.ratingSs && <span className="meta-fact-chip">SS {game.ratingSs}</span>}
-                  {game.gfStats?.lengthHours != null && (
-                    <span className="meta-fact-chip">约 {game.gfStats.lengthHours} 小时</span>
-                  )}
-                  {game.developer && <span className="meta-fact-chip">{game.developer}</span>}
-                  {game.publisher && <span className="meta-fact-chip">{game.publisher}</span>}
-                  {game.releaseDate && <span className="meta-fact-chip">{game.releaseDate}</span>}
-                  {game.genre && <span className="meta-fact-chip">{game.genre}</span>}
-                  <span className="meta-fact-chip">{game.players || '1 人'}</span>
-                  <span className="meta-fact-chip">{game.releases.length} 版本</span>
-                </div>
-
-                <p className="ds-lib-synopsis">
-                  {game.synopsis || '暂无剧情简介，可进入独立设置补充或重新刮削元数据。'}
-                </p>
+                <HeroLaunchVersionButton
+                  game={game}
+                  dropdownPlacement="down"
+                  compact={true}
+                  gameConfigOverride={gameCfg}
+                  onLaunchOverride={(gid, rid) => emitCmd({ type: 'LAUNCH_GAME', gameId: gid, releaseId: rid, timestamp: Date.now() })}
+                  onSelectReleaseOverride={(gid, rid) => emitCmd({ type: 'SELECT_RELEASE', gameId: gid, releaseId: rid, timestamp: Date.now() })}
+                />
               </div>
             </div>
-          )}
-        </div>
-        {manualOpen && <ManualModal game={game} onClose={() => setManualOpen(false)} />}
+
+            <div className="ds-lib-aux-body vitrine-scroll" ref={bodyScrollRef}>
+              {libTab === 'video' ? (
+                <LibraryAuxVideoStage game={game} />
+              ) : (
+                <div className="ds-lib-meta-grid">
+                  <div className="detail-card ds-lib-meta-media">
+                    <div className="detail-card-head">
+                      <span className="detail-card-label">视觉与封面</span>
+                      <div className="stage-mode-capsule">
+                        <button
+                          type="button"
+                          className={`stage-capsule-btn ${libVisualMode === 'miximage' ? 'is-active' : ''}`}
+                          onClick={() => setLibVisualMode('miximage')}
+                        >
+                          Miximage
+                        </button>
+                        <button
+                          type="button"
+                          className={`stage-capsule-btn ${libVisualMode === 'cover' ? 'is-active' : ''}`}
+                          onClick={() => setLibVisualMode('cover')}
+                        >
+                          封面/截图
+                        </button>
+                        <button
+                          type="button"
+                          className={`stage-capsule-btn ${libVisualMode === '3d' ? 'is-active' : ''}`}
+                          onClick={() => setLibVisualMode('3d')}
+                        >
+                          3D
+                        </button>
+                      </div>
+                    </div>
+                    <div className="ds-lib-media-box">
+                      {libVisualMode === '3d' ? (
+                        <Showcase3D
+                          game={game}
+                          modelMode={modelMode}
+                          interactive={true}
+                          frameless={true}
+                          showRing={false}
+                          spatialBg={false}
+                          height={180}
+                          onToggleMode={() =>
+                            setLocalModelOverride(modelMode === 'box' ? 'cart' : modelMode === 'cart' ? 'vc' : 'box')
+                          }
+                        />
+                      ) : (
+                        <img
+                          src={
+                            libVisualMode === 'miximage' && game.media?.miximage
+                              ? game.media.miximage
+                              : game.media?.screenshot ||
+                                game.media?.cover ||
+                                makeFallbackCover(game.title, game.titleEn, game.platformShort, game.accent)
+                          }
+                          alt={game.title}
+                        />
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="detail-card ds-lib-meta-info">
+                    <div className="detail-card-head">
+                      <span className="detail-card-label">作品档案与评分</span>
+                      <div style={{ display: 'flex', gap: 6 }}>
+                        {game.media?.manual && (
+                          <button type="button" className="btn-ghost btn-sm" onClick={() => setManualOpen(true)}>
+                            <Icons.BookOpen size={12} />
+                            <span>说明书</span>
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          className="btn-ghost btn-sm"
+                          onClick={() => emitCmd({ type: 'TOGGLE_IN_LAUNCHER', gameId: game.id, timestamp: Date.now() })}
+                        >
+                          {gameCfg.inLauncher ? <Icons.Check size={12} /> : <Icons.Plus size={12} />}
+                          <span>{gameCfg.inLauncher ? '已在启动页' : '加入启动页'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          className="btn-ghost btn-sm"
+                          onClick={() => emitCmd({ type: 'OPEN_GAME_MENU', gameId: game.id, tab: 'config', timestamp: Date.now() })}
+                        >
+                          <Icons.Sliders size={12} />
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="meta-facts">
+                      {game.metascore != null && <span className="meta-fact-chip">Metascore {game.metascore}</span>}
+                      {(game.ratingGf ?? game.gfStats?.rating) != null && (
+                        <span className="meta-fact-chip">GameFAQs {game.ratingGf ?? game.gfStats?.rating}/5</span>
+                      )}
+                      {game.ratingSs && <span className="meta-fact-chip">SS {game.ratingSs}</span>}
+                      {game.gfStats?.lengthHours != null && (
+                        <span className="meta-fact-chip">约 {game.gfStats.lengthHours} 小时</span>
+                      )}
+                      {game.developer && <span className="meta-fact-chip">{game.developer}</span>}
+                      {game.publisher && <span className="meta-fact-chip">{game.publisher}</span>}
+                      {game.releaseDate && <span className="meta-fact-chip">{game.releaseDate}</span>}
+                      {game.genre && <span className="meta-fact-chip">{game.genre}</span>}
+                      <span className="meta-fact-chip">{game.players || '1 人'}</span>
+                      <span className="meta-fact-chip">{game.releases.length} 版本</span>
+                    </div>
+
+                    <p className="ds-lib-synopsis">
+                      {game.synopsis || '暂无剧情简介，可进入独立设置补充或重新刮削元数据。'}
+                    </p>
+                  </div>
+                </div>
+              )}
+            </div>
+            {manualOpen && <ManualModal game={game} onClose={() => setManualOpen(false)} />}
+          </>
+        )}
       </div>
     );
   };
 
   return (
     <div className={`rpduo-aux-shell is-${role}`}>
+      {/* 双屏模式统一导航顶栏：从上屏下移至下屏；游戏库模式下同步承载过滤/搜索/视图切换 */}
+      <header className="rpduo-aux-topnav">
+        <nav className="rpduo-aux-navtabs" role="tablist" aria-label="双屏主导航">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={!appsOpen && isLauncherRoute}
+            className={`rpduo-aux-navtab ${!appsOpen && isLauncherRoute ? 'is-active' : ''}`}
+            onClick={() => {
+              setAppsOpen(false);
+              emitCmd({ type: 'SET_ROUTE', route: 'launcher', launcherTab: 'games', timestamp: Date.now() });
+            }}
+          >
+            游戏
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={appsOpen}
+            className={`rpduo-aux-navtab ${appsOpen ? 'is-active' : ''}`}
+            onClick={() => setAppsOpen((v) => !v)}
+          >
+            应用
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={!appsOpen && isLibraryRoute}
+            className={`rpduo-aux-navtab ${!appsOpen && isLibraryRoute ? 'is-active' : ''}`}
+            onClick={() => {
+              setAppsOpen(false);
+              emitCmd({ type: 'SET_ROUTE', route: 'library-list', timestamp: Date.now() });
+            }}
+          >
+            游戏库
+          </button>
+        </nav>
+
+        <div className="rpduo-aux-navright">
+          {isLibraryRoute && (
+            <div className="rpduo-aux-lib-tools">
+              <div className="rpduo-aux-filter-pills" role="group" aria-label="匹配过滤">
+                <button
+                  type="button"
+                  className={`rpduo-aux-filter-btn ${bindFilter === 'all' ? 'is-active' : ''}`}
+                  onClick={() => emitCmd({ type: 'SET_LIBRARY_BIND_FILTER', filter: 'all', timestamp: Date.now() })}
+                >
+                  全部
+                </button>
+                <button
+                  type="button"
+                  className={`rpduo-aux-filter-btn ${bindFilter === 'bound' ? 'is-active' : ''}`}
+                  onClick={() => emitCmd({ type: 'SET_LIBRARY_BIND_FILTER', filter: 'bound', timestamp: Date.now() })}
+                >
+                  已匹配
+                </button>
+                <button
+                  type="button"
+                  className={`rpduo-aux-filter-btn ${bindFilter === 'unbound' ? 'is-active' : ''}`}
+                  onClick={() => emitCmd({ type: 'SET_LIBRARY_BIND_FILTER', filter: 'unbound', timestamp: Date.now() })}
+                >
+                  未绑定
+                </button>
+              </div>
+
+              <button
+                type="button"
+                className={`rpduo-aux-icon-btn ds-lib-search-toggle ${libSearchOpen ? 'is-open' : ''} ${libSearchQuery ? 'has-query' : ''}`}
+                onClick={() => setLibSearchOpen((v) => !v)}
+                title="过滤当前平台游戏"
+                aria-label="过滤当前平台游戏"
+              >
+                <Icons.Search size={13} />
+              </button>
+
+              {libSearchOpen && (
+                <div className="ds-lib-search-popover" role="search">
+                  <Icons.Search size={12} />
+                  <input
+                    ref={libSearchInputRef}
+                    className="input-field"
+                    value={libSearchQuery}
+                    onChange={(e) => emitCmd({ type: 'SET_LIBRARY_SEARCH', query: e.target.value, timestamp: Date.now() })}
+                    placeholder="过滤当前平台..."
+                  />
+                  {libSearchQuery && (
+                    <button
+                      type="button"
+                      className="lib-search-clear"
+                      onClick={() => emitCmd({ type: 'SET_LIBRARY_SEARCH', query: '', timestamp: Date.now() })}
+                      aria-label="清空"
+                    >
+                      <Icons.Close size={11} />
+                    </button>
+                  )}
+                </div>
+              )}
+
+              <div className="rpduo-aux-view-toggle" role="tablist" aria-label="游戏库视图">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={libViewMode === 'list'}
+                  className={`rpduo-aux-view-btn ${libViewMode === 'list' ? 'is-active' : ''}`}
+                  onClick={() => emitCmd({ type: 'SET_LIBRARY_VIEW_MODE', mode: 'list', timestamp: Date.now() })}
+                  title="列表视图"
+                  aria-label="列表视图"
+                >
+                  <Icons.List size={12} />
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={libViewMode === 'grid'}
+                  className={`rpduo-aux-view-btn ${libViewMode === 'grid' ? 'is-active' : ''}`}
+                  onClick={() => emitCmd({ type: 'SET_LIBRARY_VIEW_MODE', mode: 'grid', timestamp: Date.now() })}
+                  title="图标视图"
+                  aria-label="图标视图"
+                >
+                  <Icons.Grid size={12} />
+                </button>
+              </div>
+            </div>
+          )}
+
+          <button
+            type="button"
+            className="rpduo-aux-icon-btn"
+            onClick={() => (onOpenSearch ? onOpenSearch() : emitCmd({ type: 'OPEN_SEARCH', timestamp: Date.now() }))}
+            title="全局搜索"
+            aria-label="全局搜索"
+          >
+            <Icons.Search size={14} />
+          </button>
+          <button
+            type="button"
+            className="rpduo-aux-icon-btn"
+            onClick={() => (onOpenSettings ? onOpenSettings() : emitCmd({ type: 'OPEN_SETTINGS', timestamp: Date.now() }))}
+            title="系统设置"
+            aria-label="系统设置"
+          >
+            <Icons.Settings size={14} />
+          </button>
+          <button
+            type="button"
+            className="rpduo-aux-avatar-btn"
+            onClick={() => (onOpenAccount ? onOpenAccount() : emitCmd({ type: 'OPEN_ACCOUNT', timestamp: Date.now() }))}
+            title={activeProfile ? `${activeProfile.localName || activeProfile.displayName || activeProfile.handle} · 切换用户` : '账户'}
+            aria-label="切换用户"
+          >
+            {activeProfile ? (
+              <span style={{ fontSize: 11.5, fontWeight: 800 }}>
+                {activeProfile.localAvatar || activeProfile.avatar || [...(activeProfile.localName || activeProfile.displayName || activeProfile.handle || '?')][0]}
+              </span>
+            ) : (
+              <Icons.User size={13} />
+            )}
+          </button>
+        </div>
+      </header>
+
       <div
         className="rpduo-aux-scroll vitrine-scroll"
         ref={!isLibraryRoute ? bodyScrollRef : undefined}
@@ -395,13 +765,13 @@ export const DualAuxShell: React.FC<DualAuxShellProps> = ({
           }
         }}
       >
-        {!focusedGame ? (
+        {isLibraryRoute ? (
+          renderLibraryAux(focusedGame)
+        ) : !focusedGame ? (
           <div className="rpduo-aux-empty">
             <Icons.Gamepad size={26} />
             <strong>等待上屏同步游戏数据…</strong>
           </div>
-        ) : isLibraryRoute ? (
-          renderLibraryAux(focusedGame)
         ) : (
           <div className="rpduo-launcher-aux-wrap">
             <LauncherInlineDetail
@@ -460,7 +830,7 @@ export const DualAuxShell: React.FC<DualAuxShellProps> = ({
           <button
             type="button"
             className="btn-ghost btn-sm"
-            style={{ position: 'absolute', right: 12, padding: '2px 8px', fontSize: 11 }}
+            style={{ position: 'absolute', right: 10, padding: '2px 8px', fontSize: 10.5 }}
             onClick={(e) => {
               e.stopPropagation();
               onExitDual();
@@ -495,6 +865,9 @@ export const DualAuxShell: React.FC<DualAuxShellProps> = ({
           />
         </div>
       </div>
+
+      {/* 下屏弹窗宿主容器：双屏模式下搜索 / 设置 / 用户切换弹窗统一渲染于此 */}
+      <div id="rpduo-aux-modal-host" className="rpduo-aux-modal-host" />
     </div>
   );
 };

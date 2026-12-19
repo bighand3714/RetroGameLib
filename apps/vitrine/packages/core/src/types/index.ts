@@ -216,10 +216,41 @@ export interface WorkSaveSummary {
   has_archive?: boolean;
 }
 
+export type GameStatBreakdownValue = number | string | { count?: number; pct?: number; percent?: number; votes?: number };
+export type GameStatBreakdownMap = Record<string, GameStatBreakdownValue>;
+
 export interface GameCommunityStats {
   rating?: string | number | null;
+  ratingVotes?: number | null;
+  ratingBreakdown?: GameStatBreakdownMap;
   difficulty?: string | null;
+  difficultyScore?: number | null;
+  difficultyVotes?: number | null;
+  difficultyBreakdown?: GameStatBreakdownMap;
   lengthHours?: string | number | null;
+  lengthVotes?: number | null;
+  lengthBreakdown?: GameStatBreakdownMap;
+  ownershipBreakdown?: GameStatBreakdownMap;
+  progressBreakdown?: GameStatBreakdownMap;
+}
+
+export interface GameCreditRole {
+  role: string;
+  names: string[];
+}
+
+export interface GameCreditPlatform {
+  platform: string;
+  roles: GameCreditRole[];
+}
+
+export interface GameAchievementsSummary {
+  unlocked: number;
+  total: number;
+  points?: number;
+  totalPoints?: number;
+  mastery?: boolean;
+  gameUrl?: string;
 }
 
 export interface AlsoPlayingItem {
@@ -261,6 +292,8 @@ export interface LibraryGameItem {
   ratingGf?: number | null;
   metascore?: number | null;
   gfStats?: GameCommunityStats;
+  credits?: GameCreditPlatform[];
+  achievements?: GameAchievementsSummary;
   alsoPlaying?: AlsoPlayingItem[];
   mediaGallery?: MediaGalleryItem[];
   bindStatus?: string;

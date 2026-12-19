@@ -470,6 +470,14 @@ interface VitrineContextValue {
   setLauncherTab: (t: LauncherTab) => void;
   selectedPlatformId: string;
   setSelectedPlatformId: (pid: string) => void;
+  libraryBindFilter: 'all' | 'bound' | 'unbound';
+  setLibraryBindFilter: (f: 'all' | 'bound' | 'unbound') => void;
+  librarySearchQuery: string;
+  setLibrarySearchQuery: (q: string) => void;
+  showEmptyPlatforms: boolean;
+  setShowEmptyPlatforms: (v: boolean) => void;
+  dualLibraryViewMode: 'grid' | 'list';
+  setDualLibraryViewMode: (m: 'grid' | 'list') => void;
   selectedGameId: string;
   setSelectedGameId: (gid: string) => void;
   detailBackRoute: AppRoute;
@@ -571,6 +579,13 @@ export const VitrineProvider: React.FC<{ children: React.ReactNode }> = ({ child
   }, []);
   const [launcherTab, setLauncherTab] = useState<LauncherTab>('games');
   const [selectedPlatformId, setSelectedPlatformId] = useState<string>('famicom');
+  const [libraryBindFilter, setLibraryBindFilter] = useState<'all' | 'bound' | 'unbound'>('all');
+  const [librarySearchQuery, setLibrarySearchQuery] = useState<string>('');
+  const [showEmptyPlatforms, setShowEmptyPlatforms] = useState<boolean>(false);
+  const [dualLibraryViewMode, setDualLibraryViewMode] = useState<'grid' | 'list'>('grid');
+  useEffect(() => {
+    if (dualActive) setDualLibraryViewMode('grid');
+  }, [dualActive]);
   const [selectedGameId, setSelectedGameId] = useState<string>('');
   const [detailBackRoute, setDetailBackRoute] = useState<AppRoute>('launcher');
 
@@ -1034,8 +1049,15 @@ export const VitrineProvider: React.FC<{ children: React.ReactNode }> = ({ child
         theme: nextTheme,
         global: nextGlobal,
       });
+      if (dualRole === 'auxiliary' && typeof window !== 'undefined') {
+        window.dispatchEvent(
+          new CustomEvent('vitrine:aux-command', {
+            detail: { type: 'UPDATE_GLOBAL_SETTINGS', patch, theme, timestamp: Date.now() },
+          })
+        );
+      }
     },
-    [frontendState, persistFrontendState]
+    [dualRole, frontendState, persistFrontendState]
   );
 
   const updatePlatformDefault = useCallback(
@@ -1660,6 +1682,14 @@ export const VitrineProvider: React.FC<{ children: React.ReactNode }> = ({ child
     setLauncherTab,
     selectedPlatformId,
     setSelectedPlatformId,
+    libraryBindFilter,
+    setLibraryBindFilter,
+    librarySearchQuery,
+    setLibrarySearchQuery,
+    showEmptyPlatforms,
+    setShowEmptyPlatforms,
+    dualLibraryViewMode,
+    setDualLibraryViewMode,
     selectedGameId,
     setSelectedGameId,
     detailBackRoute,

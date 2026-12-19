@@ -24,15 +24,10 @@ export function resolveTileMetrics(
 ): TileMetrics {
   // 仅矮屏 + 窄宽同时满足时进入紧凑档；1280×720 及以上桌面返回原公式结果，逐像素不变。
   const isCompactViewport = viewportHeight <= 600 && innerWidth <= 1160;
-  // 150% 档（桌面 1920×1080 放大 150% ≈ 1280×720；兼容 1366×768 / 140% 视口）：
-  // 以 16:9 启动页横向排下 8 个中等图标为基准，把基准短边放大 18%。
-  // 该条件与 responsive-handheld.css 的「150% 档」媒体查询保持同一口径。
-  const isZoom150Viewport =
-    !isCompactViewport &&
-    viewportWidth > 1024 &&
-    viewportWidth <= 1400 &&
-    viewportHeight > 600 &&
-    viewportHeight <= 800;
+  // 以 100% (1920×1080) 下的实测短边为基准（大 241 / 中 165 / 小 89），
+  // 随缩放温和放大：100% → 150% → 200% 物理尺寸约 1.00× → 1.044× → 1.087×。
+  // 大图标在 200% (960×540) 一行约可见 6.5 个；其余两档用同一放大比例。
+  const zoom = Math.max(1, Math.min(2.2, 1920 / Math.max(320, viewportWidth)));
   const focusScale = isCompactViewport
     ? size === 'large'
       ? 1.1
@@ -44,18 +39,6 @@ export function resolveTileMetrics(
       : size === 'small'
         ? 1.38
         : 1.24;
-  let preferredShortEdge = isCompactViewport
-    ? size === 'large'
-      ? Math.min(140, Math.max(96, Math.round(viewportHeight * 0.2)))
-      : size === 'small'
-        ? Math.min(70, Math.max(46, Math.round(viewportHeight * 0.09)))
-        : Math.min(104, Math.max(72, Math.round(viewportHeight * 0.155)))
-    : size === 'large'
-      ? Math.min(260, Math.max(120, Math.round(viewportHeight * 0.25)))
-      : size === 'small'
-        ? Math.min(92, Math.max(54, Math.round(viewportHeight * 0.095)))
-        : Math.min(164, Math.max(92, Math.round(viewportHeight * 0.165)));
-  if (isZoom150Viewport) preferredShortEdge = Math.round(preferredShortEdge * 1.18);
   const gap = isCompactViewport
     ? size === 'small'
       ? 8
@@ -67,9 +50,24 @@ export function resolveTileMetrics(
       : size === 'large'
         ? 18
         : 14;
+
+  if (zoom > 1.02) {
+    const b100 = size === 'large' ? 241 : size === 'small' ? 89 : 165;
+    const physMul = 1 + (zoom - 1) * 0.1; // 线性放大：100% 1.00× | 150% 1.05× | 200% 1.10×
+    const shortEdge = Math.max(48, Math.round((b100 * physMul) / zoom));
+    const columns = Math.max(2, Math.floor((innerWidth + gap) / (shortEdge + gap)));
+    return { shortEdge, gap, focusScale, columns };
+  }
+
+  const preferredShortEdge =
+    size === 'large'
+      ? Math.min(260, Math.max(120, Math.round(viewportHeight * 0.25)))
+      : size === 'small'
+        ? Math.min(92, Math.max(54, Math.round(viewportHeight * 0.095)))
+        : Math.min(164, Math.max(92, Math.round(viewportHeight * 0.165)));
   const columns = Math.max(3, Math.round((innerWidth + gap) / (preferredShortEdge + gap)));
   const shortEdge = Math.max(
-    isCompactViewport ? 44 : 52,
+    52,
     Math.floor((innerWidth - (columns - 1) * gap) / (columns + (focusScale - 1)))
   );
   return { shortEdge, gap, focusScale, columns };

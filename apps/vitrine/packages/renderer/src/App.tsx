@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { LAUNCHER_ALL_ID, VitrineProvider, useVitrine } from './store/VitrineContext';
+import { createPortal } from 'react-dom';
+import { LAUNCHER_ALL_ID, type SettingsTab, VitrineProvider, useVitrine } from './store/VitrineContext';
 import { vitrineClient } from './api/vitrineClient';
 import { LauncherView } from './components/LauncherView';
 import { LauncherAllView } from './components/LauncherAllView';
@@ -10,6 +11,7 @@ import { SettingsModal } from './components/SettingsModal';
 import { LaunchOverlay, TaskTray, VersionModal } from './components/VersionAndLaunchModals';
 import { ConfirmModal } from './components/ConfirmModal';
 import { DualAuxShell } from './components/DualAuxShell';
+import { LauncherLayoutEditor } from './components/LauncherLayoutEditor';
 import { useAuth } from './store/authContext';
 import { RETRO_WASM_CORES } from './components/WebRetroPlayer';
 import { makeFallbackFanart } from './utils/coverArt';
@@ -181,6 +183,16 @@ const VitrineShell: React.FC = () => {
     launcherTab,
     setLauncherTab,
     selectedPlatformId,
+    setSelectedPlatformId,
+    platforms,
+    libraryBindFilter,
+    setLibraryBindFilter,
+    librarySearchQuery,
+    setLibrarySearchQuery,
+    showEmptyPlatforms,
+    setShowEmptyPlatforms,
+    dualLibraryViewMode,
+    setDualLibraryViewMode,
     launcherGames,
     games,
     frontendState,
@@ -190,6 +202,8 @@ const VitrineShell: React.FC = () => {
     openGameDetail,
     openGameMenu,
     openSettings,
+    updateGlobalSettings,
+    refreshAll,
     launchGame,
     launchApp,
     selectGameRelease,
@@ -222,6 +236,13 @@ const VitrineShell: React.FC = () => {
   // RP Duo 双屏状态：'single' | 'simulated' | 'primary' | 'auxiliary'
   const [auxSnapshot, setAuxSnapshot] = useState<DualScreenStateSnapshot | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
+  const [layoutEditorOpen, setLayoutEditorOpen] = useState(() => {
+    try {
+      return new URLSearchParams(window.location.search).get('layoutEditor') === '1';
+    } catch {
+      return false;
+    }
+  });
   const [searchQ, setSearchQ] = useState('');
   const [searchBusy, setSearchBusy] = useState(false);
   const [searchHits, setSearchHits] = useState<
@@ -325,6 +346,16 @@ const VitrineShell: React.FC = () => {
       unsub();
       bus.dispose();
     };
+  }, [dualRole]);
+
+  useEffect(() => {
+    if (dualRole !== 'auxiliary') return;
+    const onAuxCmd = (ev: Event) => {
+      const cmd = (ev as CustomEvent<DualScreenCommand>).detail;
+      if (cmd) busRef.current?.sendCommand(cmd);
+    };
+    window.addEventListener('vitrine:aux-command', onAuxCmd);
+    return () => window.removeEventListener('vitrine:aux-command', onAuxCmd);
   }, [dualRole]);
 
   // 仅在首次启动检测到 Android 物理副屏时自动进入双屏（退出后不再强行重新拉回）
@@ -556,10 +587,24 @@ const VitrineShell: React.FC = () => {
     [dualRole, selectedGameId, route, openGameMenu, openGameDetail]
   );
 
+  useEffect(() => {
+    const onOpenEditor = () => setLayoutEditorOpen(true);
+    window.addEventListener('vitrine:open-layout-editor', onOpenEditor);
+    return () => window.removeEventListener('vitrine:open-layout-editor', onOpenEditor);
+  }, []);
+
   // 全场景键盘映射（支持全界面 4 向焦点移动、确认、返回、搜素、设置、页签与双屏切换）
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (isEmulatorPlaying) return;
+
+      if (e.key === 'F9') {
+        e.preventDefault();
+        setLayoutEditorOpen((v) => !v);
+        return;
+      }
+
+      if (layoutEditorOpen) return;
 
       const target = e.target as HTMLElement | null;
       const tagName = target?.tagName || '';
@@ -853,6 +898,7 @@ const VitrineShell: React.FC = () => {
     return () => cancelAnimationFrame(raf);
   }, [
     isEmulatorPlaying,
+    layoutEditorOpen,
     confirmState,
   ]);
 
@@ -894,6 +940,30 @@ const VitrineShell: React.FC = () => {
     () => (liveSnapshotGameRaw ? getMergedGameDisplay(liveSnapshotGameRaw) : undefined),
     [liveSnapshotGameRaw, getMergedGameDisplay]
   );
+  const boundStatsByPlatform = useMemo(() => {
+    const map: Record<string, { total: number; bound: number }> = {};
+    games.forEach((g) => {
+      if (!map[g.platformId]) map[g.platformId] = { total: 0, bound: 0 };
+      map[g.platformId].total += 1;
+      if (g.scraped) map[g.platformId].bound += 1;
+    });
+    return map;
+  }, [games]);
+
+  const currentPlatformCount = useMemo(() => {
+    const q = librarySearchQuery.trim().toLowerCase();
+    return games.filter((g) => {
+      if (g.platformId !== selectedPlatformId) return false;
+      if (libraryBindFilter === 'bound' && !g.scraped) return false;
+      if (libraryBindFilter === 'unbound' && g.scraped) return false;
+      if (q) {
+        const m = getMergedGameDisplay(g);
+        return `${m.title} ${m.titleEn} ${m.developer} ${m.publisher}`.toLowerCase().includes(q);
+      }
+      return true;
+    }).length;
+  }, [games, selectedPlatformId, libraryBindFilter, librarySearchQuery, getMergedGameDisplay]);
+
   const liveDualSnapshot = useMemo<DualScreenStateSnapshot>(
     () => ({
       route,
@@ -905,6 +975,13 @@ const VitrineShell: React.FC = () => {
       apps: frontendState.apps,
       dualAppsOpenNonce,
       backendOnline,
+      platforms,
+      libraryBindFilter,
+      librarySearchQuery,
+      libraryViewMode: dualLibraryViewMode,
+      showEmptyPlatforms,
+      platformGameCount: currentPlatformCount,
+      boundStatsByPlatform,
     }),
     [
       route,
@@ -916,12 +993,53 @@ const VitrineShell: React.FC = () => {
       frontendState.apps,
       dualAppsOpenNonce,
       backendOnline,
+      platforms,
+      libraryBindFilter,
+      librarySearchQuery,
+      dualLibraryViewMode,
+      showEmptyPlatforms,
+      currentPlatformCount,
+      boundStatsByPlatform,
     ]
   );
 
   const executeDualCommand = useCallback(
     (cmd: DualScreenCommand) => {
       switch (cmd.type) {
+        case 'SET_ROUTE':
+          setRoute(cmd.route);
+          if (cmd.launcherTab) setLauncherTab(cmd.launcherTab);
+          break;
+        case 'SELECT_PLATFORM':
+          setSelectedPlatformId(cmd.platformId);
+          break;
+        case 'SET_LIBRARY_BIND_FILTER':
+          setLibraryBindFilter(cmd.filter);
+          break;
+        case 'SET_LIBRARY_SEARCH':
+          setLibrarySearchQuery(cmd.query);
+          break;
+        case 'SET_LIBRARY_VIEW_MODE':
+          setDualLibraryViewMode(cmd.mode);
+          break;
+        case 'SET_SHOW_EMPTY_PLATFORMS':
+          setShowEmptyPlatforms(cmd.show);
+          break;
+        case 'REFRESH_LIBRARY':
+          void refreshAll(false);
+          break;
+        case 'OPEN_SEARCH':
+          setSearchOpen(true);
+          break;
+        case 'OPEN_SETTINGS':
+          openSettings((cmd.tab as SettingsTab) || 'global');
+          break;
+        case 'OPEN_ACCOUNT':
+          handleOpenAccountSwitcher();
+          break;
+        case 'UPDATE_GLOBAL_SETTINGS':
+          updateGlobalSettings(cmd.patch, cmd.theme);
+          break;
         case 'SELECT_GAME':
           setSelectedGameId(cmd.gameId);
           break;
@@ -960,6 +1078,17 @@ const VitrineShell: React.FC = () => {
       }
     },
     [
+      setRoute,
+      setLauncherTab,
+      setSelectedPlatformId,
+      setLibraryBindFilter,
+      setLibrarySearchQuery,
+      setDualLibraryViewMode,
+      setShowEmptyPlatforms,
+      refreshAll,
+      openSettings,
+      handleOpenAccountSwitcher,
+      updateGlobalSettings,
       setSelectedGameId,
       launchGame,
       selectGameRelease,
@@ -998,6 +1127,77 @@ const VitrineShell: React.FC = () => {
     busRef.current?.publishSnapshot(liveDualSnapshot);
   }, [dualRole, liveDualSnapshot]);
 
+  const searchModalNode = searchOpen ? (
+    <div className="modal-backdrop" data-nav-scope="search" onClick={() => setSearchOpen(false)}>
+      <div ref={searchModalRef} className="modal-panel" style={{ maxWidth: 620 }} onClick={(e) => e.stopPropagation()}>
+        <div className="modal-head">
+          <div>
+            <div className="modal-head-kicker">搜索游戏库</div>
+            <h3>全局搜索</h3>
+          </div>
+          <button className="btn-ghost btn-sm" onClick={() => setSearchOpen(false)} aria-label="关闭搜索">
+            <Icons.Close size={14} />
+            <span>关闭</span>
+          </button>
+        </div>
+        <div className="modal-body">
+          <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
+            <span style={{ position: 'absolute', left: 12, color: 'var(--text-muted)', display: 'inline-flex', pointerEvents: 'none' }}>
+              <Icons.Search size={15} />
+            </span>
+            <input
+              ref={searchInputRef}
+              autoFocus
+              className="input-field"
+              style={{ paddingLeft: 36 }}
+              value={searchQ}
+              onChange={(e) => setSearchQ(e.target.value)}
+              placeholder="输入游戏名称、开发商或平台..."
+            />
+          </div>
+          {searchBusy && <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>检索中...</div>}
+          {!searchBusy && searchQ.trim() && searchHits.length === 0 && (
+            <div style={{ fontSize: 13, color: 'var(--text-muted)', padding: '14px 0', textAlign: 'center' }}>
+              未找到匹配的游戏作品
+            </div>
+          )}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 6, maxHeight: 'min(360px, 46dvh)', overflowY: 'auto' }} className="vitrine-scroll">
+            {searchHits.map((hit) => (
+              <button
+                key={hit.id}
+                className="release-row"
+                style={{ cursor: 'pointer', textAlign: 'left', color: 'var(--text)' }}
+                onClick={() => {
+                  setSearchOpen(false);
+                  if (dualRole === 'auxiliary') {
+                    busRef.current?.sendCommand({ type: 'OPEN_GAME_DETAIL', gameId: hit.id, timestamp: Date.now() });
+                  } else {
+                    openGameDetail(hit.id, route);
+                  }
+                }}
+              >
+                <div style={{ minWidth: 0 }}>
+                  <div style={{ fontWeight: 700, fontSize: 13.5 }}>{hit.title}</div>
+                  <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
+                    {hit.titleEn} {hit.developer ? `· ${hit.developer}` : ''} {hit.year ? `· ${hit.year}` : ''}
+                  </div>
+                </div>
+                <span className="pill-badge">{hit.platformShort}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+    </div>
+  ) : null;
+
+  const auxModalHost = dualActive && typeof document !== 'undefined' ? document.getElementById('rpduo-aux-modal-host') : null;
+  const renderedSearchModal = searchModalNode
+    ? auxModalHost
+      ? createPortal(searchModalNode, auxModalHost)
+      : searchModalNode
+    : null;
+
   // RP Duo 物理副屏 (?screen=auxiliary) 专用下屏视图
   if (dualRole === 'auxiliary') {
     return (
@@ -1006,8 +1206,17 @@ const VitrineShell: React.FC = () => {
           role="auxiliary"
           snapshot={auxSnapshot || liveDualSnapshot}
           onCommand={(cmd) => busRef.current?.sendCommand(cmd)}
+          onOpenSearch={() => setSearchOpen(true)}
+          onOpenSettings={() => openSettings('global')}
+          onOpenAccount={handleOpenAccountSwitcher}
           onExitDual={exitDualScreen}
         />
+        <VersionModal />
+        <GameMenuModal />
+        <SettingsModal />
+        <ConfirmModal />
+        <TaskTray />
+        {renderedSearchModal}
         {toastText && (
           <div style={{ position: 'fixed', top: 14, left: '50%', transform: 'translateX(-50%)', zIndex: 130, padding: '7px 16px', borderRadius: 999, background: '#131720', border: '1px solid rgba(255,255,255,0.22)', color: '#f8fafc', fontSize: 12, fontWeight: 600 }}>
             {toastText}
@@ -1018,7 +1227,7 @@ const VitrineShell: React.FC = () => {
   }
 
   const upperShellJsx = (
-    <div className={`vitrine-shell ${dualRole === 'simulated' ? 'is-sim-upper' : ''}`}>
+    <div className={`vitrine-shell ${dualRole === 'simulated' ? 'is-sim-upper' : ''} ${dualActive ? 'is-dual-upper' : ''}`}>
       {preset === 'ps4' && !showBgVideo ? (
         <PS4WavesBackground />
       ) : preset !== 'ns' || blurBackdrop ? (
@@ -1039,6 +1248,8 @@ const VitrineShell: React.FC = () => {
         </>
       ) : null}
 
+      {/* 双屏模式下顶部导航栏下移至下屏，保留纯净上屏展台 */}
+      {!dualActive && (
       <header className="top-nav">
         <div className="nav-left">
           <span className="nav-brand">VITRINE</span>
@@ -1123,6 +1334,7 @@ const VitrineShell: React.FC = () => {
           </button>
         </div>
       </header>
+      )}
 
       <main className="main-viewport">
         {loading ? (
@@ -1166,69 +1378,12 @@ const VitrineShell: React.FC = () => {
       <VersionModal />
       <GameMenuModal />
       <SettingsModal />
+      <LauncherLayoutEditor open={layoutEditorOpen} onClose={() => setLayoutEditorOpen(false)} />
       <LaunchOverlay />
       <ConfirmModal />
       <TaskTray />
 
-      {searchOpen && (
-        <div className="modal-backdrop" data-nav-scope="search" onClick={() => setSearchOpen(false)}>
-          <div ref={searchModalRef} className="modal-panel" style={{ maxWidth: 620 }} onClick={(e) => e.stopPropagation()}>
-            <div className="modal-head">
-              <div>
-                <div className="modal-head-kicker">搜索游戏库</div>
-                <h3>全局搜索</h3>
-              </div>
-              <button className="btn-ghost btn-sm" onClick={() => setSearchOpen(false)} aria-label="关闭搜索">
-                <Icons.Close size={14} />
-                <span>关闭</span>
-              </button>
-            </div>
-            <div className="modal-body">
-              <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
-                <span style={{ position: 'absolute', left: 12, color: 'var(--text-muted)', display: 'inline-flex', pointerEvents: 'none' }}>
-                  <Icons.Search size={15} />
-                </span>
-                <input
-                  ref={searchInputRef}
-                  autoFocus
-                  className="input-field"
-                  style={{ paddingLeft: 36 }}
-                  value={searchQ}
-                  onChange={(e) => setSearchQ(e.target.value)}
-                  placeholder="输入游戏名称、开发商或平台..."
-                />
-              </div>
-              {searchBusy && <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>检索中...</div>}
-              {!searchBusy && searchQ.trim() && searchHits.length === 0 && (
-                <div style={{ fontSize: 13, color: 'var(--text-muted)', padding: '14px 0', textAlign: 'center' }}>
-                  未找到匹配的游戏作品
-                </div>
-              )}
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 6, maxHeight: 'min(360px, 46dvh)', overflowY: 'auto' }} className="vitrine-scroll">
-                {searchHits.map((hit) => (
-                  <button
-                    key={hit.id}
-                    className="release-row"
-                    style={{ cursor: 'pointer', textAlign: 'left', color: 'var(--text)' }}
-                    onClick={() => {
-                      setSearchOpen(false);
-                      openGameDetail(hit.id, route);
-                    }}
-                  >
-                    <div style={{ minWidth: 0 }}>
-                      <div style={{ fontWeight: 700, fontSize: 13.5 }}>{hit.title}</div>
-                      <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
-                        {hit.titleEn} {hit.developer ? `· ${hit.developer}` : ''} {hit.year ? `· ${hit.year}` : ''}
-                      </div>
-                    </div>
-                    <span className="pill-badge">{hit.platformShort}</span>
-                  </button>
-                ))}
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
+      {renderedSearchModal}
 
       {toastText && (
         <div
@@ -1270,6 +1425,9 @@ const VitrineShell: React.FC = () => {
               role="simulated"
               snapshot={liveDualSnapshot}
               onCommand={executeDualCommand}
+              onOpenSearch={() => setSearchOpen(true)}
+              onOpenSettings={() => openSettings('global')}
+              onOpenAccount={handleOpenAccountSwitcher}
               onExitDual={exitDualScreen}
             />
           </div>

@@ -174,8 +174,8 @@ export const LauncherView: React.FC = () => {
 
     const recalc = () => {
       const style = getComputedStyle(viewport);
-      const padX = (parseFloat(style.paddingLeft) || 0) + (parseFloat(style.paddingRight) || 0);
-      const innerVw = Math.max(240, viewport.clientWidth - padX);
+      const padLeft = parseFloat(style.paddingLeft) || 0;
+      const innerVw = Math.max(240, viewport.clientWidth - padLeft * 2);
       const vh = window.innerHeight || 900;
 
       const {
@@ -958,7 +958,7 @@ export const LauncherView: React.FC = () => {
               {visibleGames.map((raw, idx) => {
                 const g = getMergedGameDisplay(raw);
                 const focused = !isAllFocused && g.id === focusedGame.id;
-                const offRail = idx < railWindow.start || idx >= railWindow.start + railWindow.count;
+                const offRail = idx < railWindow.start;
                 const shiftPx = idx === activeRailIndex ? railExtra : idx > activeRailIndex ? railExtra * 2 : 0;
                 const cover = g.media?.cover || makeFallbackCover(g.title, g.titleEn, g.platformShort, g.accent);
                 return (
@@ -983,10 +983,7 @@ export const LauncherView: React.FC = () => {
               <button
                 type="button"
                 className={`c-tile c-tile-more-tile ${tileSizeClass} ${isAllFocused ? 'is-focused' : ''} ${
-                  visibleGames.length < railWindow.start ||
-                  visibleGames.length >= railWindow.start + railWindow.count
-                    ? 'is-rail-hidden'
-                    : ''
+                  visibleGames.length < railWindow.start ? 'is-rail-hidden' : ''
                 }`}
                 style={
                   {
@@ -1046,7 +1043,7 @@ export const LauncherView: React.FC = () => {
             {visibleGames.map((raw, idx) => {
               const g = getMergedGameDisplay(raw);
               const focused = !isAllFocused && g.id === focusedGame.id;
-              const offRail = idx < railWindow.start || idx >= railWindow.start + railWindow.count;
+              const offRail = idx < railWindow.start;
               const shiftPx = idx === activeRailIndex ? railExtra : idx > activeRailIndex ? railExtra * 2 : 0;
               const cover = g.media?.cover || makeFallbackCover(g.title, g.titleEn, g.platformShort, g.accent);
               return (
@@ -1092,10 +1089,7 @@ export const LauncherView: React.FC = () => {
             <button
               type="button"
               className={`c-tile c-tile-more-tile ${tileSizeClass} ${isAllFocused ? 'is-focused' : ''} ${
-                visibleGames.length < railWindow.start ||
-                visibleGames.length >= railWindow.start + railWindow.count
-                  ? 'is-rail-hidden'
-                  : ''
+                visibleGames.length < railWindow.start ? 'is-rail-hidden' : ''
               }`}
               style={
                 {

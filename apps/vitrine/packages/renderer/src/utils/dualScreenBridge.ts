@@ -1,7 +1,11 @@
 import type {
   AppTileItem,
+  FrontendStatePayload,
+  FrontendTheme,
   GameConfigEntry,
   LibraryGameItem,
+  LibraryPlatformSummary,
+  LibraryViewMode,
   ModelMode,
 } from '@vitrine/core';
 
@@ -11,12 +15,23 @@ export type DualScreenRole = 'single' | 'simulated' | 'primary' | 'auxiliary';
 
 export type DualScreenCommand =
   | { type: 'REQUEST_SNAPSHOT'; sender?: string; timestamp: number }
+  | { type: 'SET_ROUTE'; route: DualScreenRoute; launcherTab?: DualScreenLauncherTab; sender?: string; timestamp: number }
+  | { type: 'SELECT_PLATFORM'; platformId: string; sender?: string; timestamp: number }
+  | { type: 'SET_LIBRARY_BIND_FILTER'; filter: 'all' | 'bound' | 'unbound'; sender?: string; timestamp: number }
+  | { type: 'SET_LIBRARY_SEARCH'; query: string; sender?: string; timestamp: number }
+  | { type: 'SET_LIBRARY_VIEW_MODE'; mode: LibraryViewMode; sender?: string; timestamp: number }
+  | { type: 'SET_SHOW_EMPTY_PLATFORMS'; show: boolean; sender?: string; timestamp: number }
+  | { type: 'REFRESH_LIBRARY'; sender?: string; timestamp: number }
   | { type: 'SELECT_GAME'; gameId: string; sender?: string; timestamp: number }
   | { type: 'LAUNCH_GAME'; gameId: string; releaseId?: string; sender?: string; timestamp: number }
   | { type: 'SELECT_RELEASE'; gameId: string; releaseId: string; sender?: string; timestamp: number }
   | { type: 'TOGGLE_IN_LAUNCHER'; gameId: string; sender?: string; timestamp: number }
   | { type: 'OPEN_GAME_MENU'; gameId: string; tab?: 'menu' | 'config'; sender?: string; timestamp: number }
   | { type: 'OPEN_GAME_DETAIL'; gameId: string; sender?: string; timestamp: number }
+  | { type: 'OPEN_SEARCH'; sender?: string; timestamp: number }
+  | { type: 'OPEN_SETTINGS'; tab?: string; sender?: string; timestamp: number }
+  | { type: 'OPEN_ACCOUNT'; sender?: string; timestamp: number }
+  | { type: 'UPDATE_GLOBAL_SETTINGS'; patch: Partial<FrontendStatePayload['global']>; theme?: FrontendTheme; sender?: string; timestamp: number }
   | { type: 'LAUNCH_APP'; app: AppTileItem; sender?: string; timestamp: number }
   | { type: 'ADD_APP'; app: Omit<AppTileItem, 'id'>; sender?: string; timestamp: number }
   | { type: 'REMOVE_APP'; appId: string; sender?: string; timestamp: number };
@@ -31,6 +46,15 @@ export interface DualScreenStateSnapshot {
   apps?: AppTileItem[];
   dualAppsOpenNonce?: number;
   backendOnline?: boolean;
+  platforms?: LibraryPlatformSummary[];
+  libraryBindFilter?: 'all' | 'bound' | 'unbound';
+  librarySearchQuery?: string;
+  libraryViewMode?: LibraryViewMode;
+  showEmptyPlatforms?: boolean;
+  platformGameCount?: number;
+  libraryBoundCount?: number;
+  libraryUnboundCount?: number;
+  boundStatsByPlatform?: Record<string, { total: number; bound: number }>;
 }
 
 export interface DualScreenSyncPayload {

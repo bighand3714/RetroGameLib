@@ -1,0 +1,453 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>VITRINE · 底部提示层遮挡方案演示</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body {
+    background: #06080c;
+    color: #f8fafc;
+    font-family: "Inter", "PingFang SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    min-height: 100vh;
+  }
+  button { font: inherit; }
+  .page { max-width: 1440px; margin: 0 auto; padding: 26px clamp(14px, 3vw, 36px) 52px; }
+  .eyebrow { font-size: 11px; font-weight: 800; letter-spacing: .22em; color: rgba(248,250,252,.42); }
+  h1 { margin: 8px 0 8px; font-size: clamp(22px, 2.4vw, 32px); letter-spacing: -.02em; }
+  .sub { margin: 0; color: rgba(248,250,252,.56); font-size: 13.5px; line-height: 1.7; max-width: 840px; }
+  .sub b { color: rgba(248,250,252,.9); font-weight: 700; }
+  .tabs { display: flex; flex-wrap: wrap; gap: 8px; margin: 20px 0 14px; }
+  .tab {
+    display: inline-flex; align-items: center; gap: 8px;
+    padding: 9px 14px; border-radius: 999px;
+    border: 1px solid rgba(255,255,255,.12);
+    background: rgba(255,255,255,.04);
+    color: rgba(248,250,252,.72);
+    font-size: 12.5px; font-weight: 700; cursor: pointer;
+    transition: background .15s ease, color .15s ease, border-color .15s ease, transform .15s ease;
+  }
+  .tab:hover:not(.is-active) { background: rgba(255,255,255,.09); color: #fff; }
+  .tab.is-active { background: #f8fafc; color: #090b0f; border-color: #f8fafc; }
+  .tab .n { font-size: 10px; font-weight: 800; opacity: .5; font-family: ui-monospace, Consolas, monospace; }
+  .layout { display: grid; grid-template-columns: minmax(0, 1fr) 292px; gap: 18px; align-items: start; }
+  @media (max-width: 1080px) { .layout { grid-template-columns: 1fr; } }
+
+  /* ---------- 模拟屏幕 ---------- */
+  .frame { min-width: 0; }
+  .screen {
+    position: relative; width: 100%; aspect-ratio: 16 / 9; overflow: hidden;
+    background: #090b0f; border-radius: 16px;
+    border: 1px solid rgba(255,255,255,.1);
+    box-shadow: 0 30px 80px rgba(0,0,0,.55);
+    font-size: 13px;
+    isolation: isolate;
+  }
+  .screen-content { position: absolute; inset: 0; overflow: hidden; }
+  .mock-top {
+    position: relative; z-index: 2; height: 46px; padding: 0 16px;
+    display: flex; align-items: center; justify-content: space-between;
+    border-bottom: 1px solid rgba(255,255,255,.07);
+    background: linear-gradient(180deg, rgba(6,8,12,.68), rgba(6,8,12,0));
+  }
+  .mock-left { display: flex; align-items: center; gap: 18px; }
+  .mock-brand { font-size: 11px; font-weight: 900; letter-spacing: .18em; }
+  .mock-brand i { display: inline-block; width: 1px; height: 14px; background: rgba(255,255,255,.16); margin: 0 14px 0 16px; vertical-align: middle; }
+  .mock-nav { display: flex; align-items: center; gap: 18px; font-size: 12.5px; color: rgba(248,250,252,.52); }
+  .mock-nav .on { color: #fff; font-weight: 700; position: relative; padding-bottom: 3px; }
+  .mock-nav .on::after { content: ""; position: absolute; left: 50%; bottom: -3px; width: 16px; height: 2px; background: #fff; border-radius: 2px; transform: translateX(-50%); }
+  .mock-icons { display: flex; align-items: center; gap: 6px; }
+  .mock-icon { width: 25px; height: 25px; border-radius: 50%; border: 1px solid rgba(255,255,255,.12); background: rgba(255,255,255,.05); display: inline-flex; align-items: center; justify-content: center; font-size: 10px; color: rgba(248,250,252,.74); }
+  .mock-icon.solid { background: rgba(255,255,255,.2); color: #fff; font-weight: 800; }
+
+  .mock-toolbar { position: relative; z-index: 2; display: flex; align-items: center; gap: 7px; padding: 9px 16px 8px; flex-wrap: wrap; }
+  .chip { display: inline-flex; align-items: center; justify-content: center; padding: 4px 10px; border-radius: 999px; border: 1px solid transparent; background: rgba(255,255,255,.04); color: rgba(248,250,252,.52); font-size: 11px; font-weight: 600; white-space: nowrap; }
+  .chip.on { background: #fff; color: #090b0f; font-weight: 800; }
+  .chip.line { border-color: rgba(255,255,255,.1); }
+  .chip.square { width: 27px; height: 27px; padding: 0; border-radius: 8px; border-color: rgba(255,255,255,.1); }
+  .spacer { flex: 1; }
+
+  .mock-grid {
+    position: relative; z-index: 2;
+    display: grid; grid-template-columns: repeat(7, minmax(0, 1fr));
+    gap: 11px; padding: 4px 16px 0;
+  }
+  .cover {
+    position: relative; aspect-ratio: .78; border-radius: 9px; overflow: hidden;
+    border: 1.5px solid rgba(255,255,255,.1);
+    background: #10131c;
+    display: flex; flex-direction: column; justify-content: flex-end;
+    padding: 9px;
+    box-shadow: 0 8px 16px rgba(0,0,0,.28);
+  }
+  .cover::before { content: ""; position: absolute; inset: 0; background: linear-gradient(158deg, var(--c1), var(--c2) 58%, #07090f); }
+  .cover::after { content: ""; position: absolute; inset: 0; background: radial-gradient(72% 55% at 46% 32%, rgba(255,255,255,.25), transparent 66%); }
+  .cover-mark { position: absolute; inset: 0; z-index: 1; display: flex; align-items: center; justify-content: center; font-weight: 900; font-size: 34px; letter-spacing: -.04em; color: rgba(255,255,255,.2); transform: rotate(-8deg); text-shadow: 0 2px 0 rgba(0,0,0,.15); }
+  .cover-name { position: relative; z-index: 2; font-size: 11.5px; font-weight: 800; line-height: 1.25; text-shadow: 0 1px 4px rgba(0,0,0,.5); }
+  .cover-sub { position: relative; z-index: 2; margin-top: 1px; font-size: 8.5px; font-weight: 600; color: rgba(248,250,252,.6); letter-spacing: .02em; }
+
+  /* 背景压力测试场景 */
+  .mock-scene { position: absolute; inset: 0; z-index: 0; display: none; }
+  .screen[data-bg="bright"] .mock-scene {
+    display: block;
+    background:
+      radial-gradient(circle at 24% 26%, rgba(255,255,255,.95) 0%, rgba(255,244,180,.8) 12%, rgba(255,224,110,0) 30%),
+      linear-gradient(180deg, #2f8fe9 0%, #77ceff 31%, #f5f1c0 52%, #ff9d49 68%, #e9573d 84%, #2a1a25 100%);
+  }
+  .screen[data-bg="bright"] .mock-grid { display: none; }
+  .screen[data-bg="bright"] .scene-caption { color: rgba(8,20,32,.72); }
+  .screen[data-bg="dark"] .mock-scene {
+    display: block;
+    background:
+      radial-gradient(circle at 58% 32%, rgba(58,83,120,.7), rgba(7,10,16,0) 48%),
+      linear-gradient(180deg, #0a0e16 0%, #090b0f 60%, #05070b 100%);
+  }
+  .screen[data-bg="dark"] .mock-grid { display: none; }
+  .screen[data-bg="dark"] .scene-caption { color: rgba(248,250,252,.28); }
+  .scene-caption { position: absolute; left: 0; right: 0; top: 28%; text-align: center; font-size: clamp(18px, 2.6vw, 30px); font-weight: 900; letter-spacing: -.02em; }
+
+  /* ---------- 按键提示（所有方案共用同一份 DOM） ---------- */
+  .legend {
+    position: absolute; left: 0; right: 0; bottom: 0; z-index: 20;
+    display: flex; align-items: center; justify-content: flex-end; gap: 14px;
+    padding: 0 22px;
+    font-size: 11.5px; font-weight: 600; color: #f8fafc;
+    pointer-events: none;
+    transition: none;
+  }
+  .legend span { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+  .legend b {
+    display: inline-flex; align-items: center; justify-content: center;
+    height: 18px; min-width: 18px; padding: 0 6px;
+    border-radius: 999px;
+    border: 1px solid rgba(255,255,255,.24);
+    background: rgba(255,255,255,.12);
+    color: #fff;
+    font-family: ui-monospace, "SFMono-Regular", Consolas, monospace;
+    font-size: 9.5px; font-weight: 700; line-height: 1;
+  }
+
+  /* 现状：22px 提示带渐隐到底 + 24px 向上渐入（共 46px） */
+  .screen[data-variant="current"] .legend {
+    height: 22px;
+    background: linear-gradient(180deg,
+      rgba(9,11,15,.92) 0%, rgba(9,11,15,.82) 42%, rgba(9,11,15,.5) 68%,
+      rgba(9,11,15,.12) 88%, rgba(9,11,15,0) 100%);
+    text-shadow: 0 1px 2px rgba(0,0,0,.86), 0 0 6px rgba(0,0,0,.55);
+  }
+  .screen[data-variant="current"] .legend::before {
+    content: ""; position: absolute; left: 0; right: 0; bottom: 100%; height: 24px;
+    background: linear-gradient(180deg,
+      rgba(9,11,15,0) 0%, rgba(9,11,15,.14) 26%, rgba(9,11,15,.42) 56%,
+      rgba(9,11,15,.72) 82%, rgba(9,11,15,.92) 100%);
+  }
+
+  /* A · 磨砂玻璃底栏 */
+  .screen[data-variant="a"] .legend {
+    height: 32px;
+    background: rgba(9,11,15,.62);
+    -webkit-backdrop-filter: blur(16px) saturate(1.2);
+    backdrop-filter: blur(16px) saturate(1.2);
+    border-top: 1px solid rgba(255,255,255,.08);
+    box-shadow: 0 -8px 24px rgba(0,0,0,.35);
+    text-shadow: 0 1px 2px rgba(0,0,0,.5);
+  }
+  .screen[data-variant="a"] .legend::before {
+    content: ""; position: absolute; left: 0; right: 0; bottom: 100%; height: 10px;
+    background: linear-gradient(180deg, rgba(9,11,15,0) 0%, rgba(9,11,15,.62) 100%);
+  }
+
+  /* B · 播放器式底部压暗（单方向、底部最实） */
+  .screen[data-variant="b"] .legend {
+    height: 32px;
+    background: linear-gradient(to top,
+      rgba(9,11,15,.94) 0%, rgba(9,11,15,.84) 42%, rgba(9,11,15,.42) 74%, rgba(9,11,15,0) 100%);
+    text-shadow: 0 1px 2px rgba(0,0,0,.86);
+  }
+
+  /* C · 内容 mask 渐隐 + 实色小底栏 */
+  .screen[data-variant="c"] .screen-content {
+    bottom: 26px;
+    -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 26px), transparent 100%);
+    mask-image: linear-gradient(to bottom, #000 calc(100% - 26px), transparent 100%);
+  }
+  .screen[data-variant="c"] .legend {
+    height: 26px;
+    background: rgba(9,11,15,.97);
+    border-top: 1px solid rgba(255,255,255,.06);
+  }
+
+  /* D · 右下角浮动胶囊 */
+  .screen[data-variant="d"] .legend {
+    left: auto; right: 18px; bottom: 14px;
+    height: 38px; padding: 0 16px; gap: 12px;
+    border-radius: 999px;
+    background: rgba(9,11,15,.56);
+    -webkit-backdrop-filter: blur(14px) saturate(1.25);
+    backdrop-filter: blur(14px) saturate(1.25);
+    border: 1px solid rgba(255,255,255,.12);
+    box-shadow: 0 10px 30px rgba(0,0,0,.42);
+    text-shadow: 0 1px 2px rgba(0,0,0,.5);
+  }
+
+  /* D1 · 卡片式浮动 Dock：沿用下拉菜单 / 卡片的 12px 圆角、深色表面与描边 */
+  .screen[data-variant="d1"] .legend {
+    left: auto; right: 14px; bottom: 12px;
+    height: 34px; padding: 0 13px; gap: 12px;
+    font-size: 11px;
+    border-radius: 12px;
+    background: rgba(15,18,26,.86);
+    -webkit-backdrop-filter: blur(18px) saturate(1.18);
+    backdrop-filter: blur(18px) saturate(1.18);
+    border: 1px solid rgba(255,255,255,.12);
+    box-shadow: 0 16px 36px rgba(0,0,0,.5), inset 0 1px 0 rgba(255,255,255,.06);
+    text-shadow: 0 1px 2px rgba(0,0,0,.5);
+  }
+  /* D2 · 角落贴边 Dock：吸附右下角，只保留左上圆角，和视口边缘连成一体 */
+  .screen[data-variant="d2"] .legend {
+    left: auto; right: 0; bottom: 0;
+    height: 34px; padding: 0 18px 0 16px; gap: 13px;
+    border-radius: 14px 0 0 0;
+    background: rgba(9,11,15,.62);
+    -webkit-backdrop-filter: blur(16px) saturate(1.2);
+    backdrop-filter: blur(16px) saturate(1.2);
+    border-top: 1px solid rgba(255,255,255,.1);
+    border-left: 1px solid rgba(255,255,255,.1);
+    box-shadow: -8px -8px 24px rgba(0,0,0,.28);
+    text-shadow: 0 1px 2px rgba(0,0,0,.5);
+  }
+
+  /* ---------- 右侧说明 ---------- */
+  .notes {
+    border: 1px solid rgba(255,255,255,.1);
+    background: rgba(255,255,255,.03);
+    border-radius: 16px; padding: 18px 18px 16px;
+    min-height: 200px;
+  }
+  .notes .tag { display: inline-flex; align-items: center; gap: 6px; font-size: 10px; letter-spacing: .14em; font-weight: 800; color: rgba(248,250,252,.42); text-transform: uppercase; }
+  .notes h2 { margin: 8px 0 8px; font-size: 18px; line-height: 1.3; letter-spacing: -.01em; }
+  .notes p { margin: 0 0 10px; font-size: 12.5px; line-height: 1.7; color: rgba(248,250,252,.62); }
+  .notes ul { margin: 0 0 16px; padding: 0 0 0 16px; font-size: 12px; line-height: 1.8; color: rgba(248,250,252,.78); }
+  .notes li::marker { color: rgba(248,250,252,.35); }
+  .bg-ctrl { border-top: 1px solid rgba(255,255,255,.08); padding-top: 13px; }
+  .bg-ctrl .cap { display: block; font-size: 10.5px; font-weight: 700; letter-spacing: .08em; color: rgba(248,250,252,.42); margin-bottom: 8px; }
+  .bg-btns { display: flex; gap: 6px; }
+  .bg-btn { flex: 1; border: 1px solid rgba(255,255,255,.12); background: rgba(255,255,255,.04); color: rgba(248,250,252,.65); padding: 7px 0; border-radius: 8px; font-size: 11.5px; font-weight: 700; cursor: pointer; }
+  .bg-btn.is-active { background: rgba(255,255,255,.16); color: #fff; border-color: rgba(255,255,255,.3); }
+  .hintline { margin-top: 12px; font-size: 10.5px; color: rgba(248,250,252,.32); line-height: 1.6; }
+  .foot-note { margin-top: 16px; font-size: 11px; color: rgba(248,250,252,.34); line-height: 1.6; }
+  kbd { font-family: ui-monospace, Consolas, monospace; font-size: 10px; padding: 1px 5px; border-radius: 4px; border: 1px solid rgba(255,255,255,.16); background: rgba(255,255,255,.06); color: rgba(248,250,252,.8); }
+</style>
+</head>
+<body>
+<div class="page">
+  <header>
+    <div class="eyebrow">VITRINE · UI LAB · BOTTOM SHADE</div>
+    <h1>底部提示层 · 前景遮挡方案演示</h1>
+    <p class="sub">
+      同一张忙碌的封面墙 / 亮色画面，切换 <b>5 种基本方案 + 2 个 D 优化版</b>，对比边缘过渡与按键提示的可读性。
+      当前正式版是「现状（上下双透明）」。建议重点看 <b>A · 磨砂玻璃</b> 与 <b>B · 播放器式压暗</b>。
+    </p>
+  </header>
+
+  <nav class="tabs" id="tabs" role="tablist" aria-label="遮挡方案">
+    <button class="tab" data-variant="current" role="tab" aria-selected="false"><span class="n">00</span>现状 · 上下双透明</button>
+    <button class="tab is-active" data-variant="a" role="tab" aria-selected="true"><span class="n">A</span>磨砂玻璃底栏</button>
+    <button class="tab" data-variant="b" role="tab" aria-selected="false"><span class="n">B</span>播放器式压暗</button>
+    <button class="tab" data-variant="c" role="tab" aria-selected="false"><span class="n">C</span>内容 mask + 实色栏</button>
+    <button class="tab" data-variant="d" role="tab" aria-selected="false"><span class="n">D</span>右下角浮动胶囊</button>
+    <button class="tab" data-variant="d1" role="tab" aria-selected="false"><span class="n">D1</span>卡片式浮动 Dock</button>
+    <button class="tab" data-variant="d2" role="tab" aria-selected="false"><span class="n">D2</span>角落贴边 Dock</button>
+  </nav>
+
+  <div class="layout">
+    <div class="frame">
+      <div class="screen" id="screen" data-variant="a" data-bg="covers">
+        <div class="screen-content" id="screenContent">
+          <div class="mock-scene" aria-hidden="true"><div class="scene-caption">亮色画面压力测试</div></div>
+          <div class="mock-top">
+            <div class="mock-left">
+              <span class="mock-brand">VITRINE<i></i></span>
+              <span class="mock-nav"><span>游戏</span><span>应用</span><span class="on">游戏库</span></span>
+            </div>
+            <div class="mock-icons"><span class="mock-icon">⌕</span><span class="mock-icon">⚙</span><span class="mock-icon solid">T</span></div>
+          </div>
+          <div class="mock-toolbar">
+            <span class="chip line">FC</span><span class="chip on">FC</span><span class="chip">SFC</span><span class="chip">N64</span><span class="chip">GC</span><span class="chip">Wii</span><span class="chip">Wii U</span><span class="chip">NSW</span><span class="chip">GB</span><span class="chip">GBC</span><span class="chip">GBA</span><span class="chip">NDS</span><span class="chip">3DS</span>
+            <span class="spacer"></span>
+            <span class="chip line">全部</span><span class="chip square">⌕</span><span class="chip square on">▦</span>
+          </div>
+          <div class="mock-grid" id="mockGrid"></div>
+        </div>
+        <footer class="legend" aria-label="按键提示">
+          <span><b>Enter</b>打开</span>
+          <span><b>M</b>列表/图标</span>
+          <span><b>[ / ]</b>平台</span>
+          <span><b>Esc</b>返回</span>
+        </footer>
+      </div>
+      <div class="foot-note">纯静态场景演示 · 不是游戏真实界面 · 调整浏览器窗口可看自适应</div>
+    </div>
+
+    <aside class="notes">
+      <span class="tag">SCHEME</span>
+      <h2 id="noteTitle"></h2>
+      <p id="noteBody"></p>
+      <ul id="notePoints"></ul>
+      <div class="bg-ctrl">
+        <span class="cap">背景压力测试</span>
+        <div class="bg-btns">
+          <button class="bg-btn is-active" data-bg="covers">封面墙</button>
+          <button class="bg-btn" data-bg="bright">亮色画面</button>
+          <button class="bg-btn" data-bg="dark">暗色画面</button>
+        </div>
+      </div>
+      <div class="hintline">快捷键 <kbd>←</kbd> <kbd>→</kbd> 切换方案 · <kbd>1</kbd>–<kbd>7</kbd> 直选</div>
+    </aside>
+  </div>
+</div>
+
+<script>
+  const COVERS = [
+    ['超级马力欧', 'SUPER MARIO BROS.', 'MARIO', '#ff5a45', '#7c1a1a'],
+    ['塞尔达传说', 'THE LEGEND OF ZELDA', 'ZELDA', '#e9b949', '#3a2b11'],
+    ['宝可梦 红', 'POKÉMON RED', 'POKE', '#ff6b4a', '#7e1e25'],
+    ['合金装备', 'METAL GEAR', 'METAL', '#8c9bb5', '#1c2740'],
+    ['超时空之轮', 'CHRONO TRIGGER', 'CHRONO', '#7357e8', '#1c1544'],
+    ['银河战士', 'METROID', 'METROID', '#f0b447', '#412509'],
+    ['火焰纹章', 'FIRE EMBLEM', 'EMBLEM', '#1b73c9', '#0a1f44'],
+    ['星之卡比', 'KIRBY', 'KIRBY', '#f38cba', '#6b1e4d'],
+    ['魂斗罗', 'CONTRA', 'CONTRA', '#d8463f', '#3b0b10'],
+    ['洛克人', 'MEGA MAN', 'MEGA', '#2f89ca', '#0c233d'],
+    ['最终幻想', 'FINAL FANTASY', 'FF', '#4e7ad5', '#101f4a'],
+    ['恶魔城', 'CASTLEVANIA', 'CV', '#b13d52', '#2a0c17'],
+    ['大金刚', 'DONKEY KONG', 'DK', '#c77b2c', '#3a1f09'],
+    ['吃豆人', 'PAC-MAN', 'PAC', '#f7d52f', '#3a2c05'],
+    ['勇者斗恶龙', 'DRAGON QUEST', 'DQ', '#507bdd', '#111e45'],
+    ['索尼克', 'SONIC THE HEDGEHOG', 'SONIC', '#2687de', '#0b1b4a'],
+    ['街头霸王', 'STREET FIGHTER', 'SF', '#e15a39', '#3b1008'],
+    ['俄罗斯方块', 'TETRIS', 'TETRIS', '#367fca', '#0d1a38'],
+    ['梦幻之星', 'PHANTASY STAR', 'PS', '#2f7cb1', '#0a1e3a'],
+    ['炸弹人', 'BOMBERMAN', 'BOMB', '#e78aaf', '#4b1731'],
+    ['忍者龙剑传', 'NINJA GAIDEN', 'NINJA', '#486087', '#0b1120'],
+  ];
+  const grid = document.getElementById('mockGrid');
+  grid.innerHTML = COVERS.map(([name, sub, mark, c1, c2]) => (
+    '<div class="cover" style="--c1:' + c1 + ';--c2:' + c2 + '">' +
+      '<div class="cover-mark">' + mark + '</div>' +
+      '<div class="cover-name">' + name + '</div>' +
+      '<div class="cover-sub">' + sub + '</div>' +
+    '</div>'
+  )).join('');
+
+  const NOTES = {
+    current: {
+      title: '现状 · 上下双透明',
+      body: '当前正式版做法：22px 提示带自身向下渐隐到 0，再接 24px 向上渐入，总过渡 46px。',
+      points: [
+        '按键提示直接压在半透明渐变上，对比度随背景波动',
+        '上下各有一段很长的低透明度区间，画面会发灰、发虚',
+        '底部完全透明，明亮内容会从提示条下方透出来',
+      ],
+    },
+    a: {
+      title: 'A · 磨砂玻璃底栏（推荐）',
+      body: '32px 高的半透明浮层，用 backdrop-filter 把背后的封面模糊并轻微压暗，顶部 10px 渐入衔接。主流移动端导航条 / Apple TV / 播放器控制栏都用这套。',
+      points: [
+        '背后内容仍可见，但被高斯模糊和压暗，不抢按键文字',
+        '文字落在稳定的高对比表面上，白色正文清晰',
+        '底部边缘保持实色，无需向下渐隐',
+        '只需顶部一条很短的过渡；无模糊支持时降级为深色实底',
+      ],
+    },
+    b: {
+      title: 'B · 播放器式底部压暗',
+      body: '不用模糊，使用 32px 的单向渐变：底部最实（0.94），只向上衰减一次，到顶部归零。YouTube / 视频播放器控制栏常见。',
+      points: [
+        '底部完全实色，不存在“底边透明”的问题',
+        '渐变只朝一个方向衰减，整体长度 32px',
+        '兼容性最好，无 backdrop-filter 性能顾虑',
+        '比 A 少了一层“透过模糊看到内容”的质感',
+      ],
+    },
+    c: {
+      title: 'C · 内容 mask 渐隐 + 实色小底栏',
+      body: '渐隐不再叠色，而是作用在滚动内容自己身上：内容在接近底栏前通过 mask-image 逐渐淡出，23px 的实色提示条放在下面。',
+      points: [
+        '内容先淡出，提示条永远压在实色底上，对比度最稳定',
+        '没有额外叠加的灰雾，画面更干净',
+        '每个滚动容器都要单独维护 mask，接入成本稍高',
+      ],
+    },
+    d: {
+      title: 'D · 右下角浮动胶囊',
+      body: '只有右下角一条带模糊的圆角胶囊承载按键提示，全宽的底栏和渐变都取消，内容可以一直铺到屏幕四周。',
+      points: [
+        '占地最小、最现代，内容利用率最高',
+        '提示区域小，背后明亮时会看到胶囊模糊边界',
+        '与其他区域的“主机风格”底栏语言略不同',
+      ],
+    },
+    d1: {
+      title: 'D1 · 卡片式浮动 Dock',
+      body: '保留 D 的右下角悬浮，但把 999px 胶囊换成现有菜单 / 卡片同族的 12px 圆角、深色半透明表面、细描边与同款投影；只保留按键提示。',
+      points: [
+        '圆角、描边、阴影和下拉菜单 / 弹窗一致，读起来像现有浮层',
+        '保留 D 占地小的优点，内容仍可铺到屏幕四周',
+        '34px 高、更紧凑的间距，底部只留 12px 呼吸空间',
+        '没有多余标签，只保留按键提示，和现有卡片 / 菜单的圆角、描边、质感一致',
+      ],
+    },
+    d2: {
+      title: 'D2 · 角落贴边 Dock',
+      body: '取消右下悬浮留白，直接吸附屏幕右下角，只保留左上圆角；用 1px 顶边 / 左边线与背景模糊与画框边缘连成一体。',
+      points: [
+        '像主机 UI 的 corner dock，更像屏幕 chrome 的一部分',
+        '更贴合现有“内容铺到边缘”的贴边语言',
+        '只保留一个圆角与两条细边线，视觉最克制',
+        '右下边缘贴住容器，不会在封面墙上“漂”着',
+      ],
+    },
+  };
+
+  const screen = document.getElementById('screen');
+  const tabs = Array.from(document.querySelectorAll('#tabs .tab'));
+  const bgBtns = Array.from(document.querySelectorAll('.bg-btn'));
+  const ORDER = ['current', 'a', 'b', 'c', 'd', 'd1', 'd2'];
+
+  function setVariant(id) {
+    if (!NOTES[id]) return;
+    screen.dataset.variant = id;
+    tabs.forEach((t) => {
+      const active = t.dataset.variant === id;
+      t.classList.toggle('is-active', active);
+      t.setAttribute('aria-selected', active ? 'true' : 'false');
+    });
+    const n = NOTES[id];
+    document.getElementById('noteTitle').textContent = n.title;
+    document.getElementById('noteBody').textContent = n.body;
+    document.getElementById('notePoints').innerHTML = n.points.map((p) => '<li>' + p + '</li>').join('');
+  }
+  function setBg(id) {
+    screen.dataset.bg = id;
+    bgBtns.forEach((b) => b.classList.toggle('is-active', b.dataset.bg === id));
+  }
+  tabs.forEach((t) => t.addEventListener('click', () => setVariant(t.dataset.variant)));
+  bgBtns.forEach((b) => b.addEventListener('click', () => setBg(b.dataset.bg)));
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+      e.preventDefault();
+      const cur = ORDER.indexOf(screen.dataset.variant);
+      setVariant(ORDER[(cur + (e.key === 'ArrowRight' ? 1 : -1) + ORDER.length) % ORDER.length]);
+    } else if (/^[1-7]$/.test(e.key)) {
+      setVariant(ORDER[Number(e.key) - 1]);
+    }
+  });
+  setVariant('d1');
+  setBg('covers');
+</script>
+</body>
+</html>

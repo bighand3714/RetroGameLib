@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import type { FrontendTheme, IconRadiusTier, ModelMode, QueuePosition } from '@vitrine/core';
 import {
   getApiBase,
@@ -27,6 +28,8 @@ import { Icons } from './Icons';
 
 export const SettingsModal: React.FC = () => {
   const {
+    dualActive,
+    dualRole,
     settingsModal,
     openSettings,
     closeSettings,
@@ -163,7 +166,7 @@ export const SettingsModal: React.FC = () => {
     }
   };
 
-  return (
+  const modalNode = (
     <div className="modal-backdrop" data-nav-scope="settings" onClick={closeSettings}>
       <div ref={panelRef} className="modal-panel" onClick={(e) => e.stopPropagation()}>
         <div className="modal-head">
@@ -388,6 +391,25 @@ export const SettingsModal: React.FC = () => {
                   </select>
                 </div>
               )}
+
+              <div className="cfg-row">
+                <div>
+                  <strong>启动页布局编辑器（100% / 150% / 200%）</strong>
+                  <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
+                    仿服务端 Miximage 编辑器：可分别拖拽调整三档缩放下的 LOGO 显示区域与九宫格对齐、上屏信息及游戏队列参数，一键导出 JSON
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className="btn-secondary btn-sm"
+                  onClick={() => {
+                    closeSettings();
+                    window.dispatchEvent(new CustomEvent('vitrine:open-layout-editor'));
+                  }}
+                >
+                  打开编辑器 (F9)
+                </button>
+              </div>
 
               <div>
                 <h4 style={{ fontSize: 13.5, marginBottom: 8 }}>主机级界面方案预设（切换即时生效）</h4>
@@ -792,4 +814,10 @@ export const SettingsModal: React.FC = () => {
       )}
     </div>
   );
+
+  const auxHost = dualActive && typeof document !== 'undefined' ? document.getElementById('rpduo-aux-modal-host') : null;
+  if (dualRole === 'auxiliary' && auxHost) {
+    return createPortal(modalNode, auxHost);
+  }
+  return auxHost ? createPortal(modalNode, auxHost) : modalNode;
 };
