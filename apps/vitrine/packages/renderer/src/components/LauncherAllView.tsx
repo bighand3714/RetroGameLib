@@ -64,7 +64,7 @@ export const LauncherAllView: React.FC = () => {
       const style = getComputedStyle(el);
       const padX = (parseFloat(style.paddingLeft) || 0) + (parseFloat(style.paddingRight) || 0);
       const availW = Math.max(240, el.clientWidth - padX);
-      const metrics = resolveTileMetrics(iconSize, availW, window.innerHeight || 900);
+      const metrics = resolveTileMetrics(iconSize, availW, window.innerHeight || 900, window.innerWidth || availW);
       const cols = fitTileColumns(availW, metrics);
       setGridLayout((prev) =>
         prev && prev.cols === cols && prev.gap === metrics.gap

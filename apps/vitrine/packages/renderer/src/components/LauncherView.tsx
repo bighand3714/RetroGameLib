@@ -183,7 +183,7 @@ export const LauncherView: React.FC = () => {
         gap: rawGap,
         focusScale: rawScale,
         columns: rawVisibleCount,
-      } = resolveTileMetrics(effectiveSize, innerVw, vh);
+      } = resolveTileMetrics(effectiveSize, innerVw, vh, window.innerWidth || innerVw);
 
       const isMini = useLayeredDetail && detailTier === 2;
       const scale = isMini ? 1 : rawScale;

@@ -19,10 +19,20 @@ export interface TileMetrics {
 export function resolveTileMetrics(
   size: IconSizeTier,
   innerWidth: number,
-  viewportHeight: number
+  viewportHeight: number,
+  viewportWidth = innerWidth
 ): TileMetrics {
   // 仅矮屏 + 窄宽同时满足时进入紧凑档；1280×720 及以上桌面返回原公式结果，逐像素不变。
   const isCompactViewport = viewportHeight <= 600 && innerWidth <= 1160;
+  // 150% 档（桌面 1920×1080 放大 150% ≈ 1280×720；兼容 1366×768 / 140% 视口）：
+  // 以 16:9 启动页横向排下 8 个中等图标为基准，把基准短边放大 18%。
+  // 该条件与 responsive-handheld.css 的「150% 档」媒体查询保持同一口径。
+  const isZoom150Viewport =
+    !isCompactViewport &&
+    viewportWidth > 1024 &&
+    viewportWidth <= 1400 &&
+    viewportHeight > 600 &&
+    viewportHeight <= 800;
   const focusScale = isCompactViewport
     ? size === 'large'
       ? 1.1
@@ -34,7 +44,7 @@ export function resolveTileMetrics(
       : size === 'small'
         ? 1.38
         : 1.24;
-  const preferredShortEdge = isCompactViewport
+  let preferredShortEdge = isCompactViewport
     ? size === 'large'
       ? Math.min(140, Math.max(96, Math.round(viewportHeight * 0.2)))
       : size === 'small'
@@ -45,6 +55,7 @@ export function resolveTileMetrics(
       : size === 'small'
         ? Math.min(92, Math.max(54, Math.round(viewportHeight * 0.095)))
         : Math.min(164, Math.max(92, Math.round(viewportHeight * 0.165)));
+  if (isZoom150Viewport) preferredShortEdge = Math.round(preferredShortEdge * 1.18);
   const gap = isCompactViewport
     ? size === 'small'
       ? 8

@@ -1543,7 +1543,10 @@ button:disabled {
   overflow-x: auto;
   scrollbar-width: none;
   -ms-overflow-style: none;
-  padding: 2px 0;
+  /* 留出焦点框（outline + 阴影）的空间，避免横向滚动容器把光标裁掉 */
+  padding: 7px 2px;
+  margin: -5px 0;
+  scroll-padding-inline: 8px;
 }
 .lib-plat-strip::-webkit-scrollbar {
   display: none;
@@ -1584,6 +1587,93 @@ button:disabled {
   align-items: center;
   gap: 8px;
   flex-shrink: 0;
+  position: relative;
+}
+
+/* 放大 ≥140% 下替代常驻搜索框/筛选条/视图文字的折叠控件（桌面默认隐藏） */
+.lib-filter-select,
+.lib-search-toggle,
+.lib-search-popover {
+  display: none;
+}
+
+.lib-filter-select {
+  width: auto;
+  height: 30px;
+  padding: 4px 24px 4px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background-color: var(--surface-card);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+  color-scheme: dark;
+  cursor: pointer;
+}
+
+.lib-search-toggle {
+  position: relative;
+  width: 32px;
+  height: 32px;
+  flex: 0 0 32px;
+  align-items: center;
+  justify-content: center;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface-card);
+  color: var(--text);
+  cursor: pointer;
+  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+.lib-search-toggle:hover,
+.lib-search-toggle.is-open {
+  background: rgba(255, 255, 255, 0.12);
+  border-color: var(--border-strong);
+}
+.lib-search-toggle.has-query::after {
+  content: "";
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+.lib-search-popover {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 70;
+  width: min(320px, 74vw);
+  padding: 8px;
+  border-radius: 10px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface-elevated);
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.65);
+  align-items: center;
+  gap: 4px;
+}
+.lib-search-popover .lib-search-icon {
+  top: 50%;
+  transform: translateY(-50%);
+}
+.lib-search-popover .library-filter-input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.lib-search-clear {
+  flex: 0 0 26px;
+  width: 26px;
+  height: 26px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--text);
+  cursor: pointer;
 }
 
 .library-filter-tabs {
@@ -2351,17 +2441,29 @@ button:disabled {
 .bottom-legend {
   position: relative;
   z-index: 20;
-  height: 34px;
+  height: 28px;
   flex: 0 0 auto;
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  gap: 18px;
-  padding: 0 36px;
+  gap: 16px;
+  padding: 0 30px;
   padding-bottom: env(safe-area-inset-bottom);
-  background: linear-gradient(180deg, transparent 0%, rgba(9, 11, 15, 0.72) 100%);
+  /* 只给按键提示本身一层窄阴影带：上缘透明渐入、下缘完全透明，正中足够深以托住文字 */
+  background: linear-gradient(
+    180deg,
+    rgba(9, 11, 15, 0) 0%,
+    rgba(9, 11, 15, 0.22) 16%,
+    rgba(9, 11, 15, 0.72) 40%,
+    rgba(9, 11, 15, 0.78) 58%,
+    rgba(9, 11, 15, 0.42) 78%,
+    rgba(9, 11, 15, 0.12) 90%,
+    rgba(9, 11, 15, 0) 100%
+  );
   font-size: 11.5px;
-  color: var(--text-muted);
+  font-weight: 600;
+  color: rgba(248, 250, 252, 0.9);
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.65);
 }
 .bottom-legend span {
   display: inline-flex;
@@ -2370,6 +2472,9 @@ button:disabled {
 }
 .bottom-legend b {
   margin-right: 0;
+  color: #f8fafc;
+  background: rgba(255, 255, 255, 0.1);
+  border-color: rgba(255, 255, 255, 0.24);
 }
 
 /* ---------------- 弹窗与设置面板（Obsidian 分栏设置） ---------------- */
@@ -4118,7 +4223,9 @@ body.launcher-detail-open .top-nav {
   display: flex;
   gap: 12px;
   overflow-x: auto;
-  padding-bottom: 4px;
+  /* 为焦点框留出上下左右余量，避免滚动容器裁切「玩家也在玩」的光标 */
+  padding: 6px 6px 8px;
+  scroll-padding: 8px;
 }
 
 .ld-also-card {

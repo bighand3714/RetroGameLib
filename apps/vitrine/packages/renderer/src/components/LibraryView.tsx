@@ -9,6 +9,7 @@ import {
   clearNavFocus,
   focusFirstInScope,
   getCurrentNavFocus,
+  getFocusableElements,
   getTopNavScope,
   moveSpatialFocus,
   setNavFocus,
@@ -123,13 +124,15 @@ export const LibraryView: React.FC = () => {
     }
   };
   const [searchQuery, setSearchQuery] = useState('');
+  const [libSearchExpanded, setLibSearchExpanded] = useState(false);
   const [showEmptyPlatforms, setShowEmptyPlatforms] = useState(false);
   const [platformDropdownOpen, setPlatformDropdownOpen] = useState(false);
   const [stageMode, setStageMode] = useState<'miximage' | '3d' | 'video'>('miximage');
   const [stageHeight, setStageHeight] = useState(320);
-  const [gridMetrics, setGridMetrics] = useState<{ shortEdge: number; gap: number }>({
+  const [gridMetrics, setGridMetrics] = useState<{ shortEdge: number; gap: number; availWidth: number }>({
     shortEdge: 165,
     gap: 14,
+    availWidth: 0,
   });
   const [coverRatios, setCoverRatios] = useState<Record<string, number>>({});
 
@@ -144,6 +147,7 @@ export const LibraryView: React.FC = () => {
   const previewPaneRef = useRef<HTMLDivElement>(null);
   const alphaBarListRef = useRef<HTMLDivElement>(null);
   const alphaBarGridRef = useRef<HTMLDivElement>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
 
   const [dualViewOverride, setDualViewOverride] = useState<'grid' | 'list' | null>(() =>
     dualActive ? 'grid' : null
@@ -275,14 +279,41 @@ export const LibraryView: React.FC = () => {
     };
   }, [platformDropdownOpen]);
 
-  // 切换平台时将当前平台胶囊滚动到可视区域
+  // 紧凑工具栏（放大 ≥140%）下，搜索框折叠为方形图标；点击后在下方弹出搜索框。
+  useEffect(() => {
+    if (!libSearchExpanded) return;
+    const raf = requestAnimationFrame(() => {
+      searchInputRef.current?.focus();
+    });
+    const onPointerDown = (ev: PointerEvent) => {
+      const targetNode = ev.target as HTMLElement | null;
+      if (targetNode?.closest('.lib-search-popover') || targetNode?.closest('.lib-search-toggle')) return;
+      setLibSearchExpanded(false);
+    };
+    window.addEventListener('pointerdown', onPointerDown);
+    return () => {
+      cancelAnimationFrame(raf);
+      window.removeEventListener('pointerdown', onPointerDown);
+    };
+  }, [libSearchExpanded]);
+
+  // 切换平台时按启动页队列的滚动逻辑移动平台条：前两项不滚动，之后让“上一项”对齐队列左边缘。
   useEffect(() => {
     const strip = platStripRef.current;
     if (!strip) return;
     const activeTab = strip.querySelector<HTMLElement>('.lib-plat-tab.is-active');
-    if (activeTab) {
-      activeTab.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'smooth' });
+    if (!activeTab) return;
+    const tabs = Array.from(strip.querySelectorAll<HTMLElement>('.lib-plat-tab'));
+    const idx = tabs.indexOf(activeTab);
+    if (idx <= 1) {
+      strip.scrollTo({ left: 0, behavior: 'smooth' });
+      return;
     }
+    const anchor = tabs[idx - 1];
+    const stripRect = strip.getBoundingClientRect();
+    const anchorRect = anchor.getBoundingClientRect();
+    const targetLeft = strip.scrollLeft + (anchorRect.left - stripRect.left) - 4;
+    strip.scrollTo({ left: Math.max(0, targetLeft), behavior: 'smooth' });
   }, [visiblePlatforms, activePlatformId]);
 
   // 右侧媒体舞台自适应高度（列表式）
@@ -307,11 +338,12 @@ export const LibraryView: React.FC = () => {
       const style = getComputedStyle(el);
       const padX = (parseFloat(style.paddingLeft) || 0) + (parseFloat(style.paddingRight) || 0);
       const availW = Math.max(240, el.clientWidth - padX);
-      const metrics = resolveTileMetrics(iconSize, availW, window.innerHeight || 900);
+      const metrics = resolveTileMetrics(iconSize, availW, window.innerHeight || 900, window.innerWidth || availW);
+      const nextAvail = Math.round(availW);
       setGridMetrics((prev) =>
-        prev.shortEdge === metrics.shortEdge && prev.gap === metrics.gap
+        prev.shortEdge === metrics.shortEdge && prev.gap === metrics.gap && prev.availWidth === nextAvail
           ? prev
-          : { shortEdge: metrics.shortEdge, gap: metrics.gap }
+          : { shortEdge: metrics.shortEdge, gap: metrics.gap, availWidth: nextAvail }
       );
     };
 
@@ -373,6 +405,12 @@ export const LibraryView: React.FC = () => {
           setPlatformDropdownOpen(false);
           if (dropdownBtnRef.current) setNavFocus(dropdownBtnRef.current, { playSound: false });
         }
+        return;
+      }
+
+      if (libSearchExpanded && detail.kind === 'back') {
+        ev.preventDefault();
+        setLibSearchExpanded(false);
         return;
       }
 
@@ -477,8 +515,29 @@ export const LibraryView: React.FC = () => {
         if (inPlatBar) {
           if (detail.dir === 'down') {
             ev.preventDefault();
-            const firstSub = subbarRef.current?.querySelector<HTMLElement>('button, input');
+            const firstSub = subbarRef.current ? getFocusableElements(subbarRef.current)[0] : null;
             if (firstSub) setNavFocus(firstSub);
+          } else if (detail.dir === 'left' || detail.dir === 'right') {
+            // 与启动页游戏队列一致：左右键直接切换选中项并循环，选中后平台条自动滚动跟随
+            if (visiblePlatforms.length > 0) {
+              ev.preventDefault();
+              const curPIdx = Math.max(
+                0,
+                visiblePlatforms.findIndex((p) => p.id === activePlatformId)
+              );
+              const delta = detail.dir === 'right' ? 1 : -1;
+              const nextP =
+                visiblePlatforms[(curPIdx + delta + visiblePlatforms.length) % visiblePlatforms.length];
+              if (nextP) {
+                sound.playSelect();
+                setSelectedPlatformId(nextP.id);
+                setActiveLetter('');
+                const nextTab = platStripRef.current?.querySelector<HTMLElement>(
+                  `.lib-plat-tab[data-platform-id="${CSS.escape(nextP.id)}"]`
+                );
+                if (nextTab) setNavFocus(nextTab, { playSound: false, scroll: false });
+              }
+            }
           } else {
             const moved = moveSpatialFocus(detail.dir);
             if (moved) ev.preventDefault();
@@ -543,7 +602,7 @@ export const LibraryView: React.FC = () => {
         if (platformGames.length === 0) {
           if (detail.dir === 'up') {
             ev.preventDefault();
-            const firstSub = subbarRef.current?.querySelector<HTMLElement>('button, input');
+            const firstSub = subbarRef.current ? getFocusableElements(subbarRef.current)[0] : null;
             if (firstSub) setNavFocus(firstSub);
           }
           return;
@@ -561,7 +620,7 @@ export const LibraryView: React.FC = () => {
               sound.playSelect();
               returnToItems(curIdx - 1);
             } else {
-              const firstSub = subbarRef.current?.querySelector<HTMLElement>('button, input');
+              const firstSub = subbarRef.current ? getFocusableElements(subbarRef.current)[0] : null;
               if (firstSub) setNavFocus(firstSub);
             }
             return;
@@ -619,7 +678,7 @@ export const LibraryView: React.FC = () => {
             ev.preventDefault();
             const nextIdx = findAdjacentGridRowIndex(cards, activeIdx, 'up');
             if (nextIdx === activeIdx) {
-              const firstSub = subbarRef.current?.querySelector<HTMLElement>('button, input');
+              const firstSub = subbarRef.current ? getFocusableElements(subbarRef.current)[0] : null;
               if (firstSub) setNavFocus(firstSub);
             } else {
               sound.playSelect();
@@ -652,6 +711,7 @@ export const LibraryView: React.FC = () => {
     return () => window.removeEventListener('vitrine:nav', onNav);
   }, [
     platformDropdownOpen,
+    libSearchExpanded,
     visiblePlatforms,
     activePlatformId,
     setSelectedPlatformId,
@@ -669,6 +729,59 @@ export const LibraryView: React.FC = () => {
     previewGame?.media?.cover ||
     (previewGame ? makeFallbackCover(previewGame.title, previewGame.titleEn, previewGame.platformShort, previewGame.accent) : '');
 
+  // 图标墙按行铺满：以统一的「格子短边」为基准宽度，满分一行时按可用宽度等比拉伸（短边随之同比例略增），
+  // 把原先右侧因封面比例不一留下的大片空白吃掉；最后一行仅在接近铺满时拉伸。
+  const gridCardWidths = useMemo(() => {
+    const S = gridMetrics.shortEdge;
+    const gap = gridMetrics.gap;
+    const availW = gridMetrics.availWidth;
+    const base = platformGames.map((raw) => {
+      const ratio = coverRatios[raw.id] ?? getDefaultCoverRatio(raw.platformId);
+      return Math.round(S * Math.max(1, ratio));
+    });
+    if (!availW || base.length === 0) return base;
+    const rows: number[][] = [];
+    let row: number[] = [];
+    let rowW = 0;
+    for (let i = 0; i < base.length; i++) {
+      const w = base[i];
+      const add = row.length ? gap + w : w;
+      if (row.length > 0 && rowW + add > availW) {
+        rows.push(row);
+        row = [i];
+        rowW = w;
+      } else {
+        row.push(i);
+        rowW += add;
+      }
+    }
+    if (row.length) rows.push(row);
+    const widths = base.slice();
+    rows.forEach((r, rowIdx) => {
+      if (r.length === 0) return;
+      const gaps = (r.length - 1) * gap;
+      const sumBase = r.reduce((s, i) => s + base[i], 0);
+      if (sumBase + gaps > availW) {
+        if (r.length === 1) widths[r[0]] = Math.max(1, availW);
+        return;
+      }
+      const factor = (availW - gaps) / sumBase;
+      const isLast = rowIdx === rows.length - 1;
+      if (isLast && factor > 1.15) return;
+      let used = 0;
+      r.forEach((i, k) => {
+        if (k === r.length - 1) {
+          widths[i] = Math.max(1, availW - gaps - used);
+        } else {
+          const w = Math.max(1, Math.round(base[i] * factor));
+          widths[i] = w;
+          used += w;
+        }
+      });
+    });
+    return widths;
+  }, [platformGames, coverRatios, gridMetrics]);
+
   return (
     <div className="library-shell">
       {/* 合并为单行纯净主机筛选条：左侧平台选择 + 右侧过滤/搜索/视图切换 */}
@@ -684,7 +797,9 @@ export const LibraryView: React.FC = () => {
               aria-expanded={platformDropdownOpen}
             >
               <span>{currentPlatform?.name || activePlatformId}</span>
-              <span style={{ color: 'var(--text-muted)', fontWeight: 600 }}>({platformGames.length})</span>
+              <span className="lib-plat-dropdown-count" style={{ color: 'var(--text-muted)', fontWeight: 600 }}>
+                ({platformGames.length})
+              </span>
               <Icons.ChevronDown size={13} />
             </button>
 
@@ -758,6 +873,7 @@ export const LibraryView: React.FC = () => {
                 <button
                   key={p.id}
                   type="button"
+                  data-platform-id={p.id}
                   className={`lib-plat-tab ${active ? 'is-active' : ''}`}
                   onClick={() => selectPlatform(p.id)}
                   title={`${p.name} (${p.count})`}
@@ -796,6 +912,55 @@ export const LibraryView: React.FC = () => {
             </button>
           </div>
 
+          <select
+            className="lib-filter-select"
+            value={bindFilter}
+            onChange={(e) => setBindFilter(e.target.value as 'all' | 'bound' | 'unbound')}
+            title="筛选当前平台作品"
+            aria-label="筛选当前平台作品"
+          >
+            <option value="all">全部</option>
+            <option value="bound">已匹配</option>
+            <option value="unbound">未匹配</option>
+          </select>
+
+          <button
+            type="button"
+            className={`lib-search-toggle ${libSearchExpanded ? 'is-open' : ''} ${searchQuery ? 'has-query' : ''}`}
+            onClick={() => setLibSearchExpanded((v) => !v)}
+            title="搜索当前平台"
+            aria-label="搜索当前平台"
+            aria-expanded={libSearchExpanded}
+          >
+            <Icons.Search size={14} />
+          </button>
+          {libSearchExpanded && (
+            <div className="lib-search-popover" role="search">
+              <span className="lib-search-icon">
+                <Icons.Search size={13} />
+              </span>
+              <input
+                ref={searchInputRef}
+                className="input-field library-filter-input"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="过滤当前平台..."
+                aria-label="过滤当前平台"
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  className="lib-search-clear"
+                  onClick={() => setSearchQuery('')}
+                  aria-label="清空搜索"
+                  title="清空搜索"
+                >
+                  <Icons.Close size={12} />
+                </button>
+              )}
+            </div>
+          )}
+
           <div className="lib-search-box">
             <span className="lib-search-icon">
               <Icons.Search size={13} />
@@ -815,6 +980,8 @@ export const LibraryView: React.FC = () => {
               aria-selected={viewMode === 'list'}
               className={`lib-mode-btn ${viewMode === 'list' ? 'is-active' : ''}`}
               onClick={() => setLibraryViewMode('list')}
+              title="列表视图"
+              aria-label="列表视图"
             >
               <Icons.List size={13} />
               <span>列表</span>
@@ -825,6 +992,8 @@ export const LibraryView: React.FC = () => {
               aria-selected={viewMode === 'grid'}
               className={`lib-mode-btn ${viewMode === 'grid' ? 'is-active' : ''}`}
               onClick={() => setLibraryViewMode('grid')}
+              title="图标视图"
+              aria-label="图标视图"
             >
               <Icons.Grid size={13} />
               <span>图标</span>
@@ -1093,7 +1262,7 @@ export const LibraryView: React.FC = () => {
                     gap: `${gridMetrics.gap + 6}px ${gridMetrics.gap}px`,
                   }}
                 >
-                  {platformGames.map((raw) => {
+                  {platformGames.map((raw, idx) => {
                     const g = getMergedGameDisplay(raw);
                     const lt = getGameLetter(raw);
                     const cover =
@@ -1102,8 +1271,10 @@ export const LibraryView: React.FC = () => {
                       makeFallbackCover(g.title, g.titleEn, g.platformShort, g.accent);
                     const ratio = coverRatios[g.id] ?? getDefaultCoverRatio(g.platformId);
                     const focused = previewGame?.id === g.id;
-                    // 封面短边严格对齐当前「方块图标大小」档位；长边随封面自身比例自然延伸。
-                    const cardWidth = Math.round(gridMetrics.shortEdge * Math.max(1, ratio));
+                    // 封面短边以当前「方块图标大小」档位为基准；长边随封面自身比例自然延伸，
+                    // 行内再按可用宽度等比铺满（见 gridCardWidths）。
+                    const cardWidth =
+                      gridCardWidths[idx] ?? Math.round(gridMetrics.shortEdge * Math.max(1, ratio));
                     return (
                       <div
                         key={g.id}

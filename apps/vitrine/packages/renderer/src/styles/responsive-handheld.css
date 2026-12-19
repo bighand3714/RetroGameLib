@@ -942,3 +942,106 @@
     height: 150px;
   }
 }
+
+/* ==========================================================================
+   Tier 1.5 · 150% 放大档（1920×1080 → 1280×720；140% → ~1371×771；1366×768）
+   只做点状收敛，不改顶栏/底栏结构与 200% 档的紧凑规则。
+   ========================================================================== */
+@media (min-width: 1025px) and (max-width: 1400px) and (max-height: 800px) {
+  /* 全部启动项：150% 下字体不再跟着整体放大太多 */
+  .launcher-all-body {
+    padding: 8px 10px 10px;
+    gap: 4px;
+  }
+  .launcher-all-title {
+    font-size: 12px;
+  }
+  .launcher-all-sub {
+    font-size: 10.5px;
+  }
+  .launcher-all-actions {
+    gap: 5px;
+    padding-top: 2px;
+  }
+  .launcher-all-actions .btn-sm {
+    padding: 5px 9px;
+    font-size: 11px;
+  }
+
+  /* 游戏库：压缩左右大边距 / 字母栏宽度，把空间还给内容 */
+  .library-shell {
+    padding: 6px 16px 10px;
+    gap: 8px;
+  }
+  .library-topbar {
+    gap: 8px;
+  }
+  .library-grid-body {
+    gap: 6px;
+  }
+  .artbook-alpha-bar {
+    width: 24px;
+    flex-basis: 24px;
+    padding: 4px 0;
+    gap: 1px;
+  }
+  .artbook-alpha-btn {
+    width: 19px;
+    height: 19px;
+    font-size: 10px;
+  }
+  .library-grid-scroll {
+    padding: 6px 4px 14px 2px;
+  }
+  .artbook-split {
+    gap: 12px;
+  }
+  .artbook-list {
+    padding: 6px;
+  }
+  .artbook-row {
+    padding: 7px 10px;
+  }
+  .artbook-preview {
+    padding: 12px;
+    gap: 10px;
+  }
+}
+
+/* ==========================================================================
+   ≥140% 放大的工具栏简化：方形搜索图标 + 单一下拉筛选 + 纯图标视图按钮
+   （同时覆盖 150% 档与 200% 紧凑档）
+   ========================================================================== */
+@media (min-width: 1025px) and (max-width: 1400px) and (max-height: 800px),
+  (max-width: 1024px),
+  ((max-width: 1200px) and (max-height: 600px)) {
+  .lib-search-box {
+    display: none;
+  }
+  .lib-search-toggle {
+    display: inline-flex;
+  }
+  .lib-search-popover {
+    display: flex;
+  }
+  .library-filter-tabs {
+    display: none;
+  }
+  .lib-filter-select {
+    display: inline-block;
+  }
+  .lib-mode-btn {
+    padding: 5px 8px;
+    gap: 0;
+  }
+  .lib-mode-btn span {
+    display: none;
+  }
+  .lib-mode-btn svg {
+    width: 15px;
+    height: 15px;
+  }
+  .lib-plat-dropdown-count {
+    display: none;
+  }
+}
