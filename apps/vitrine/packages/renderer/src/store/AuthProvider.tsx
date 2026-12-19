@@ -37,14 +37,6 @@ function cacheStatus(status: AuthStatusPayload): void {
   }
 }
 
-function isAuxiliaryScreen(): boolean {
-  try {
-    return new URLSearchParams(window.location.search).get('screen') === 'auxiliary';
-  } catch {
-    return false;
-  }
-}
-
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [mode, setMode] = useState<AuthMode>('loading');
   const [status, setStatus] = useState<AuthStatusPayload | null>(null);
@@ -69,11 +61,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         const loadedProfiles = loadProfiles();
         setProfiles(loadedProfiles);
         setActiveId(currentId);
-        // 主屏每次启动展示档案选择；副屏跟随主屏，直接使用已选中的本机档案。
-        const auxiliaryReady =
-          isAuxiliaryScreen() &&
-          loadedProfiles.some((profile) => profile.id === currentId && !profile.requiresLogin);
-        setHasEntered(auxiliaryReady);
+        // 自动恢复上一次选中的本机档案（主屏与副屏一致）。只有它仍然存在且会话有效才直接进入；
+        // 首次使用、已退出登录、登录失效或档案被移除时，仍展示账户选择 / 登录门禁。
+        const canResumeProfile = loadedProfiles.some(
+          (profile) => profile.id === currentId && !profile.requiresLogin
+        );
+        setHasEntered(canResumeProfile);
         setSwitcherOpen(false);
         setMode('accounts');
       } else {
@@ -91,10 +84,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         const currentId = getActiveProfileId();
         setProfiles(loadedProfiles);
         setActiveId(currentId);
-        const auxiliaryReady =
-          isAuxiliaryScreen() &&
-          loadedProfiles.some((profile) => profile.id === currentId && !profile.requiresLogin);
-        setHasEntered(auxiliaryReady);
+        const canResumeProfile = loadedProfiles.some(
+          (profile) => profile.id === currentId && !profile.requiresLogin
+        );
+        setHasEntered(canResumeProfile);
         setSwitcherOpen(false);
         setMode('accounts');
         setAuthError('暂时无法连接服务端。可先用本机缓存档案进入离线模式，联网后需重新确认登录。');
