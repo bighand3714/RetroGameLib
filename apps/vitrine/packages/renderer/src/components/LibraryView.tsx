@@ -297,7 +297,8 @@ export const LibraryView: React.FC = () => {
     };
   }, [libSearchExpanded]);
 
-  // 切换平台时按启动页队列的滚动逻辑移动平台条：前两项不滚动，之后让“上一项”对齐队列左边缘。
+  // 切换平台时尽量不滚动平台条：只有选中标签接近左右边缘时才滚动，
+  // 并在该侧留出约 1–2 个平台标签的余量，避免每一步都整条平移造成抖动。
   useEffect(() => {
     const strip = platStripRef.current;
     if (!strip) return;
@@ -305,15 +306,23 @@ export const LibraryView: React.FC = () => {
     if (!activeTab) return;
     const tabs = Array.from(strip.querySelectorAll<HTMLElement>('.lib-plat-tab'));
     const idx = tabs.indexOf(activeTab);
-    if (idx <= 1) {
-      strip.scrollTo({ left: 0, behavior: 'smooth' });
-      return;
-    }
-    const anchor = tabs[idx - 1];
     const stripRect = strip.getBoundingClientRect();
-    const anchorRect = anchor.getBoundingClientRect();
-    const targetLeft = strip.scrollLeft + (anchorRect.left - stripRect.left) - 4;
-    strip.scrollTo({ left: Math.max(0, targetLeft), behavior: 'smooth' });
+    const tabRect = activeTab.getBoundingClientRect();
+    const neighbor = tabs[idx + 1] || tabs[idx - 1];
+    const neighborWidth = neighbor?.getBoundingClientRect().width || tabRect.width;
+    // 约一个半标签的余量（上下限避免极小/极大平台名把滚动阈值拉歪）
+    const margin = Math.max(22, Math.min(90, neighborWidth + 8));
+    const leftEdge = stripRect.left + margin;
+    const rightEdge = stripRect.right - margin;
+    let targetLeft = strip.scrollLeft;
+    if (tabRect.left < leftEdge) {
+      targetLeft = strip.scrollLeft - (leftEdge - tabRect.left);
+    } else if (tabRect.right > rightEdge) {
+      targetLeft = strip.scrollLeft + (tabRect.right - rightEdge);
+    }
+    if (Math.abs(targetLeft - strip.scrollLeft) > 1) {
+      strip.scrollTo({ left: Math.max(0, targetLeft), behavior: 'smooth' });
+    }
   }, [visiblePlatforms, activePlatformId]);
 
   // 右侧媒体舞台自适应高度（列表式）

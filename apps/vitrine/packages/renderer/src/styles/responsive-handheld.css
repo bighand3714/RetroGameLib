@@ -970,28 +970,29 @@
 
   /* 游戏库：压缩左右大边距 / 字母栏宽度，把空间还给内容 */
   .library-shell {
-    padding: 6px 16px 10px;
+    padding: 6px 0 10px 0;
     gap: 8px;
   }
   .library-topbar {
     gap: 8px;
+    padding: 0 4px;
   }
   .library-grid-body {
-    gap: 6px;
+    gap: 0;
   }
   .artbook-alpha-bar {
-    width: 24px;
-    flex-basis: 24px;
-    padding: 4px 0;
-    gap: 1px;
+    width: 18px;
+    flex-basis: 18px;
+    padding: 2px 0;
+    gap: 0;
   }
   .artbook-alpha-btn {
-    width: 19px;
-    height: 19px;
-    font-size: 10px;
+    width: 17px;
+    height: 18px;
+    font-size: 9.5px;
   }
   .library-grid-scroll {
-    padding: 6px 4px 14px 2px;
+    padding: 6px 0 14px 0;
   }
   .artbook-split {
     gap: 12px;
