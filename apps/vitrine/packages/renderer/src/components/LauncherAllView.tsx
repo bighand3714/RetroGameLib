@@ -1,6 +1,7 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useVitrine } from '../store/VitrineContext';
 import { makeFallbackCover } from '../utils/coverArt';
+import { fitTileColumns, resolveTileMetrics } from '../utils/tileSizing';
 import {
   type VitrineNavEventDetail,
   clearNavFocus,
@@ -26,12 +27,15 @@ export const LauncherAllView: React.FC = () => {
     openGameDetail,
     clearLauncherByRule,
     confirmAction,
+    frontendState,
   } = useVitrine();
 
   const [query, setQuery] = useState('');
   const [hoveredId, setHoveredId] = useState<string | null>(null);
+  const [gridLayout, setGridLayout] = useState<{ cols: number; gap: number } | null>(null);
   const gridRef = useRef<HTMLDivElement>(null);
   const toolbarRef = useRef<HTMLDivElement>(null);
+  const iconSize = frontendState.global.iconSize;
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -50,6 +54,33 @@ export const LauncherAllView: React.FC = () => {
     if (!ok) return;
     await clearLauncherByRule(rule);
   };
+
+  // 「启动页全部」页的方格短边同样遵循设置里的「方块图标大小」，
+  // 与启动页队列共用 resolveTileMetrics 的尺寸口径，随窗口宽度自适应铺满整行。
+  useLayoutEffect(() => {
+    const el = gridRef.current;
+    if (!el) return;
+    const recalc = () => {
+      const style = getComputedStyle(el);
+      const padX = (parseFloat(style.paddingLeft) || 0) + (parseFloat(style.paddingRight) || 0);
+      const availW = Math.max(240, el.clientWidth - padX);
+      const metrics = resolveTileMetrics(iconSize, availW, window.innerHeight || 900);
+      const cols = fitTileColumns(availW, metrics);
+      setGridLayout((prev) =>
+        prev && prev.cols === cols && prev.gap === metrics.gap
+          ? prev
+          : { cols, gap: metrics.gap }
+      );
+    };
+    recalc();
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(recalc) : null;
+    ro?.observe(el);
+    window.addEventListener('resize', recalc);
+    return () => {
+      ro?.disconnect();
+      window.removeEventListener('resize', recalc);
+    };
+  }, [iconSize, filtered.length]);
 
   // 确保进入「全部」页后默认选中首张或当前已选中的真实游戏卡，便于方向键与手柄直接导航
   useEffect(() => {
@@ -203,7 +234,18 @@ export const LauncherAllView: React.FC = () => {
         </div>
       </div>
 
-      <div className="launcher-all-grid" ref={gridRef}>
+      <div
+        className={`launcher-all-grid size-${iconSize}`}
+        ref={gridRef}
+        style={
+          gridLayout
+            ? {
+                gridTemplateColumns: `repeat(${gridLayout.cols}, minmax(0, 1fr))`,
+                gap: `${gridLayout.gap}px`,
+              }
+            : undefined
+        }
+      >
         {filtered.map((raw) => {
           const g = getMergedGameDisplay(raw);
           const cfg = getGameConfig(g.id);

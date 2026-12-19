@@ -3,6 +3,51 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <script>
+      // Android 主屏按 web 端 1080p 布局（1920 逻辑宽）为基准；副屏按自身屏幕物理分辨率作为 100% 基准。
+      // 设置中的 Android 界面放大默认 200%，可选 100/150/200%，两屏共用同一倍率。
+      if (location.hostname === 'appassets.vitrine.local') {
+        var isAuxiliary = new URLSearchParams(location.search).get('screen') === 'auxiliary';
+        var zoomPercent = 200;
+        try {
+          // 与 src/utils/androidScale.ts 中的存储键保持一致。
+          var storedZoom = localStorage.getItem('vitrine_android_zoom_percent');
+          if (storedZoom === '100' || storedZoom === '150' || storedZoom === '200') {
+            zoomPercent = Number(storedZoom);
+          } else if (localStorage.getItem('vitrine_android_zoom_150') === '0') {
+            // 兼容旧版 150% 开关：关闭对应 100%。
+            zoomPercent = 100;
+          }
+        } catch (e) {
+          // localStorage 不可用时使用默认值（200%）
+        }
+        var factor = zoomPercent / 100;
+        var physicalWidth = Math.round(window.screen.width * (window.devicePixelRatio || 1));
+        var baseWidth = isAuxiliary && physicalWidth > 0 ? physicalWidth : 1920;
+        var viewportWidth = Math.max(1, Math.round(baseWidth / factor));
+        // 重载时 Android WebView 可能保留之前的页面缩放；显式提供 initial-scale 强制重新适配。
+        var initialScale = (window.screen.width || viewportWidth) / viewportWidth;
+        var viewportMeta = document.querySelector('meta[name="viewport"]');
+        if (viewportMeta) {
+          viewportMeta.content = 'width=' + viewportWidth + ', initial-scale=' + initialScale.toFixed(6);
+        }
+        // Android WebView 在同一地址 reload 时会沿用旧页面缩放，使用新 URL 触发新导航才能重新适配。
+        var navigateWithFreshViewport = function () {
+          var nextUrl = new URL(window.location.href);
+          nextUrl.searchParams.set('_vitrine_zoom', String(Date.now()));
+          window.location.replace(nextUrl.toString());
+        };
+        // 主屏修改设置后，副屏跟随上屏倍率重新加载；主屏自身写入 localStorage 不会触发本事件。
+        window.addEventListener('storage', function (event) {
+          if (
+            event.key === 'vitrine_android_zoom_percent' ||
+            event.key === 'vitrine_android_zoom_150'
+          ) {
+            navigateWithFreshViewport();
+          }
+        });
+      }
+    </script>
     <meta name="theme-color" content="#131015" />
     <title>VITRINE · 展柜</title>
     <link rel="icon" type="image/svg+xml" href="./favicon.svg" />

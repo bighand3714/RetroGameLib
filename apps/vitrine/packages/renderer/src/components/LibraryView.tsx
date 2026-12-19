@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import type { LibraryGameItem, LibraryGridDensity } from '@vitrine/core';
+import type { LibraryGameItem } from '@vitrine/core';
 import { vitrineClient } from '../api/vitrineClient';
 import { useVitrine } from '../store/VitrineContext';
 import { sound } from '../utils/audioEngine';
@@ -19,6 +19,7 @@ import { MarqueeTitle } from './MarqueeTitle';
 import { SyncBadge } from './SyncBadge';
 import { RETRO_WASM_CORES } from './WebRetroPlayer';
 import { triggerBlobDownload } from '../utils/download';
+import { resolveTileMetrics } from '../utils/tileSizing';
 
 const ALPHABET_KEYS = ['#', ...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('')];
 
@@ -45,10 +46,41 @@ function getGameLetter(g: LibraryGameItem): string {
   return /[A-Z]/.test(ch) ? ch : '#';
 }
 
-function getDensityTarget(density: LibraryGridDensity): { targetW: number; gap: number } {
-  if (density === 'large') return { targetW: 230, gap: 20 };
-  if (density === 'small') return { targetW: 124, gap: 12 };
-  return { targetW: 168, gap: 16 };
+/** 图标墙内按实际排版行（而非固定列数）定位上下相邻格子，兼容封面比例不同导致的宽度差异。 */
+function findAdjacentGridRowIndex(
+  cards: HTMLElement[],
+  curIdx: number,
+  dir: 'up' | 'down'
+): number {
+  const curEl = cards[curIdx];
+  if (!curEl) return curIdx;
+  const curRect = curEl.getBoundingClientRect();
+  const curCenter = curRect.left + curRect.width / 2;
+  // 图标墙按底部基线对齐（align-items: flex-end），同一排版行的卡片 bottom 相同，
+  // 不能按 top 判断（不同比例的封面高度不同、顶部不齐）。
+  let targetBottom: number | null = null;
+  for (let i = 0; i < cards.length; i++) {
+    if (i === curIdx) continue;
+    const bottom = cards[i].getBoundingClientRect().bottom;
+    if (dir === 'up' ? bottom < curRect.bottom - 8 : bottom > curRect.bottom + 8) {
+      if (targetBottom === null || (dir === 'up' ? bottom > targetBottom : bottom < targetBottom)) {
+        targetBottom = bottom;
+      }
+    }
+  }
+  if (targetBottom === null) return curIdx;
+  let bestIdx = curIdx;
+  let bestDist = Infinity;
+  for (let i = 0; i < cards.length; i++) {
+    const r = cards[i].getBoundingClientRect();
+    if (Math.abs(r.bottom - targetBottom) > 8) continue;
+    const dist = Math.abs(r.left + r.width / 2 - curCenter);
+    if (dist < bestDist) {
+      bestDist = dist;
+      bestIdx = i;
+    }
+  }
+  return bestIdx;
 }
 
 export const LibraryView: React.FC = () => {
@@ -95,8 +127,10 @@ export const LibraryView: React.FC = () => {
   const [platformDropdownOpen, setPlatformDropdownOpen] = useState(false);
   const [stageMode, setStageMode] = useState<'miximage' | '3d' | 'video'>('miximage');
   const [stageHeight, setStageHeight] = useState(320);
-  const [gridCols, setGridCols] = useState(6);
-  const [gridGap, setGridGap] = useState(16);
+  const [gridMetrics, setGridMetrics] = useState<{ shortEdge: number; gap: number }>({
+    shortEdge: 165,
+    gap: 14,
+  });
   const [coverRatios, setCoverRatios] = useState<Record<string, number>>({});
 
   const listRef = useRef<HTMLDivElement>(null);
@@ -120,7 +154,7 @@ export const LibraryView: React.FC = () => {
   const viewMode = dualActive
     ? dualViewOverride || 'grid'
     : frontendState.global.libraryViewMode || 'list';
-  const gridDensity: LibraryGridDensity = frontendState.global.libraryGridDensity || 'medium';
+  const iconSize = frontendState.global.iconSize;
   const setLibraryViewMode = useCallback(
     (nextMode: 'list' | 'grid') => {
       if (dualActive) {
@@ -264,7 +298,7 @@ export const LibraryView: React.FC = () => {
     return () => ro?.disconnect();
   }, [viewMode, previewGame?.id]);
 
-  // 图块式动态列数与间距计算：通过等比拉伸列与间距保证横向最右侧绝不留白
+  // 图标模式格子尺寸：封面短边遵循设置里的「方块图标大小」，与启动页队列共用同一尺寸口径。
   useLayoutEffect(() => {
     const el = gridRef.current;
     if (!el || viewMode !== 'grid') return;
@@ -272,11 +306,13 @@ export const LibraryView: React.FC = () => {
     const recalcGrid = () => {
       const style = getComputedStyle(el);
       const padX = (parseFloat(style.paddingLeft) || 0) + (parseFloat(style.paddingRight) || 0);
-      const availW = Math.max(260, el.clientWidth - padX);
-      const { targetW, gap } = getDensityTarget(gridDensity);
-      const cols = Math.max(2, Math.round((availW + gap) / (targetW + gap)));
-      setGridCols(cols);
-      setGridGap(gap);
+      const availW = Math.max(240, el.clientWidth - padX);
+      const metrics = resolveTileMetrics(iconSize, availW, window.innerHeight || 900);
+      setGridMetrics((prev) =>
+        prev.shortEdge === metrics.shortEdge && prev.gap === metrics.gap
+          ? prev
+          : { shortEdge: metrics.shortEdge, gap: metrics.gap }
+      );
     };
 
     recalcGrid();
@@ -287,7 +323,7 @@ export const LibraryView: React.FC = () => {
       ro?.disconnect();
       window.removeEventListener('resize', recalcGrid);
     };
-  }, [viewMode, gridDensity, platformGames.length]);
+  }, [viewMode, iconSize, platformGames.length]);
 
   const jumpToLetter = (lt: string) => {
     setActiveLetter(lt);
@@ -325,7 +361,7 @@ export const LibraryView: React.FC = () => {
     }
   }, [platformGames, selectedGameId, setSelectedGameId]);
 
-  // 游戏库全键盘与手柄交互：平台切换、列表/图块网格导航、字母栏、右侧舞台操作、视图模式切换
+  // 游戏库全键盘与手柄交互：平台切换、列表/图标网格导航、字母栏、右侧舞台操作、视图模式切换
   useEffect(() => {
     const onNav = (ev: Event) => {
       const detail = (ev as CustomEvent<VitrineNavEventDetail>).detail;
@@ -361,7 +397,7 @@ export const LibraryView: React.FC = () => {
         return;
       }
 
-      // M / 手柄 X 快速切换 列表式 ↔ 图块式
+      // M / 手柄 X 快速切换 列表 ↔ 图标
       if (detail.kind === 'more') {
         ev.preventDefault();
         sound.playSelect();
@@ -503,7 +539,7 @@ export const LibraryView: React.FC = () => {
           return;
         }
 
-        // 当前位于主列表 / 主图块区域
+        // 当前位于主列表 / 主图标区域
         if (platformGames.length === 0) {
           if (detail.dir === 'up') {
             ev.preventDefault();
@@ -552,41 +588,49 @@ export const LibraryView: React.FC = () => {
             return;
           }
         } else {
-          // 图块式 2D 网格
-          const cols = Math.max(1, gridCols);
+          // 图标模式 2D 网格：封面按自身比例展示、各行格子宽度不一，按实际排版行导航
+          const cards = Array.from(
+            gridRef.current?.querySelectorAll<HTMLElement>('.lib-grid-card[data-game-id]') || []
+          );
+          const domIdx = cards.findIndex((c) => c.dataset.gameId === previewGame?.id);
+          const activeIdx = domIdx >= 0 ? domIdx : curIdx;
           if (detail.dir === 'left') {
             ev.preventDefault();
-            if (curIdx % cols === 0) {
+            const curRect = cards[activeIdx]?.getBoundingClientRect();
+            const prevRect = cards[activeIdx - 1]?.getBoundingClientRect();
+            const sameRow = Boolean(curRect && prevRect && Math.abs(curRect.bottom - prevRect.bottom) < 8);
+            if (!sameRow) {
               focusActiveAlpha();
             } else {
               sound.playSelect();
-              returnToItems(curIdx - 1);
+              returnToItems(activeIdx - 1);
             }
             return;
           }
           if (detail.dir === 'right') {
             ev.preventDefault();
-            if (curIdx < platformGames.length - 1) {
+            if (activeIdx < cards.length - 1) {
               sound.playSelect();
-              returnToItems(curIdx + 1);
+              returnToItems(activeIdx + 1);
             }
             return;
           }
           if (detail.dir === 'up') {
             ev.preventDefault();
-            if (curIdx < cols) {
+            const nextIdx = findAdjacentGridRowIndex(cards, activeIdx, 'up');
+            if (nextIdx === activeIdx) {
               const firstSub = subbarRef.current?.querySelector<HTMLElement>('button, input');
               if (firstSub) setNavFocus(firstSub);
             } else {
               sound.playSelect();
-              returnToItems(curIdx - cols);
+              returnToItems(nextIdx);
             }
             return;
           }
           if (detail.dir === 'down') {
             ev.preventDefault();
-            const nextIdx = Math.min(platformGames.length - 1, curIdx + cols);
-            if (nextIdx !== curIdx) {
+            const nextIdx = findAdjacentGridRowIndex(cards, activeIdx, 'down');
+            if (nextIdx !== activeIdx) {
               sound.playSelect();
               returnToItems(nextIdx);
             }
@@ -617,7 +661,6 @@ export const LibraryView: React.FC = () => {
     platformGames,
     selectedGameId,
     setSelectedGameId,
-    gridCols,
     launchGame,
   ]);
 
@@ -784,7 +827,7 @@ export const LibraryView: React.FC = () => {
               onClick={() => setLibraryViewMode('grid')}
             >
               <Icons.Grid size={13} />
-              <span>图块</span>
+              <span>图标</span>
             </button>
           </div>
         </div>
@@ -1045,10 +1088,9 @@ export const LibraryView: React.FC = () => {
                 </div>
               ) : (
                 <div
-                  className={`library-grid-wall density-${gridDensity}`}
+                  className={`library-grid-wall size-${iconSize}`}
                   style={{
-                    gridTemplateColumns: `repeat(${gridCols}, minmax(0, 1fr))`,
-                    gap: `${gridGap + 6}px ${gridGap}px`,
+                    gap: `${gridMetrics.gap + 6}px ${gridMetrics.gap}px`,
                   }}
                 >
                   {platformGames.map((raw) => {
@@ -1060,12 +1102,15 @@ export const LibraryView: React.FC = () => {
                       makeFallbackCover(g.title, g.titleEn, g.platformShort, g.accent);
                     const ratio = coverRatios[g.id] ?? getDefaultCoverRatio(g.platformId);
                     const focused = previewGame?.id === g.id;
+                    // 封面短边严格对齐当前「方块图标大小」档位；长边随封面自身比例自然延伸。
+                    const cardWidth = Math.round(gridMetrics.shortEdge * Math.max(1, ratio));
                     return (
                       <div
                         key={g.id}
                         data-game-id={g.id}
                         data-letter={lt}
                         className={`lib-grid-card ${focused ? 'is-active' : ''}`}
+                        style={{ width: `${cardWidth}px` }}
                         onClick={() => {
                           clearNavFocus();
                           setActiveLetter(lt);

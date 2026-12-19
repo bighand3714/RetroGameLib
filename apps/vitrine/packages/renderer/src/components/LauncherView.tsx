@@ -3,6 +3,7 @@ import type { LibraryGameItem } from '@vitrine/core';
 import { LAUNCHER_ALL_ID, useVitrine } from '../store/VitrineContext';
 import { makeFallbackCover } from '../utils/coverArt';
 import { useInputHints } from '../utils/inputModality';
+import { resolveDetailTierThresholds } from '../utils/launcherScrollTier';
 import {
   type VitrineNavEventDetail,
   clearNavFocus,
@@ -12,9 +13,9 @@ import {
   moveSpatialFocus,
   setNavFocus,
 } from '../utils/spatialNav';
+import { resolveTileMetrics } from '../utils/tileSizing';
 import { AppsPanel } from './AppsPanel';
 import { GameMoreButton } from './GameMoreButton';
-import { HeroLaunchVersionButton } from './HeroLaunchVersionButton';
 import { Icons } from './Icons';
 import { LauncherInlineDetail } from './LauncherInlineDetail';
 import { MarqueeTitle } from './MarqueeTitle';
@@ -29,6 +30,7 @@ export const LauncherView: React.FC = () => {
     setSelectedGameId,
     setRoute,
     frontendState,
+    dualActive,
     launchOverlay,
     launcherVideoStatus,
     launcherVideoCountdown,
@@ -176,20 +178,12 @@ export const LauncherView: React.FC = () => {
       const innerVw = Math.max(240, viewport.clientWidth - padX);
       const vh = window.innerHeight || 900;
 
-      const rawScale = effectiveSize === 'large' ? 1.12 : effectiveSize === 'small' ? 1.38 : 1.24;
-      const preferredW =
-        effectiveSize === 'large'
-          ? Math.min(260, Math.max(120, Math.round(vh * 0.25)))
-          : effectiveSize === 'small'
-            ? Math.min(92, Math.max(54, Math.round(vh * 0.095)))
-            : Math.min(164, Math.max(92, Math.round(vh * 0.165)));
-      const rawGap = effectiveSize === 'small' ? 10 : effectiveSize === 'large' ? 18 : 14;
-
-      const rawVisibleCount = Math.max(3, Math.round((innerVw + rawGap) / (preferredW + rawGap)));
-      const rawFittedTileW = Math.max(
-        52,
-        Math.floor((innerVw - (rawVisibleCount - 1) * rawGap) / (rawVisibleCount + (rawScale - 1)))
-      );
+      const {
+        shortEdge: rawFittedTileW,
+        gap: rawGap,
+        focusScale: rawScale,
+        columns: rawVisibleCount,
+      } = resolveTileMetrics(effectiveSize, innerVw, vh);
 
       const isMini = useLayeredDetail && detailTier === 2;
       const scale = isMini ? 1 : rawScale;
@@ -526,9 +520,11 @@ export const LauncherView: React.FC = () => {
           return;
         }
 
-        // 当前焦点位于底部游戏队列轨道时：默认主题按下键直接展开启动页详情（列表动效上移）；上键切到 Hero CTA
+        // 当前焦点位于底部游戏队列轨道时：默认主题按下键展开启动页详情（列表动效上移）；上键切到 Hero CTA
+        // 双屏模式下信息已在下屏常驻展示，按 ↓ 不再让上屏跳转点击详情页。
         if (detail.dir === 'down' && useLayeredDetail && !isAllFocused) {
           ev.preventDefault();
+          if (dualActive) return;
           enterDetailTier1();
           return;
         }
@@ -554,6 +550,7 @@ export const LauncherView: React.FC = () => {
     launcherTab,
     hasRealVideo,
     isAllFocused,
+    dualActive,
     useLayeredDetail,
     stageMetrics.stageH,
     launcherVideoStatus,
@@ -1141,7 +1138,14 @@ export const LauncherView: React.FC = () => {
             )}
 
             <div className="hero-cta-row">
-              <HeroLaunchVersionButton game={focusedGame} dropdownPlacement="up" />
+              <button
+                type="button"
+                className="btn-primary hero-start-btn"
+                onClick={() => launchGame(focusedGame.id)}
+              >
+                <Icons.Play size={14} fill="currentColor" />
+                <span>开始游玩</span>
+              </button>
               <GameMoreButton
                 game={focusedGame}
                 detailBackRoute="launcher"
@@ -1152,17 +1156,6 @@ export const LauncherView: React.FC = () => {
                 onVideoClick={handleVideoButtonClick}
                 shortcutActive={!isAllFocused && detailTier === 0}
               />
-              {!isAllFocused && (
-                <button
-                  type="button"
-                  className="btn-hero-down-hint"
-                  onClick={enterDetailTier1}
-                  title="向下浏览游戏详情 (↓ / 滚轮向下)"
-                >
-                  <Icons.ChevronDown size={15} />
-                  <span>游戏详情</span>
-                </button>
-              )}
             </div>
           </div>
         </div>
@@ -1245,11 +1238,11 @@ export const LauncherView: React.FC = () => {
           if (!scroller || detailTierRef.current === 0) return;
           if (performance.now() < snapLockUntilRef.current) return;
           const tier2SnapY = Math.max(108, stageMetrics.detailPadTop - 70);
-          const expandThreshold = Math.min(80, Math.round(tier2SnapY * 0.6));
+          const { enterMiniY, exitMiniY } = resolveDetailTierThresholds(tier2SnapY);
           const st = scroller.scrollTop;
-          if (detailTierRef.current === 1 && st >= 48) {
+          if (detailTierRef.current === 1 && st >= enterMiniY) {
             setDetailTier(2);
-          } else if (detailTierRef.current === 2 && st <= expandThreshold) {
+          } else if (detailTierRef.current === 2 && st <= exitMiniY) {
             tier1SettledAtRef.current = performance.now();
             setDetailTier(1);
           }

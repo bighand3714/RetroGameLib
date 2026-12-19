@@ -1143,7 +1143,7 @@ const VitrineShell: React.FC = () => {
         {isLibrary ? (
           <>
             <span><b>{inputHints.launch}</b> 打开</span>
-            <span><b>{inputHints.more}</b> 列表/图块</span>
+            <span><b>{inputHints.more}</b> 列表/图标</span>
             <span><b>{inputHints.pageCycle}</b> 平台</span>
             <span><b>{inputHints.back}</b> 返回</span>
           </>

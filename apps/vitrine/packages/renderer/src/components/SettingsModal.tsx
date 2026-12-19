@@ -15,6 +15,13 @@ import { sound } from '../utils/audioEngine';
 import { clearAllCachedRoms, getCacheBackendKind, listCachedRoms } from '../utils/opfsCache';
 import { type VitrineNavEventDetail, focusFirstInScope } from '../utils/spatialNav';
 import { isAndroidNativeHost } from '../utils/dualScreenBridge';
+import {
+  getAndroidZoomPercent,
+  isAndroidPrimaryScreen,
+  navigateWithFreshViewport,
+  setAndroidZoomPercent,
+  type AndroidZoomPercent,
+} from '../utils/androidScale';
 import { CardBundleModal } from './CardBundleModal';
 import { Icons } from './Icons';
 
@@ -55,6 +62,10 @@ export const SettingsModal: React.FC = () => {
   const [ssStatusMsg, setSsStatusMsg] = useState('');
   const [cardImportOpen, setCardImportOpen] = useState(false);
   const androidHost = isAndroidNativeHost();
+  const showAndroidScale = androidHost && isAndroidPrimaryScreen();
+  const [androidZoomPercent, setAndroidZoomPercentState] = useState<AndroidZoomPercent>(() =>
+    getAndroidZoomPercent()
+  );
 
   const cachedList = listCachedRoms();
   const cachedTotalBytes = cachedList.reduce((acc, c) => acc + c.sizeBytes, 0);
@@ -77,6 +88,11 @@ export const SettingsModal: React.FC = () => {
   }, [settingsModal.open, cardImportOpen]);
 
   useEffect(() => {
+    if (!settingsModal.open || !showAndroidScale) return;
+    setAndroidZoomPercentState(getAndroidZoomPercent());
+  }, [settingsModal.open, showAndroidScale]);
+
+  useEffect(() => {
     if (!settingsModal.open || cardImportOpen) return;
     const onNav = (ev: Event) => {
       const detail = (ev as CustomEvent<VitrineNavEventDetail>).detail;
@@ -93,6 +109,13 @@ export const SettingsModal: React.FC = () => {
     window.addEventListener('vitrine:nav', onNav);
     return () => window.removeEventListener('vitrine:nav', onNav);
   }, [settingsModal.open, settingsModal.tab, cardImportOpen, openSettings]);
+
+  const handleAndroidZoomChange = (percent: AndroidZoomPercent) => {
+    setAndroidZoomPercentState(percent);
+    setAndroidZoomPercent(percent);
+    // 页面级视口宽度需要重新加载才能生效；副屏会通过 storage 事件跟随。
+    window.setTimeout(navigateWithFreshViewport, 80);
+  };
 
   if (!settingsModal.open) return null;
 
@@ -345,6 +368,27 @@ export const SettingsModal: React.FC = () => {
           {/* 2. 全局默认 & 方案预设 */}
           {settingsModal.tab === 'global' && (
             <>
+              {showAndroidScale && (
+                <div className="cfg-row">
+                  <div>
+                    <strong>界面放大</strong>
+                    <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
+                      Android 上屏与副屏共用此倍率（副屏以自身屏幕分辨率为基准）；默认 200%，切换后自动重新加载
+                    </div>
+                  </div>
+                  <select
+                    className="select-field"
+                    style={{ width: 180 }}
+                    value={androidZoomPercent}
+                    onChange={(e) => handleAndroidZoomChange(Number(e.target.value) as AndroidZoomPercent)}
+                  >
+                    <option value={100}>100%（原始 1080p）</option>
+                    <option value={150}>150%</option>
+                    <option value={200}>200%（默认）</option>
+                  </select>
+                </div>
+              )}
+
               <div>
                 <h4 style={{ fontSize: 13.5, marginBottom: 8 }}>主机级界面方案预设（切换即时生效）</h4>
                 <div className="preset-grid">
@@ -424,7 +468,7 @@ export const SettingsModal: React.FC = () => {
               </div>
 
               <div className="cfg-row">
-                <span>方块图标大小（居中时锁定）</span>
+                <span>方块图标大小（启动页 / 全部页 / 游戏库，居中时锁定）</span>
                 <select
                   className="select-field"
                   style={{ width: 210 }}
@@ -501,29 +545,15 @@ export const SettingsModal: React.FC = () => {
               </div>
 
               <div className="cfg-row">
-                <span>游戏库视图模式（列表式 / 图块式）</span>
+                <span>游戏库视图模式（列表 / 图标）</span>
                 <select
                   className="select-field"
                   style={{ width: 200 }}
                   value={frontendState.global.libraryViewMode || 'list'}
                   onChange={(e) => updateGlobalSettings({ libraryViewMode: e.target.value as 'list' | 'grid' })}
                 >
-                  <option value="list">列表式（双栏预览）</option>
-                  <option value="grid">图块式（封面瀑布墙）</option>
-                </select>
-              </div>
-
-              <div className="cfg-row">
-                <span>游戏库图块密集度（自动对齐铺满横行）</span>
-                <select
-                  className="select-field"
-                  style={{ width: 200 }}
-                  value={frontendState.global.libraryGridDensity || 'medium'}
-                  onChange={(e) => updateGlobalSettings({ libraryGridDensity: e.target.value as 'large' | 'medium' | 'small' })}
-                >
-                  <option value="large">大 · 宽松大图块</option>
-                  <option value="medium">中 · 均衡（默认）</option>
-                  <option value="small">小 · 高密度小图块</option>
+                  <option value="list">列表（双栏预览）</option>
+                  <option value="grid">图标（封面墙）</option>
                 </select>
               </div>
 

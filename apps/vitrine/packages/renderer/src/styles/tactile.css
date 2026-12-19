@@ -699,6 +699,13 @@ button:disabled {
   margin-top: 8px;
 }
 
+/* 启动页首屏「开始游玩」：单行纯文字按钮，与右侧 `⋯` 操作按钮严格同高（38px）。 */
+.hero-start-btn {
+  height: 38px;
+  padding-top: 0;
+  padding-bottom: 0;
+}
+
 .hero-more-wrap {
   position: relative;
   display: inline-flex;
@@ -1957,14 +1964,17 @@ button:disabled {
 }
 
 .library-grid-wall {
-  display: grid;
+  display: flex;
+  flex-wrap: wrap;
   align-items: end;
+  align-content: flex-start;
   width: 100%;
 }
 
 .lib-grid-card {
   display: flex;
   flex-direction: column;
+  flex: 0 0 auto;
   gap: 7px;
   cursor: pointer;
   min-width: 0;
@@ -3718,27 +3728,6 @@ body.preset-artbook .progress-bar > i {
 .hero-version-play:hover {
   background: #ffffff;
   color: #090b0f;
-}
-
-.btn-hero-down-hint {
-  height: 38px;
-  padding: 0 14px;
-  border-radius: 999px;
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  background: rgba(255, 255, 255, 0.06);
-  color: rgba(248, 250, 252, 0.82);
-  font-size: 12px;
-  font-weight: 600;
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  cursor: pointer;
-  transition: background 0.14s ease, border-color 0.14s ease;
-}
-
-.btn-hero-down-hint:hover {
-  background: rgba(255, 255, 255, 0.14);
-  border-color: rgba(255, 255, 255, 0.34);
 }
 
 /* ==================== 默认主题：三阶上移极小化轨道 + 内嵌详情层 ==================== */
