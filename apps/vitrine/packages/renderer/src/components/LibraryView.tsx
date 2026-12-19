@@ -805,24 +805,17 @@ export const LibraryView: React.FC = () => {
               title={`选择游戏平台（当前：${currentPlatform?.name || activePlatformId}）`}
               aria-expanded={platformDropdownOpen}
             >
-              <span className="lib-plat-dropdown-name">
-                {currentPlatform?.name || activePlatformId}
-              </span>
               <span
-                className="lib-plat-dropdown-short"
+                className="lib-plat-dropdown-name"
                 style={
                   {
                     '--plat-name-scale': String(
-                      1 /
-                        Math.max(
-                          1,
-                          (currentPlatform?.short || currentPlatform?.name || activePlatformId || '').length
-                        )
+                      1 / Math.max(1, (currentPlatform?.name || activePlatformId || '').length)
                     ),
                   } as React.CSSProperties
                 }
               >
-                {currentPlatform?.short || currentPlatform?.name || activePlatformId}
+                {currentPlatform?.name || activePlatformId}
               </span>
               <span className="lib-plat-dropdown-count" style={{ color: 'var(--text-muted)', fontWeight: 600 }}>
                 ({platformGames.length})

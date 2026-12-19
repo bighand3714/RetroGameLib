@@ -1453,10 +1453,6 @@ button:disabled {
   text-align: left;
 }
 
-.lib-plat-dropdown-short {
-  display: none;
-}
-
 .lib-plat-dropdown-btn:hover,
 .lib-plat-dropdown-btn.is-open {
   background: var(--surface-elevated);

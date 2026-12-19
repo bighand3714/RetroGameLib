@@ -29,7 +29,7 @@
     --ui-topnav-h: 44px;
     --ui-modal-pad: 10px;
     --lib-gba-btn-w: 48px;
-    --lib-plat-fit: 62px;
+    --lib-plat-fit: 56px;
   }
 
   /* ---------- 壳层：顶栏 / 底栏 ---------- */
@@ -955,7 +955,7 @@
 @media (min-width: 1025px) and (max-width: 1400px) and (max-height: 800px) {
   :root {
     --lib-gba-btn-w: 53px;
-    --lib-plat-fit: 72px;
+    --lib-plat-fit: 64px;
   }
   /* 全部启动项：150% 下字体不再跟着整体放大太多 */
   .launcher-all-body {
@@ -1068,10 +1068,7 @@
     justify-content: center;
     gap: 0;
   }
-  .lib-plat-dropdown-name {
-    display: none;
-  }
-  .lib-plat-dropdown-short {
+  .lib-plat-dropdown-btn > span.lib-plat-dropdown-name {
     display: inline-block;
     flex: 0 1 auto;
     min-width: 0;
@@ -1079,7 +1076,7 @@
     white-space: nowrap;
     overflow: hidden;
     text-overflow: clip;
-    font-size: clamp(8px, calc(var(--lib-plat-fit, 72px) * var(--plat-name-scale, 0.2)), 12px);
+    font-size: clamp(3px, calc(var(--lib-plat-fit, 64px) * var(--plat-name-scale, 0.2)), 12px);
     line-height: 1.1;
   }
   .lib-plat-dropdown-btn > svg {
