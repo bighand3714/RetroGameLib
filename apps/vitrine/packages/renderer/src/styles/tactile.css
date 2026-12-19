@@ -1326,7 +1326,8 @@ button:disabled {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 16px 36px 28px;
+  /* 底部留出右下角悬浮提示 Dock 的高度，滚到末尾时最后一行可以完整露出来 */
+  padding: 16px 36px 64px;
   display: flex;
   flex-direction: column;
   gap: 20px;
@@ -1869,7 +1870,7 @@ button:disabled {
   flex-direction: column;
   gap: 2px;
   overflow-y: auto;
-  padding: 8px;
+  padding: 8px 8px 58px;
 }
 .artbook-row {
   display: flex;
@@ -2053,7 +2054,7 @@ button:disabled {
   min-width: 0;
   min-height: 0;
   overflow-y: auto;
-  padding: 6px 0 18px 0;
+  padding: 6px 0 58px 0;
 }
 
 .vitrine-scroll::-webkit-scrollbar {
@@ -2295,7 +2296,7 @@ button:disabled {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 12px 36px 28px;
+  padding: 12px 36px 64px;
   display: flex;
   flex-direction: column;
   gap: 22px;
@@ -2455,53 +2456,32 @@ button:disabled {
   background: rgba(255, 255, 255, 0.08);
 }
 
-/* ---------------- 底部极简提示条 ---------------- */
+/* ---------------- 底部提示 Dock（D1 · 右下角卡片式浮动） ---------------- */
 .bottom-legend {
-  /* 浮在 main-viewport 最底部：让封面/内容真正延伸到页面底边，渐变阴影才叠得到内容 */
+  /* 右下角悬浮的卡片式 Dock：沿用下拉菜单 / 卡片同族的 12px 圆角、描边与深色表面 */
   position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
+  left: auto;
+  right: 14px;
+  bottom: calc(12px + env(safe-area-inset-bottom, 0px));
   z-index: 20;
-  height: calc(22px + env(safe-area-inset-bottom, 0px));
+  height: 34px;
   flex: 0 0 auto;
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  gap: 16px;
-  padding: 0 30px;
-  padding-bottom: env(safe-area-inset-bottom, 0px);
+  gap: 12px;
+  padding: 0 13px;
   pointer-events: none;
-  /* 阴影带上半段由 ::before 向上叠在内容上，下半段在本条内收尾：底部边界完全透明 */
-  background: linear-gradient(
-    180deg,
-    rgba(9, 11, 15, 0.92) 0%,
-    rgba(9, 11, 15, 0.82) 42%,
-    rgba(9, 11, 15, 0.5) 68%,
-    rgba(9, 11, 15, 0.12) 88%,
-    rgba(9, 11, 15, 0) 100%
-  );
-  font-size: 11.5px;
+  border-radius: 12px;
+  background: rgba(15, 18, 26, 0.86);
+  -webkit-backdrop-filter: blur(18px) saturate(1.18);
+  backdrop-filter: blur(18px) saturate(1.18);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow: 0 16px 36px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  font-size: 11px;
   font-weight: 600;
   color: #f8fafc;
-  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.86), 0 0 6px rgba(0, 0, 0, 0.55);
-}
-.bottom-legend::before {
-  content: "";
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 100%;
-  height: 24px;
-  pointer-events: none;
-  background: linear-gradient(
-    180deg,
-    rgba(9, 11, 15, 0) 0%,
-    rgba(9, 11, 15, 0.14) 26%,
-    rgba(9, 11, 15, 0.42) 56%,
-    rgba(9, 11, 15, 0.72) 82%,
-    rgba(9, 11, 15, 0.92) 100%
-  );
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.5);
 }
 .bottom-legend span {
   display: inline-flex;

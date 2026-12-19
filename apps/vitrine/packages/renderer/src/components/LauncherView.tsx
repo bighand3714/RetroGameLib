@@ -197,15 +197,18 @@ export const LauncherView: React.FC = () => {
       if (useLayeredDetail) {
         // 矮屏（960×540 / 960×470、F10 模拟上屏等）下收紧三阶轨道留白；
         // 桌面舞台 (stageH > 520) 的数值保持原样，确保 1080p 零回归。
-        const rawStageH = stageRef.current?.clientHeight || vh - 96;
-        // 底部提示条已改为绝对定位浮层、不再占 main-viewport 高度；启动页舞台仍按扣除提示条后的
-        // 可用高度排版，避免队列方块压到渐隐区下方的提示文字上。（矮屏提示条被隐藏时高度为 0）
+        const stageEl = stageRef.current;
+        const rawStageH = stageEl?.clientHeight || vh - 96;
+        // 底部提示条已改为右下角悬浮的卡片式 Dock（D1）。启动页仍按 Dock 顶边之上的可用高度
+        // 排版，避免队列方块被 Dock 压住；矮屏隐藏提示条时 legendReserve 为 0。
         const legendEl = document.querySelector<HTMLElement>('.vitrine-shell > .bottom-legend');
-        const legendH =
-          legendEl && getComputedStyle(legendEl).display !== 'none'
-            ? legendEl.getBoundingClientRect().height
-            : 0;
-        const measuredStageH = Math.max(0, rawStageH - legendH);
+        let legendReserve = 0;
+        if (stageEl && legendEl && getComputedStyle(legendEl).display !== 'none') {
+          const stageRect = stageEl.getBoundingClientRect();
+          const legendRect = legendEl.getBoundingClientRect();
+          legendReserve = Math.max(0, stageRect.bottom - legendRect.top) + 4;
+        }
+        const measuredStageH = Math.max(0, rawStageH - legendReserve);
         const isCompactStage = measuredStageH <= 520;
         const stageH = Math.max(isCompactStage ? 240 : 360, measuredStageH);
         const titleReserve = eff?.showText ? 24 : 0;
@@ -222,7 +225,10 @@ export const LauncherView: React.FC = () => {
           : Math.max(56, Math.ceil((rawScale - 1) * rawFittedTileW) + 38);
         const nextBottomY = Math.max(0, stageH - tier0StripH - 4);
         const nextHeroPadBottom =
-          Math.ceil(rawFittedTileW * rawScale + titleReserve) + (isCompactStage ? 24 : 46);
+          Math.ceil(rawFittedTileW * rawScale + titleReserve) +
+          (isCompactStage ? 24 : 46) +
+          // 队列整体上移为右下 Dock 让位时，首屏 Hero 内容也同步上移，避免"开始游玩"被封面遮住
+          legendReserve;
         const nextDetailPadTop =
           tier1TopPad + Math.ceil(rawFittedTileW * rawScale) + (isCompactStage ? 16 : 28);
         queueWrapRef.current?.style.setProperty('--tier0-top-pad', `${tier0TopPad}px`);
