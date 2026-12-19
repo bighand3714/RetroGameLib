@@ -1,7 +1,7 @@
 # 账户、设备与账户级数据（首版实现）
 
 > 状态：**已实现（首版）** · 2026-12-18
-> 关联：[ADR-0003](../decisions/0003-account-system.md) · [云存档功能设计](backlog/云存档功能设计.md) · [服务端现状分析报告](../research/server-status-review-2026-12-15.md)
+> 关联：[ADR-0003](../decisions/0003-account-system.md) · [云存档功能设计](backlog/云存档功能设计.md)
 
 本方案把“设备上的用户”拆成三层：
 

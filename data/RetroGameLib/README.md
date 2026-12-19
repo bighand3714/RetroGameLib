@@ -11,5 +11,3 @@
 - `saves/`：云存档中心与历史版本快照（已加入 `.gitignore`）
 - `bios/`：各平台 BIOS 集中归档（已加入 `.gitignore`）
 - `_server/`：服务端私有 SQLite 索引（`library.db`）、`bindings.json`、`.env` 等运行态文件
-
-详细设计参见：[服务端游戏库设计方案.md](../../docs/design/backlog/服务端游戏库设计方案.md)。

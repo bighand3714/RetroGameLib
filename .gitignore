@@ -44,6 +44,7 @@ roms.zip
 # 本机临时脚本 / 数据（不入库）
 _scratch/
 .TRASH/
+.trash/
 
 # 运行时抓取缓存：内容不入库，仅保留目录占位
 cache/*

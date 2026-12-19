@@ -81,7 +81,7 @@ def resolve_paths() -> Tuple[Path, Path]:
 
 
 # ---------------------------------------------------------------------------
-# 区域策略（与 packages/scraper/scraper/regions.py 保持一致）
+# 区域策略
 # ---------------------------------------------------------------------------
 
 DEFAULT_FETCH_REGIONS: Tuple[str, ...] = ("wor", "jp", "asi", "us")

@@ -3,7 +3,7 @@
 - **状态**：已接受（Accepted）
 - **日期**：2026-12-18
 - **决策人**：项目所有者
-- **关联**：[账户系统设计](../design/account-system.md)、[服务端现状分析报告](../research/server-status-review-2026-12-15.md)
+- **关联**：[账户系统设计](../design/account-system.md)
 
 ## 背景
 

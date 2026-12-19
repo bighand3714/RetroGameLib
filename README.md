@@ -113,7 +113,6 @@ pnpm --dir apps/vitrine -r build
 
 ```powershell
 python -m pip install -r requirements-dev.txt
-python -m pip install -e packages/scraper
 powershell -ExecutionPolicy Bypass -File scripts/test.ps1
 ```
 
@@ -150,24 +149,21 @@ powershell -ExecutionPolicy Bypass -File apps/vitrine/scripts/deploy_unraid.ps1 
 | [`apps/vitrine/packages/renderer/`](apps/vitrine/packages/renderer/) | VITRINE Web 前端（React + Vite） |
 | [`apps/vitrine/packages/core/`](apps/vitrine/packages/core/) | 前端共享类型与核心工具 |
 | [`apps/vitrine/apps/`](apps/vitrine/apps/) | Electron / Android 宿主（Web 主线之外的壳层） |
-| [`packages/scraper/`](packages/scraper/) | 可独立安装的 ScreenScraper 抓取库 |
-| [`docs/`](docs/) | 设计、调研、ADR 与文档入口 |
+| [`docs/`](docs/) | 当前的账户、云存档与 Miximage 设计文档 |
 | [`data/`](data/) | 运行时数据中心，只保留骨架与 `.env.example` |
 | [`fixtures/`](fixtures/) | 测试夹具与演示 ROM 清单 |
-| [`tools/`](tools/)、[`assets/`](assets/) | 研发工具与静态源资产 |
 
 ## 数据与安全
 
 - `ROMS_ROOT` 作为只读 ROM 来源；`DATA_ROOT` 存放元数据、媒体、Miximage、存档、日志与运行时数据库。
 - `data/RetroGameLib/_server/accounts.db` 保存账户/设备等不可从 ROM 重建的数据，应与数据中心一起备份。
-- `roms/`、`cache/`、运行时的 `data/RetroGameLib/*`、`_scratch/` 不进入 Git。
+- `roms/`、`cache/`、运行时的 `data/RetroGameLib/*`、`_scratch/` 与 `.trash/` 不进入 Git。
 - 第三方凭据只保存在服务端 `.env` 或服务端设置中；客户端不保存或分发 ScreenScraper 凭据。
 
 ## 文档
 
-- [文档总入口](docs/README.md)
 - [服务端说明](apps/server/README.md)
-- [仓库布局](docs/REPO_LAYOUT.md)
 - [账户系统设计](docs/design/account-system.md)
+- [云存档功能设计](docs/design/backlog/云存档功能设计.md)
 - [Miximage v2](docs/design/miximage-v2.md)
 - [Android 宿主说明](apps/vitrine/apps/android/README.md)
