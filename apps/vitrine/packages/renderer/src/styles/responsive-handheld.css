@@ -531,8 +531,10 @@
   .cfg-row > div {
     min-width: 0;
   }
-  .cfg-row .select-field {
+  .cfg-row .select-field,
+  .cfg-row .input-field {
     max-width: 100%;
+    width: min(100%, 240px) !important;
   }
   .form-grid-2 {
     gap: 10px;
@@ -700,6 +702,22 @@
     padding-left: var(--ui-stage-pad-x);
     padding-right: var(--ui-stage-pad-x);
   }
+  .ld-inline-cards-grid {
+    gap: 10px;
+  }
+  .ld-inline-card-cell {
+    height: clamp(235px, 48dvh, 300px);
+  }
+  .ld-inline-card-cell .ds-card-frame {
+    padding: 9px 11px;
+    gap: 7px;
+  }
+  .ld-inline-card-cell .ld-dual-title {
+    font-size: 14.5px;
+  }
+  .ld-inline-card-cell .ld-charts-grid {
+    grid-template-columns: 1fr;
+  }
   .ld-header-left {
     flex-basis: 100%;
   }
@@ -816,114 +834,112 @@
 
 @container rpduo-aux (max-width: 720px) {
   .rpduo-aux-topnav {
-    padding: 5px 10px;
-    gap: 6px;
+    padding: 5px 8px;
+    gap: 5px;
   }
   .rpduo-aux-navtabs {
-    gap: 9px;
+    gap: 8px;
   }
   .rpduo-aux-navtab {
-    font-size: 12px;
-    padding: 3px 1px 5px;
+    font-size: 12.5px;
+    padding: 5px 2px 6px;
+    min-height: 32px;
+  }
+  .rpduo-aux-pager-dots {
+    gap: 6px;
+    padding: 4px 8px;
+  }
+  .rpduo-aux-dot {
+    position: relative;
+    width: 7px;
+    height: 7px;
+  }
+  .rpduo-aux-dot::after {
+    content: '';
+    position: absolute;
+    inset: -11px -5px;
+  }
+  .rpduo-aux-dot.is-active {
+    width: 16px;
+  }
+  .rpduo-aux-pager-label {
+    font-size: 10.5px;
+    font-weight: 700;
+    color: rgba(248, 250, 252, 0.8);
+    margin-left: 2px;
+    max-width: 72px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .rpduo-aux-filter-btn {
-    font-size: 10.5px;
-    padding: 3px 5px;
+    font-size: 11px;
+    padding: 4px 7px;
+    min-height: 26px;
+  }
+  .rpduo-aux-view-btn {
+    width: 28px;
+    height: 26px;
   }
   .rpduo-aux-icon-btn,
   .rpduo-aux-avatar-btn {
-    width: 26px;
-    height: 26px;
+    position: relative;
+    width: 31px;
+    height: 31px;
   }
-  .launcher-detail-inner.is-dual-aux.is-three-block {
-    padding: 8px 10px 12px;
-    gap: 8px;
+  .rpduo-aux-icon-btn::after,
+  .rpduo-aux-avatar-btn::after {
+    content: '';
+    position: absolute;
+    inset: -4px;
   }
-  .ld-dual-card {
-    padding: 9px 10px;
+  .ds-lib-search-popover {
+    width: min(240px, calc(100cqi - 16px));
+  }
+  .rpduo-aux-modal-host .settings-layout {
+    grid-template-columns: 1fr;
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+  .rpduo-aux-modal-host .settings-sidebar {
+    flex-direction: row;
+    overflow-x: auto;
+    padding: 6px 8px;
+    gap: 4px;
+    border-right: none;
+    border-bottom: 1px solid var(--border);
+  }
+  .rpduo-aux-modal-host .settings-nav-btn {
+    width: auto;
+    flex: 0 0 auto;
+    white-space: nowrap;
+  }
+  .ds-card-slide {
+    padding: 6px 8px 8px;
+  }
+  .ds-card-frame {
+    padding: 9px 11px;
     gap: 7px;
   }
   .ld-dual-title {
     font-size: 14.5px;
   }
-  .ld-dual-visual-stage {
-    height: 150px;
-  }
   .ld-charts-grid {
     grid-template-columns: 1fr;
   }
-  .launcher-detail-inner.is-dual-aux {
-    padding: 8px 10px 12px;
-    gap: 8px;
+  .ld-dual-actions .hero-launch-split {
+    min-width: 158px;
+    max-width: min(260px, 56cqi);
   }
-  .launcher-detail-inner.is-dual-aux .ld-header-card {
-    padding: 9px 11px;
-    gap: 8px;
-    border-radius: 12px;
-  }
-  .launcher-detail-inner.is-dual-aux .ld-header-left {
-    flex-basis: 100%;
-    gap: 7px;
-  }
-  .launcher-detail-inner.is-dual-aux .ld-title-group {
-    gap: 10px;
-  }
-  .launcher-detail-inner.is-dual-aux .ld-wheel-mini {
-    max-width: 96px;
-    max-height: 38px;
-  }
-  .launcher-detail-inner.is-dual-aux .ld-title {
-    font-size: 16px;
-  }
-  .launcher-detail-inner.is-dual-aux .ld-alt-titles {
-    font-size: 11px;
-    margin-top: 1px;
-  }
-  .launcher-detail-inner.is-dual-aux .ld-player-stats {
-    gap: 12px;
-  }
-  .launcher-detail-inner.is-dual-aux .ld-stat-item span {
-    font-size: 10px;
-  }
-  .launcher-detail-inner.is-dual-aux .ld-stat-item strong {
-    font-size: 12px;
-  }
-  .launcher-detail-inner.is-dual-aux .ld-header-actions {
-    gap: 5px;
-  }
-  .launcher-detail-inner.is-dual-aux .ld-header-actions .btn-secondary {
-    padding: 6px 11px;
-    font-size: 12px;
-    gap: 5px;
-  }
-  .launcher-detail-inner.is-dual-aux .ld-header-actions .hero-launch-split {
-    min-width: 170px;
-    max-width: min(300px, 62cqi);
-  }
-  .launcher-detail-inner.is-dual-aux .ld-header-actions .hero-launch-main {
+  .ld-dual-actions .hero-launch-main {
     padding: 4px 10px 4px 12px;
   }
-  .launcher-detail-inner.is-dual-aux .ld-header-actions .hero-launch-line2 {
+  .ld-dual-actions .hero-launch-line2 {
     font-size: 10px;
   }
-  .launcher-detail-inner.is-dual-aux .ld-grid {
-    gap: 8px;
-  }
-  .launcher-detail-inner.is-dual-aux .ld-col {
-    gap: 8px;
-  }
-  .launcher-detail-inner.is-dual-aux .ld-visual-stage {
-    height: 140px;
-  }
-  .launcher-detail-inner.is-dual-aux .ld-ratings-strip {
-    gap: 6px;
-  }
-  .launcher-detail-inner.is-dual-aux .ld-score-pill {
-    padding: 5px 10px;
-    gap: 6px;
-  }
-  .launcher-detail-inner.is-dual-aux .ld-score-val {
-    font-size: 13px;
+  .launcher-detail-inner.is-dual-aux .ld-visual-stage.ds-card-visual-stage {
+    flex: 1 1 auto;
+    min-height: 0;
+    height: auto;
   }
 
   /* 下屏 · 游戏库元数据 / 视频 */
@@ -990,13 +1006,6 @@
     gap: 5px;
   }
 
-  /* 下屏 · 上滑应用抽屉与把手 */
-  .rpduo-apps-handle {
-    flex-basis: 36px;
-  }
-  .rpduo-apps-drawer-bar {
-    flex-basis: 24px;
-  }
   .apps-view.is-compact {
     padding: 8px 10px 14px;
     gap: 8px;
@@ -1168,4 +1177,174 @@
   .launcher-hero-screen .hero-sub {
     display: none;
   }
+}
+
+/* ==========================================================================
+   掌机专项体验增强：软键盘防遮挡 · 掌机轻量渲染模式 · 下屏目录速选 · 热区检测
+   ========================================================================== */
+body.has-virtual-keyboard .modal-backdrop,
+body.has-virtual-keyboard .account-gate.is-overlay {
+  align-items: flex-start !important;
+  padding-top: 8px !important;
+  padding-bottom: 8px !important;
+  height: var(--vvh, 100dvh) !important;
+  max-height: var(--vvh, 100dvh) !important;
+}
+
+body.has-virtual-keyboard .modal-panel,
+body.has-virtual-keyboard .account-gate-panel {
+  max-height: calc(var(--vvh, 100dvh) - 16px) !important;
+}
+
+body.has-virtual-keyboard .modal-head-kicker {
+  display: none;
+}
+
+body.has-virtual-keyboard .rpduo-aux-modal-host {
+  height: var(--vvh, 100%) !important;
+}
+
+body.has-virtual-keyboard .ds-lib-search-popover {
+  top: 4px;
+  max-width: calc(100cqi - 16px);
+}
+
+/* 掌机轻量渲染模式：关闭耗能的高斯模糊与多余阴影 */
+body.handheld-perf-mode .rpduo-aux-topnav,
+body.handheld-perf-mode .ds-lib-video-bar,
+body.handheld-perf-mode .stage-mode-capsule,
+body.handheld-perf-mode .modal-backdrop,
+body.handheld-perf-mode .bottom-legend,
+body.handheld-perf-mode .detail-card,
+body.handheld-perf-mode .ds-card-frame {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+body.handheld-perf-mode .global-backdrop.is-blurred {
+  filter: brightness(0.42) !important;
+}
+
+/* 下屏目录速选卡 */
+.ds-quicklist-initials {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding-bottom: 2px;
+}
+
+.ds-quicklist-initials::-webkit-scrollbar {
+  display: none;
+}
+
+.ds-quicklist-ini-btn {
+  flex: 0 0 auto;
+  min-width: 26px;
+  height: 26px;
+  padding: 0 7px;
+  border-radius: 7px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.05);
+  color: rgba(248, 250, 252, 0.72);
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.ds-quicklist-ini-btn.is-active {
+  background: #ffffff;
+  color: #0b0e14;
+  border-color: #ffffff;
+}
+
+.ds-quicklist-scroll {
+  gap: 5px;
+}
+
+.ds-quicklist-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  border-radius: 9px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.03);
+  padding: 4px 6px 4px 10px;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.ds-quicklist-row.is-active {
+  background: rgba(56, 189, 248, 0.14);
+  border-color: rgba(56, 189, 248, 0.55);
+}
+
+.ds-quicklist-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 32px;
+  border: none;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 1px;
+  cursor: pointer;
+  padding: 2px 0;
+}
+
+.ds-quicklist-title {
+  font-size: 12.5px;
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ds-quicklist-sub {
+  font-size: 10.5px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ds-quicklist-launch {
+  flex: 0 0 auto;
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.08);
+  color: #ffffff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.ds-quicklist-launch:hover {
+  background: #ffffff;
+  color: #0b0e14;
+}
+
+/* 模拟器触控热区高亮调试模式 */
+body.sim-show-hitboxes button,
+body.sim-show-hitboxes [role="tab"],
+body.sim-show-hitboxes [role="button"],
+body.sim-show-hitboxes select,
+body.sim-show-hitboxes input {
+  outline: 1.5px dashed rgba(56, 189, 248, 0.85) !important;
+  outline-offset: -1px;
+}
+
+body.sim-show-hitboxes .rpduo-aux-dot::after,
+body.sim-show-hitboxes .rpduo-aux-icon-btn::after,
+body.sim-show-hitboxes .rpduo-aux-avatar-btn::after {
+  border: 1px dashed rgba(52, 211, 153, 0.9);
+  background: rgba(16, 185, 129, 0.14);
+  border-radius: 6px;
 }

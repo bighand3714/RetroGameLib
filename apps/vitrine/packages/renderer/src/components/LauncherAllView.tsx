@@ -1,5 +1,6 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useVitrine } from '../store/VitrineContext';
+import { getImageVariantUrl } from '../api/vitrineClient';
 import { makeFallbackCover } from '../utils/coverArt';
 import { fitTileColumns, resolveTileMetrics } from '../utils/tileSizing';
 import {
@@ -249,7 +250,9 @@ export const LauncherAllView: React.FC = () => {
         {filtered.map((raw) => {
           const g = getMergedGameDisplay(raw);
           const cfg = getGameConfig(g.id);
-          const cover = g.media?.cover || makeFallbackCover(g.title, g.titleEn, g.platformShort, g.accent);
+          const cover =
+            getImageVariantUrl(g.media?.cover, 'thumb') ||
+            makeFallbackCover(g.title, g.titleEn, g.platformShort, g.accent);
           const isDwellActive = hoveredId === g.id || selectedGameId === g.id;
           return (
             <div
@@ -267,7 +270,7 @@ export const LauncherAllView: React.FC = () => {
                 className="launcher-all-cover"
                 onClick={() => openGameDetail(g.id, 'launcher-all')}
               >
-                <img src={cover} alt={g.title} loading="lazy" />
+                <img src={cover} alt={g.title} loading="lazy" decoding="async" />
                 <div style={{ position: 'absolute', top: 8, left: 8 }}>
                   <SyncBadge state={g.syncState} compact />
                 </div>

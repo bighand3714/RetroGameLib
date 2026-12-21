@@ -824,6 +824,81 @@ button:disabled {
   color: var(--text-muted);
 }
 
+.hero-more-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  background: transparent;
+}
+
+.hero-more-backdrop.is-centered {
+  background: rgba(5, 7, 11, 0.52);
+  backdrop-filter: blur(4px);
+}
+
+.rpduo-aux-modal-host .hero-more-backdrop {
+  position: absolute;
+  inset: 0;
+}
+
+.hero-more-menu.is-floating {
+  position: fixed;
+  left: auto;
+  bottom: auto;
+  min-width: 236px;
+  max-width: min(310px, calc(100vw - 20px));
+  max-height: calc(100dvh - 20px);
+  overflow-y: auto;
+  z-index: 85;
+}
+
+.rpduo-aux-modal-host .hero-more-menu.is-floating {
+  position: absolute;
+  max-width: min(290px, calc(100% - 20px));
+  max-height: calc(100% - 20px);
+}
+
+.hero-more-menu.is-floating.is-centered {
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  min-width: min(272px, calc(100vw - 24px));
+  animation: none;
+}
+
+.hero-more-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px 7px;
+  margin-bottom: 2px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.hero-more-head-title {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hero-more-divider {
+  height: 1px;
+  margin: 4px 6px;
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.hero-more-item.is-danger {
+  color: #fca5a5;
+}
+
+.hero-more-item.is-danger:hover {
+  background: rgba(239, 68, 68, 0.16);
+}
+
 .center-focus-bar {
   align-self: center;
   display: flex;
@@ -2852,90 +2927,427 @@ input[type="checkbox"]:disabled {
   }
 }
 
-/* ---------------- RP Duo 双屏模式样式 (16:9 上屏 + 4:3 触控下屏) ---------------- */
-.rpduo-sim-shell {
+/* ---------------- RP Duo 网页硬件级双屏模拟器 (5.5" 16:9 上屏 + 4.5" 4:3 下屏 + 实体按键) ---------------- */
+.rpduo-sim-workbench {
   width: 100vw;
   height: 100vh;
   height: 100dvh;
   display: flex;
   flex-direction: column;
-  background: #05070b;
+  background: radial-gradient(circle at 50% 25%, #161d2b 0%, #090c12 58%, #040609 100%);
+  color: #f1f5f9;
   overflow: hidden;
 }
 
-.rpduo-sim-top {
-  flex: 1 1 56%;
+.rpduo-sim-hud {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  padding: 7px 14px;
+  background: rgba(11, 15, 23, 0.94);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+  z-index: 40;
+}
+
+.rpduo-sim-hud-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.rpduo-sim-badge {
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: linear-gradient(135deg, #38bdf8, #6366f1);
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  flex-shrink: 0;
+}
+
+.rpduo-sim-metrics {
+  font-size: 12px;
+  color: rgba(241, 245, 249, 0.72);
+  white-space: nowrap;
+}
+
+.rpduo-sim-metrics b {
+  color: #ffffff;
+  font-weight: 700;
+}
+
+.rpduo-sim-hud-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.rpduo-sim-seg {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.rpduo-sim-seg-btn {
+  border: none;
+  background: transparent;
+  color: rgba(241, 245, 249, 0.68);
+  font-size: 11.5px;
+  font-weight: 700;
+  padding: 4px 8px;
+  border-radius: 6px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.rpduo-sim-seg-btn:hover {
+  color: #ffffff;
+}
+
+.rpduo-sim-seg-btn.is-active {
+  background: #ffffff;
+  color: #0b0e14;
+}
+
+.rpduo-sim-tool-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 9px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.13);
+  background: rgba(255, 255, 255, 0.05);
+  color: rgba(241, 245, 249, 0.85);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.rpduo-sim-tool-btn:hover {
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.rpduo-sim-tool-btn.is-active {
+  background: rgba(56, 189, 248, 0.22);
+  border-color: #38bdf8;
+  color: #e0f2fe;
+}
+
+.rpduo-sim-exit-btn {
+  padding: 5px 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(248, 113, 113, 0.45);
+  background: rgba(239, 68, 68, 0.18);
+  color: #fecaca;
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.rpduo-sim-exit-btn:hover {
+  background: rgba(239, 68, 68, 0.32);
+  color: #ffffff;
+}
+
+.rpduo-sim-stage {
+  flex: 1 1 auto;
   min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 10px 14px;
+  overflow: hidden;
+}
+
+.rpduo-sim-stage.is-native-scroll {
+  overflow: auto;
+  align-items: flex-start;
+  justify-content: center;
+}
+
+.rpduo-chassis-wrap {
+  position: relative;
+  flex: 0 0 auto;
+}
+
+.rpduo-chassis {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  border-radius: 26px;
+  background: linear-gradient(175deg, #242936 0%, #161a23 48%, #10131b 100%);
+  border: 1.5px solid rgba(255, 255, 255, 0.14);
+  box-shadow:
+    0 32px 72px rgba(0, 0, 0, 0.8),
+    inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  padding: var(--sim-pad-y, 26px) var(--sim-pad-x, 42px);
+  box-sizing: border-box;
+  justify-content: space-between;
+}
+
+.rpduo-lid {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+.rpduo-shoulder-row {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.rpduo-shoulder-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.rpduo-shoulder-btn {
+  padding: 3px 12px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: linear-gradient(180deg, #2d3444, #1b202b);
+  color: rgba(248, 250, 252, 0.85);
+  font-size: 11px;
+  font-weight: 800;
+  cursor: pointer;
+  letter-spacing: 0.04em;
+}
+
+.rpduo-shoulder-btn:hover {
+  border-color: #38bdf8;
+  color: #ffffff;
+}
+
+.rpduo-shoulder-btn:active {
+  transform: translateY(1px);
+}
+
+.rpduo-lid-speaker-dots {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  color: rgba(255, 255, 255, 0.36);
+}
+
+.rpduo-screen-bezel {
+  position: relative;
+  border-radius: 12px;
+  border: 3px solid #05070a;
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.08),
+    0 10px 26px rgba(0, 0, 0, 0.6);
+  overflow: hidden;
+  background: #07090e;
+}
+
+.rpduo-aux-scaler {
   position: relative;
   overflow: hidden;
 }
 
-.vitrine-shell.is-sim-upper {
-  width: 100%;
-  height: 100%;
-  min-height: 0;
-  transform: translateZ(0);
+.rpduo-screen-iframe {
+  display: block;
+  border: none;
+  background: #07090e;
 }
 
-.vitrine-shell.is-sim-upper .global-backdrop,
-.vitrine-shell.is-sim-upper .backdrop-video-anchor,
-.vitrine-shell.is-sim-upper .global-scrim,
-.vitrine-shell.is-sim-upper #ps4-waves-canvas,
-.vitrine-shell.is-sim-upper .modal-backdrop {
+.rpduo-sim-ime-overlay {
   position: absolute;
-  inset: 0;
-  height: 100%;
-}
-
-.vitrine-shell.is-sim-upper .bottom-legend {
-  display: none;
-}
-
-.rpduo-sim-hinge {
-  flex: 0 0 22px;
-  background: linear-gradient(180deg, #0d1016 0%, #191e28 50%, #0b0d13 100%);
-  border-top: 1px solid rgba(255, 255, 255, 0.08);
-  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 48%;
+  background: linear-gradient(180deg, rgba(17, 21, 30, 0.96), rgba(9, 12, 18, 0.98));
+  border-top: 1px solid rgba(56, 189, 248, 0.45);
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 10px;
+  color: rgba(186, 230, 253, 0.9);
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  pointer-events: none;
+  z-index: 30;
 }
 
-.rpduo-sim-hinge-pill {
-  width: 52px;
-  height: 3px;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.28);
-}
-
-.rpduo-sim-hinge-label {
-  font-size: 10.5px;
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  color: rgba(248, 250, 252, 0.45);
-}
-
-.rpduo-sim-bottom {
-  flex: 0 0 42%;
-  min-height: 0;
+.rpduo-hinge {
+  height: var(--sim-hinge-h, 46px);
   display: flex;
-  align-items: stretch;
+  align-items: center;
   justify-content: center;
-  padding: 6px 12px;
-  background: #040508;
-  overflow: hidden;
+  gap: 12px;
+  padding: 0 18px;
+  border-radius: 999px;
+  background: linear-gradient(180deg, #0d1017 0%, #242a37 48%, #0a0d13 100%);
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  border-bottom: 1px solid rgba(0, 0, 0, 0.7);
 }
 
-.rpduo-sim-aux-frame {
-  height: 100%;
-  aspect-ratio: 4 / 3;
-  max-width: 100%;
-  border-radius: 14px;
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  overflow: hidden;
-  box-shadow: 0 18px 42px rgba(0, 0, 0, 0.65);
-  background: #0b0d13;
+.rpduo-hinge-bar {
+  flex: 1 1 auto;
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.07);
+}
+
+.rpduo-hinge-led {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: #34d399;
+  box-shadow: 0 0 8px rgba(52, 211, 153, 0.85);
+}
+
+.rpduo-hinge-brand {
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  color: rgba(248, 250, 252, 0.45);
+  white-space: nowrap;
+}
+
+.rpduo-deck {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+}
+
+.rpduo-deck-controls {
+  flex: 1 1 0;
+  min-width: 110px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 18px;
+}
+
+.rpduo-dpad {
+  display: grid;
+  grid-template-columns: repeat(3, 30px);
+  grid-template-rows: repeat(3, 30px);
+  gap: 2px;
+}
+
+.rpduo-dpad-btn {
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: linear-gradient(180deg, #272d3b, #171b24);
+  color: rgba(248, 250, 252, 0.85);
+  font-size: 10px;
+  border-radius: 6px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.rpduo-dpad-btn:hover {
+  border-color: #38bdf8;
+  color: #ffffff;
+}
+
+.rpduo-dpad-btn:active {
+  transform: scale(0.94);
+}
+
+.rpduo-dpad-btn.is-up { grid-column: 2; grid-row: 1; }
+.rpduo-dpad-btn.is-left { grid-column: 1; grid-row: 2; }
+.rpduo-dpad-center {
+  grid-column: 2;
+  grid-row: 2;
+  border-radius: 4px;
+  background: #171b24;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+.rpduo-dpad-btn.is-right { grid-column: 3; grid-row: 2; }
+.rpduo-dpad-btn.is-down { grid-column: 2; grid-row: 3; }
+
+.rpduo-abxy {
+  display: grid;
+  grid-template-columns: repeat(3, 30px);
+  grid-template-rows: repeat(3, 30px);
+  gap: 2px;
+}
+
+.rpduo-face-btn {
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: radial-gradient(circle at 35% 30%, #343b4d, #191d27);
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 800;
+  border-radius: 999px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.rpduo-face-btn:hover {
+  border-color: #38bdf8;
+}
+
+.rpduo-face-btn:active {
+  transform: scale(0.93);
+}
+
+.rpduo-face-btn.is-x { grid-column: 2; grid-row: 1; color: #93c5fd; }
+.rpduo-face-btn.is-y { grid-column: 1; grid-row: 2; color: #fde047; }
+.rpduo-face-btn.is-a { grid-column: 3; grid-row: 2; color: #f87171; }
+.rpduo-face-btn.is-b { grid-column: 2; grid-row: 3; color: #86efac; }
+
+.rpduo-stick {
+  width: 58px;
+  height: 58px;
+  border-radius: 999px;
+  background: radial-gradient(circle at 50% 50%, #0a0c12 58%, #1e2431 100%);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.rpduo-stick-cap {
+  width: 40px;
+  height: 40px;
+  border-radius: 999px;
+  background: radial-gradient(circle at 38% 32%, #3a4152, #181c24 72%);
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  box-shadow: 0 4px 10px rgba(0, 0, 0, 0.65);
+}
+
+.rpduo-sys-btn {
+  padding: 4px 11px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: #1a1f29;
+  color: rgba(248, 250, 252, 0.72);
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  cursor: pointer;
+}
+
+.rpduo-sys-btn:hover {
+  border-color: #38bdf8;
+  color: #ffffff;
 }
 
 .vitrine-shell.is-aux-screen {
@@ -2957,7 +3369,15 @@ input[type="checkbox"]:disabled {
   overflow: hidden;
 }
 
-.rpduo-aux-scroll {
+.rpduo-aux-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.rpduo-apps-page {
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
@@ -2975,131 +3395,165 @@ input[type="checkbox"]:disabled {
   font-size: 13px;
 }
 
-.rpduo-launcher-aux-wrap {
-  min-height: 100%;
-}
-
-/* 4:3 下屏中的紧凑型 LauncherInlineDetail */
-.launcher-detail-inner.is-dual-aux {
-  max-width: none;
-  padding: 12px 14px 18px;
-  gap: 12px;
-}
-
-.launcher-detail-inner.is-dual-aux .ld-header-card {
-  padding: 12px 14px;
-  gap: 12px;
-  border-radius: 13px;
-}
-
-.launcher-detail-inner.is-dual-aux .ld-header-left {
-  flex-basis: 280px;
-  gap: 10px;
-}
-
-.launcher-detail-inner.is-dual-aux .ld-wheel-mini {
-  max-width: 112px;
-  max-height: 44px;
-}
-
-.launcher-detail-inner.is-dual-aux .ld-title {
-  font-size: 18px;
-}
-
-.launcher-detail-inner.is-dual-aux .ld-grid {
-  grid-template-columns: 1fr;
-  gap: 12px;
-}
-
-.launcher-detail-inner.is-dual-aux .ld-col {
-  gap: 12px;
-}
-
-.launcher-detail-inner.is-dual-aux .ld-visual-stage {
-  height: 185px;
-}
-
-/* 底部上滑唤起「应用页」把手与抽屉 */
-.rpduo-apps-handle {
-  position: relative;
-  flex: 0 0 34px;
+/* 上屏选中「全部」或尚未同步到游戏时，下屏以 VITRINE 应用图标作为默认占位。 */
+.rpduo-aux-placeholder {
+  flex: 1 1 auto;
+  min-height: 0;
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 8px;
-  background: rgba(14, 17, 24, 0.96);
-  border-top: 1px solid rgba(255, 255, 255, 0.1);
-  color: rgba(248, 250, 252, 0.78);
-  cursor: pointer;
+  padding: 24px;
+}
+
+.rpduo-aux-placeholder-logo {
+  width: min(46%, 250px);
+  height: auto;
+  aspect-ratio: 1;
+  object-fit: contain;
+  opacity: 0.92;
   user-select: none;
-  touch-action: none;
-  transition: background 0.15s ease, color 0.15s ease;
+  pointer-events: none;
+  filter: drop-shadow(0 18px 40px rgba(0, 0, 0, 0.55));
 }
 
-.rpduo-apps-handle:hover {
-  background: rgba(24, 29, 40, 0.98);
-  color: #ffffff;
-}
-
-.rpduo-apps-pill {
-  position: absolute;
-  top: 5px;
-  left: 50%;
-  transform: translateX(-50%);
-  width: 44px;
-  height: 3.5px;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.34);
-}
-
-.rpduo-apps-label {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  margin-top: 6px;
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.02em;
-}
-
-.rpduo-apps-drawer {
-  position: absolute;
-  inset: 0;
-  z-index: 40;
+/* RP Duo 4:3 卡片模式横向滑屏引擎 */
+.launcher-detail-inner.is-dual-aux.is-card-pager {
+  flex: 1 1 auto;
+  min-height: 0;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  padding: 0;
+  margin: 0;
+  gap: 0;
   display: flex;
   flex-direction: column;
-  background: rgba(10, 12, 18, 0.97);
-  backdrop-filter: blur(18px);
-  transform: translateY(102%);
-  pointer-events: none;
-  transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+  overflow: hidden;
 }
 
-.rpduo-apps-drawer.is-open {
-  transform: translateY(0);
-  pointer-events: auto;
+.ds-card-deck {
+  flex: 1 1 auto;
+  min-height: 0;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scroll-snap-type: x mandatory;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+  touch-action: pan-x;
+  -webkit-overflow-scrolling: touch;
+  cursor: grab;
+  user-select: none;
 }
 
-.rpduo-apps-drawer-bar {
-  position: relative;
-  flex: 0 0 26px;
+.ds-card-deck::-webkit-scrollbar {
+  display: none;
+}
+
+.ds-card-deck[data-deck-dragging="true"] {
+  cursor: grabbing;
+}
+
+.ds-card-slide {
+  flex: 0 0 100%;
+  width: 100%;
+  height: 100%;
+  scroll-snap-align: start;
+  scroll-snap-stop: always;
+  padding: 8px 10px 10px;
+  box-sizing: border-box;
+  display: flex;
+  overflow: hidden;
+}
+
+.ds-card-frame {
+  flex: 1 1 auto;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  padding: 11px 13px;
+  border-radius: 14px;
+  background: rgba(16, 20, 29, 0.88);
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  overflow: hidden;
+}
+
+.ds-card-head {
+  flex: 0 0 auto;
   display: flex;
   align-items: center;
-  justify-content: center;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
-  cursor: pointer;
-  touch-action: none;
+  justify-content: space-between;
+  gap: 8px;
 }
 
-.rpduo-apps-drawer-bar .rpduo-apps-pill {
-  top: 50%;
-  transform: translate(-50%, -50%);
+.ds-card-kicker {
+  font-size: 11.5px;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  color: rgba(248, 250, 252, 0.78);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.rpduo-apps-drawer-body {
+.ds-card-head-tools {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.ds-card-scroll {
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
+  overscroll-behavior-y: contain;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  padding-right: 2px;
+}
+
+.ds-card-subblock {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 8px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.ds-card-visual-stage {
+  flex: 1 1 auto;
+  min-height: 0;
+  height: auto;
+}
+
+.ds-lib-card-deck {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.ds-lib-card-deck .ds-card-slide {
+  padding: 2px 0 0;
+}
+
+.ds-lib-video-card-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+}
+
+.ds-lib-video-card-body .ds-lib-video-stage,
+.ds-lib-video-card-body .ds-lib-video-empty {
+  min-height: 0;
+  height: 100%;
+  flex: 1 1 auto;
 }
 
 .apps-view.is-compact {
@@ -3290,16 +3744,25 @@ input[type="checkbox"]:disabled {
   color: var(--text-muted);
 }
 
-/* ==================== 键盘 / 手柄全场景方向导航高亮（去霓虹青，改纯白主机聚焦框） ==================== */
+/* ==================== 键盘 / 手柄全场景方向导航高亮（最顶层固定浮层光标，绝不被滚动容器裁切） ==================== */
+.vitrine-focus-cursor {
+  position: fixed;
+  z-index: 99999;
+  pointer-events: none;
+  box-sizing: border-box;
+  border: 2px solid #ffffff;
+  box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.16), 0 8px 20px rgba(0, 0, 0, 0.45);
+  opacity: 0;
+  transition: opacity 0.1s ease;
+  will-change: left, top, width, height;
+}
+
 [data-knav-focus="true"] {
-  outline: 2px solid #ffffff !important;
-  outline-offset: 2px;
-  box-shadow: 0 0 0 4px rgba(255, 255, 255, 0.16), 0 8px 20px rgba(0, 0, 0, 0.45);
+  outline: none !important;
 }
 
 .lib-plat-tab[data-knav-focus="true"] {
   z-index: 10 !important;
-  box-shadow: 0 0 0 4px rgba(255, 255, 255, 0.16), 0 4px 10px rgba(0, 0, 0, 0.4);
 }
 
 .metro-tile[data-knav-focus="true"] {
@@ -3647,9 +4110,9 @@ body.preset-artbook input[type="checkbox"]:checked::after {
   background: #160f0c;
 }
 
-body.preset-artbook [data-knav-focus="true"] {
-  outline-color: #d97757 !important;
-  box-shadow: 0 0 0 4px rgba(217, 119, 87, 0.22), 0 8px 20px rgba(0, 0, 0, 0.45);
+body.preset-artbook .vitrine-focus-cursor {
+  border-color: #d97757;
+  box-shadow: 0 0 0 3px rgba(217, 119, 87, 0.24), 0 8px 20px rgba(0, 0, 0, 0.45);
 }
 
 body.preset-artbook .hero-more-menu,
@@ -4099,6 +4562,37 @@ body.launcher-detail-open .top-nav {
   gap: 16px;
 }
 
+/* 非双屏启动页下屏：与双屏同源的 6 张独立卡片，采用双排并列竖向滚动 */
+.launcher-detail-inner.is-inline-two-col {
+  max-width: 1520px;
+  width: 100%;
+}
+
+.ld-inline-cards-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  width: 100%;
+  align-items: stretch;
+}
+
+.ld-inline-card-cell {
+  min-width: 0;
+  height: clamp(320px, 44dvh, 430px);
+  display: flex;
+}
+
+@media (max-width: 680px) {
+  .ld-inline-cards-grid {
+    grid-template-columns: 1fr;
+  }
+  .ld-inline-card-cell {
+    height: auto;
+    min-height: 290px;
+    max-height: 460px;
+  }
+}
+
 .ld-header-card {
   display: flex;
   align-items: flex-start;
@@ -4462,8 +4956,59 @@ body.launcher-detail-open .top-nav {
   position: relative;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
   min-width: 0;
+  flex-shrink: 0;
+}
+
+/* 状态栏中间 `。。。` 当前卡片页面指示器 */
+.rpduo-aux-pager-dots {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 4px 8px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  flex-shrink: 0;
+}
+
+.rpduo-aux-dot {
+  width: 6px;
+  height: 6px;
+  padding: 0;
+  border: none;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.32);
+  cursor: pointer;
+  transition: width 0.2s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.2s ease, opacity 0.2s ease;
+}
+
+.rpduo-aux-dot:hover {
+  background: rgba(255, 255, 255, 0.65);
+}
+
+.rpduo-aux-dot.is-active {
+  width: 16px;
+  background: #ffffff;
+}
+
+.rpduo-aux-exit-btn {
+  padding: 3px 7px;
+  border-radius: 7px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.06);
+  color: rgba(248, 250, 252, 0.78);
+  font-size: 10.5px;
+  font-weight: 700;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.rpduo-aux-exit-btn:hover {
+  background: rgba(255, 255, 255, 0.15);
+  color: #ffffff;
 }
 
 .rpduo-aux-lib-tools {
@@ -5068,7 +5613,7 @@ body.launcher-detail-open .top-nav {
   -webkit-overflow-scrolling: touch;
   cursor: grab;
   user-select: none;
-  padding: 2px 0;
+  padding: 4px 2px;
 }
 
 .ld-dual-thumb-rail::-webkit-scrollbar {
@@ -5225,4 +5770,21 @@ body.launcher-detail-open .top-nav {
 
 .rpduo-aux-modal-host .settings-body {
   padding: 10px 12px;
+}
+
+/* 大库列表与图标墙渲染裁剪：跳出屏幕外的条目跳过布局/绘制，提升千款游戏库滚动帧率 */
+.artbook-row,
+.ds-quicklist-row {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 44px;
+}
+
+.lib-grid-row {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 220px;
+}
+
+.launcher-all-card {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 240px;
 }

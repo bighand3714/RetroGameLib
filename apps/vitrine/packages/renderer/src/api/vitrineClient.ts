@@ -18,6 +18,7 @@ import type {
   WorkDocumentItem,
   WorkSaveSummary,
 } from '@vitrine/core';
+import { androidHost, getHostSnapshot } from '../utils/androidHost';
 
 export interface CatalogResponse {
   ok: boolean;
@@ -59,12 +60,55 @@ export interface ServerHealthPayload {
   ss_configured?: boolean;
   gamesCount: number;
   rttMs?: number;
+  capabilities?: {
+    image_resize?: boolean;
+    lite_catalog?: boolean;
+    gzip?: boolean;
+  };
   stats?: {
     works: number;
     releases: number;
     bound_works: number;
     saves: number;
   };
+}
+
+let serverSupportsImageResize = false;
+
+export type ImageVariantPreset = 'thumb' | 'card' | 'backdrop' | 'full';
+
+/**
+ * 为图片 URL 按显示容器档位附加缩略图参数；
+ * 仅在服务端 /api/v2/health 明确声明 `capabilities.image_resize` 时启用，
+ * 避免尚未部署服务端缩略图接口前因 URL 不一致导致浏览器重复下载同一原图。
+ */
+export function getImageVariantUrl(url: string | undefined, variant: ImageVariantPreset = 'full'): string | undefined {
+  if (!url || variant === 'full' || !serverSupportsImageResize) return url;
+  if (url.startsWith('data:') || url.startsWith('blob:')) return url;
+  try {
+    const parsed = new URL(url, window.location.origin);
+    if (!parsed.pathname.startsWith('/media/') && !parsed.pathname.startsWith('/android-media/') && !parsed.pathname.startsWith('/gamefaqs-cover/') && !parsed.pathname.startsWith('/also-playing-covers/')) {
+      return url;
+    }
+    const isCompactScreen = typeof window !== 'undefined' && window.innerWidth <= 1024;
+    const width =
+      variant === 'thumb'
+        ? '360'
+        : variant === 'backdrop'
+          ? isCompactScreen
+            ? '960'
+            : '1280'
+          : '720';
+    const quality = variant === 'thumb' ? '78' : '82';
+    parsed.searchParams.set('w', width);
+    parsed.searchParams.set('q', quality);
+    parsed.searchParams.set('fmt', 'webp');
+    return parsed.origin === window.location.origin && !/^https?:\/\//i.test(url)
+      ? `${parsed.pathname}${parsed.search}`
+      : parsed.toString();
+  } catch {
+    return url;
+  }
 }
 
 export interface SaveResolvePayload {
@@ -320,10 +364,11 @@ export function isAndroidStandaloneOrigin(): boolean {
 
 export function getApiBase(): string {
   try {
-    const bridged = (window as unknown as { VitrineAndroidBridge?: { getServerUrl?: () => string } })
-      .VitrineAndroidBridge?.getServerUrl?.();
-    if (typeof bridged === 'string' && bridged.trim()) {
-      return bridged.trim().replace(/\/+$/, '');
+    // 原生宿主的状态由 main.tsx 在渲染前通过异步 host.hello 读入本地快照；
+    // 这里只读快照，绝不再同步跨桥查询。
+    const hostState = getHostSnapshot();
+    if (hostState) {
+      return hostState.serverUrl.trim().replace(/\/+$/, '');
     }
     return (localStorage.getItem(STORAGE_KEY_API_BASE) || '').trim().replace(/\/+$/, '');
   } catch {
@@ -342,11 +387,10 @@ export function setApiBase(url: string): void {
   } catch {
     // ignore
   }
-  try {
-    (window as unknown as { VitrineAndroidBridge?: { setRemoteServerUrl?: (u: string) => void } })
-      .VitrineAndroidBridge?.setRemoteServerUrl?.(clean);
-  } catch {
-    // ignore
+  if (getHostSnapshot()) {
+    void androidHost.setServerUrl(clean).catch((error) => {
+      console.warn('[VitrineHost] 保存服务端地址失败', error);
+    });
   }
 }
 
@@ -708,6 +752,8 @@ export const vitrineClient = {
     const raw = await requestJson<Record<string, unknown>>('/api/v2/health', undefined, 10000);
     const rttMs = Math.max(1, Math.round(performance.now() - t0));
     const stats = (raw.stats as ServerHealthPayload['stats']) || undefined;
+    const capabilities = (raw.capabilities as ServerHealthPayload['capabilities']) || undefined;
+    serverSupportsImageResize = Boolean(capabilities?.image_resize);
     return {
       ok: Boolean(raw.ok),
       mode: String(raw.mode || 'apps-server'),
@@ -718,6 +764,7 @@ export const vitrineClient = {
       ss_configured: Boolean(raw.ss_configured),
       gamesCount: Number(raw.gamesCount ?? stats?.works ?? 0),
       rttMs,
+      capabilities,
       stats,
     };
   },

@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { IconSizeTier, LibraryGameItem } from '@vitrine/core';
-import { vitrineClient } from '../api/vitrineClient';
+import { getImageVariantUrl, vitrineClient } from '../api/vitrineClient';
 import { useVitrine } from '../store/VitrineContext';
 import { sound } from '../utils/audioEngine';
 import { makeFallbackCover, makeFallbackFanart } from '../utils/coverArt';
@@ -14,13 +14,16 @@ import {
   moveSpatialFocus,
   setNavFocus,
 } from '../utils/spatialNav';
-import { Showcase3D } from './Showcase3D';
 import { Icons } from './Icons';
 import { MarqueeTitle } from './MarqueeTitle';
 import { SyncBadge } from './SyncBadge';
-import { RETRO_WASM_CORES } from './WebRetroPlayer';
+import { RETRO_WASM_CORES } from '../utils/retroWasmCores';
 import { triggerBlobDownload } from '../utils/download';
 import { useHorizontalDragScroll } from '../utils/horizontalDragScroll';
+
+const Showcase3D = React.lazy(() =>
+  import('./Showcase3D').then((m) => ({ default: m.Showcase3D }))
+);
 
 /**
  * 游戏库图标墙等面积基准计算：
@@ -139,6 +142,42 @@ function findAdjacentGridRowIndex(
     }
   }
   return bestIdx;
+}
+
+function intersectsScrollViewport(rect: DOMRect, viewport: DOMRect): boolean {
+  return (
+    rect.bottom > viewport.top + 1 &&
+    rect.top < viewport.bottom - 1 &&
+    rect.right > viewport.left + 1 &&
+    rect.left < viewport.right - 1
+  );
+}
+
+/**
+ * 右摇杆只滚动容器、不移动选中项。滚动后如果当前选中格已经完全离开可视区，
+ * 下一次方向键应先把光标定位到屏幕上的第一行（按 bottom 找最靠上的一行；
+ * 列表模式则是最靠上的可见行），而不是跳回已滚出屏幕的旧选中项。
+ */
+function findFirstVisibleItemIndex(cards: HTMLElement[], viewport: HTMLElement): number | null {
+  const viewportRect = viewport.getBoundingClientRect();
+  let firstVisibleRowBottom = Number.POSITIVE_INFINITY;
+  for (const card of cards) {
+    const rect = card.getBoundingClientRect();
+    if (intersectsScrollViewport(rect, viewportRect)) {
+      firstVisibleRowBottom = Math.min(firstVisibleRowBottom, rect.bottom);
+    }
+  }
+  if (!Number.isFinite(firstVisibleRowBottom)) return null;
+  for (let i = 0; i < cards.length; i++) {
+    const rect = cards[i].getBoundingClientRect();
+    if (
+      Math.abs(rect.bottom - firstVisibleRowBottom) <= 8 &&
+      intersectsScrollViewport(rect, viewportRect)
+    ) {
+      return i;
+    }
+  }
+  return null;
 }
 
 export const LibraryView: React.FC = () => {
@@ -718,6 +757,35 @@ export const LibraryView: React.FC = () => {
           platformGames.findIndex((g) => g.id === (previewGame?.id || selectedGameId))
         );
 
+        // 右摇杆滚动不改变 selectedGameId。如果选中卡片已经滚出可视区，
+        // 第一次方向键先把光标落到“屏幕上的第一行”，消费掉这次按键；
+        // 之后的方向键再从新位置正常上下左右移动。
+        const itemScroll = viewMode === 'grid' ? gridRef.current : listRef.current;
+        const itemCards = Array.from(
+          itemScroll?.querySelectorAll<HTMLElement>(
+            viewMode === 'grid'
+              ? '.lib-grid-card[data-game-id]'
+              : '.artbook-row[data-game-id]'
+          ) || []
+        );
+        const activeDomIdx = itemCards.findIndex((card) => card.dataset.gameId === previewGame?.id);
+        if (
+          itemScroll &&
+          activeDomIdx >= 0 &&
+          !intersectsScrollViewport(
+            itemCards[activeDomIdx].getBoundingClientRect(),
+            itemScroll.getBoundingClientRect()
+          )
+        ) {
+          const firstVisibleIdx = findFirstVisibleItemIndex(itemCards, itemScroll);
+          if (firstVisibleIdx !== null && firstVisibleIdx !== activeDomIdx) {
+            ev.preventDefault();
+            sound.playSelect();
+            returnToItems(firstVisibleIdx);
+            return;
+          }
+        }
+
         if (viewMode === 'list') {
           if (detail.dir === 'up') {
             ev.preventDefault();
@@ -1284,8 +1352,9 @@ export const LibraryView: React.FC = () => {
                   {previewGame.media?.wheel && (stageMode !== 'miximage' || !previewGame.media?.miximage) && (
                     <img
                       className="artbook-stage-wheel"
-                      src={previewGame.media.wheel}
+                      src={getImageVariantUrl(previewGame.media.wheel, 'card') || previewGame.media.wheel}
                       alt={previewGame.title}
+                      decoding="async"
                     />
                   )}
                   <div className="artbook-stage-controls">
@@ -1323,8 +1392,9 @@ export const LibraryView: React.FC = () => {
                     {stageMode === 'miximage' ? (
                       <img
                         className="artbook-stage-miximage"
-                        src={previewVisual}
+                        src={getImageVariantUrl(previewVisual, 'card') || previewVisual}
                         alt={previewGame.title}
+                        decoding="async"
                       />
                     ) : stageMode === 'video' && previewGame.media?.video ? (
                       <video
@@ -1337,15 +1407,17 @@ export const LibraryView: React.FC = () => {
                         loop
                       />
                     ) : (
-                      <Showcase3D
-                        game={previewGame}
-                        modelMode={previewEff.modelMode}
-                        interactive={true}
-                        frameless={true}
-                        showRing={false}
-                        spatialBg={false}
-                        height={stageHeight}
-                      />
+                      <React.Suspense fallback={null}>
+                        <Showcase3D
+                          game={previewGame}
+                          modelMode={previewEff.modelMode}
+                          interactive={true}
+                          frameless={true}
+                          showRing={false}
+                          spatialBg={false}
+                          height={stageHeight}
+                        />
+                      </React.Suspense>
                     )}
                   </div>
                 </div>
@@ -1397,7 +1469,12 @@ export const LibraryView: React.FC = () => {
                           <Icons.HardDrive size={12} />
                         </button>
                       )}
-                      <button className="btn-circle-more is-sm" onClick={() => openGameMenu(previewGame.id, 'menu')} title="更多操作与设置" aria-label="更多操作">
+                      <button
+                        className="btn-circle-more is-sm"
+                        onClick={(e) => openGameMenu(previewGame.id, 'menu', e.currentTarget)}
+                        title="更多操作与设置"
+                        aria-label="更多操作"
+                      >
                         <Icons.More size={14} />
                       </button>
                     </div>
@@ -1475,7 +1552,7 @@ export const LibraryView: React.FC = () => {
                         const lt = getGameLetter(raw);
                         const hasRealCover = Boolean(g.media?.cover || g.media?.miximage);
                         const cover = hasRealCover
-                          ? g.media?.cover || g.media?.miximage!
+                          ? getImageVariantUrl(g.media?.cover || g.media?.miximage, 'thumb') || g.media?.cover || g.media?.miximage!
                           : makeFallbackCover(g.title, g.titleEn, g.platformShort, g.accent);
                         const ratio = gridLayout.cardRatios[idx] ?? getDefaultCoverRatio(g.platformId);
                         const focused = previewGame?.id === g.id;
@@ -1502,6 +1579,7 @@ export const LibraryView: React.FC = () => {
                                 src={cover}
                                 alt={g.title}
                                 loading="lazy"
+                                decoding="async"
                                 onLoad={(e) => {
                                   if (!hasRealCover) return;
                                   const img = e.currentTarget;
@@ -1535,7 +1613,7 @@ export const LibraryView: React.FC = () => {
                                   onClick={(e) => {
                                     e.stopPropagation();
                                     setSelectedGameId(g.id);
-                                    openGameMenu(g.id, 'menu');
+                                    openGameMenu(g.id, 'menu', e.currentTarget);
                                   }}
                                 >
                                   <Icons.More size={14} />

@@ -1,15 +1,18 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import type { BackgroundMetaTier, ModelMode } from '@vitrine/core';
 import { useVitrine } from '../store/VitrineContext';
 import { sound } from '../utils/audioEngine';
 import { type VitrineNavEventDetail, focusFirstInScope } from '../utils/spatialNav';
 import { Icons } from './Icons';
+import { ScreenSelect } from './ScreenSelect';
 import { SyncBadge } from './SyncBadge';
-import { RETRO_WASM_CORES } from './WebRetroPlayer';
+import { RETRO_WASM_CORES } from '../utils/retroWasmCores';
 
 export const GameMenuModal: React.FC = () => {
   const {
     backendOnline,
+    dualActive,
     games,
     gameMenu,
     closeGameMenu,
@@ -19,6 +22,7 @@ export const GameMenuModal: React.FC = () => {
     clearGameOverride,
     launchGame,
     openGameDetail,
+    openVersionModal,
     pullGamesToLocal,
     removeLocalCopy,
     scrapeGame,
@@ -30,6 +34,12 @@ export const GameMenuModal: React.FC = () => {
     confirmAction,
   } = useVitrine();
   const panelRef = useRef<HTMLDivElement>(null);
+  const popoverRef = useRef<HTMLDivElement>(null);
+  const [popoverPos, setPopoverPos] = useState<{ left: number; top: number; ready: boolean }>({
+    left: 0,
+    top: 0,
+    ready: false,
+  });
 
   const gameRaw = gameMenu ? games.find((g) => g.id === gameMenu.gameId) : undefined;
   const game = gameRaw ? getMergedGameDisplay(gameRaw) : undefined;
@@ -65,11 +75,17 @@ export const GameMenuModal: React.FC = () => {
   useEffect(() => {
     if (!gameMenu) return;
     const raf = requestAnimationFrame(() => {
-      if (panelRef.current) focusFirstInScope(panelRef.current);
+      const scopeEl = tab === 'menu' ? popoverRef.current : panelRef.current;
+      if (scopeEl) focusFirstInScope(scopeEl);
     });
     const onNav = (ev: Event) => {
       const detail = (ev as CustomEvent<VitrineNavEventDetail>).detail;
       if (!detail) return;
+      if (detail.kind === 'more' && tab === 'menu') {
+        ev.preventDefault();
+        closeGameMenu();
+        return;
+      }
       if (detail.kind === 'shoulder' && (detail.shoulder === 'l1' || detail.shoulder === 'r1')) {
         ev.preventDefault();
         sound.playSelect();
@@ -81,12 +97,44 @@ export const GameMenuModal: React.FC = () => {
       cancelAnimationFrame(raf);
       window.removeEventListener('vitrine:nav', onNav);
     };
-  }, [gameMenu]);
+  }, [gameMenu, tab, closeGameMenu]);
+
+  useLayoutEffect(() => {
+    if (!gameMenu || tab !== 'menu') return;
+    const menuEl = popoverRef.current;
+    const anchor = gameMenu.anchorRect;
+    if (!menuEl || !anchor) {
+      setPopoverPos({ left: 0, top: 0, ready: true });
+      return;
+    }
+    const auxHost = dualActive && typeof document !== 'undefined' ? document.getElementById('rpduo-aux-modal-host') : null;
+    const hostRect = auxHost ? auxHost.getBoundingClientRect() : { left: 0, top: 0, width: window.innerWidth, height: window.innerHeight };
+    const vw = hostRect.width || window.innerWidth;
+    const vh = hostRect.height || window.innerHeight;
+    const mw = menuEl.offsetWidth || 240;
+    const mh = menuEl.offsetHeight || 220;
+    const relLeft = anchor.left - hostRect.left;
+    const relRight = anchor.right - hostRect.left;
+    const relTop = anchor.top - hostRect.top;
+    const relBottom = anchor.bottom - hostRect.top;
+
+    const preferRightAlign = relLeft + mw > vw - 10;
+    let left = preferRightAlign ? relRight - mw : relLeft;
+    left = Math.max(10, Math.min(vw - mw - 10, left));
+
+    const spaceAbove = relTop - 10;
+    const spaceBelow = vh - relBottom - 10;
+    let top = spaceAbove >= mh || spaceAbove >= spaceBelow ? relTop - mh - 8 : relBottom + 8;
+    top = Math.max(10, Math.min(vh - mh - 10, top));
+    setPopoverPos({ left: Math.round(left), top: Math.round(top), ready: true });
+  }, [gameMenu, tab, dualActive]);
 
   if (!gameMenu || !gameRaw || !game) return null;
 
   const cfg = getGameConfig(game.id);
   const locked = Boolean(cfg.configLocked);
+  const currentRel = game.releases.find((r) => r.id === cfg.selectedReleaseId) || game.releases[0];
+  const auxHost = dualActive && typeof document !== 'undefined' ? document.getElementById('rpduo-aux-modal-host') : null;
 
   const handleToggleLauncher = async () => {
     if (cfg.inLauncher) {
@@ -138,13 +186,200 @@ export const GameMenuModal: React.FC = () => {
     closeGameMenu();
   };
 
-  return (
+  if (tab === 'menu') {
+    const hasAnchor = Boolean(gameMenu.anchorRect);
+    const menuNode = (
+      <div
+        className={`hero-more-backdrop ${hasAnchor ? 'is-anchored' : 'is-centered'}`}
+        data-nav-scope="game-menu"
+        onClick={closeGameMenu}
+      >
+        <div
+          ref={popoverRef}
+          className={`hero-more-menu is-floating ${hasAnchor ? 'is-anchored' : 'is-centered'}`}
+          role="menu"
+          style={
+            hasAnchor
+              ? {
+                  left: popoverPos.left,
+                  top: popoverPos.top,
+                  visibility: popoverPos.ready ? 'visible' : 'hidden',
+                }
+              : undefined
+          }
+          onClick={(e) => e.stopPropagation()}
+        >
+          {!hasAnchor && (
+            <div className="hero-more-head">
+              <span className="hero-more-head-title">{game.title}</span>
+              <span className="hero-more-meta">{game.platformShort}</span>
+            </div>
+          )}
+
+          <button
+            type="button"
+            className="hero-more-item"
+            onClick={() => {
+              closeGameMenu();
+              launchGame(game.id);
+            }}
+          >
+            <span className="hero-more-item-label">
+              <Icons.Play size={14} fill="currentColor" />
+              <span>直接启动游戏</span>
+            </span>
+            <span className="hero-more-meta">{currentRel?.region || '默认'}</span>
+          </button>
+
+          {route !== 'game-detail' && (
+            <button
+              type="button"
+              className="hero-more-item"
+              onClick={() => {
+                closeGameMenu();
+                openGameDetail(game.id);
+              }}
+            >
+              <span className="hero-more-item-label">
+                <Icons.BookOpen size={14} />
+                <span>游戏详情</span>
+              </span>
+              <span className="hero-more-meta">{game.releases.length} 版本</span>
+            </button>
+          )}
+
+          <button
+            type="button"
+            className="hero-more-item"
+            onClick={() => {
+              closeGameMenu();
+              openVersionModal(game.id, false);
+            }}
+          >
+            <span className="hero-more-item-label">
+              <Icons.Layers size={14} />
+              <span>切换版本</span>
+            </span>
+            <span className="hero-more-meta">{currentRel?.region || '默认'}</span>
+          </button>
+
+          {game.media?.video && route === 'launcher' && (
+            <button
+              type="button"
+              className="hero-more-item"
+              onClick={() => {
+                if (launcherVideoStatus === 'playing') {
+                  setLauncherVideoStatus('idle');
+                } else {
+                  triggerLauncherVideoPlay();
+                }
+                closeGameMenu();
+              }}
+            >
+              <span className="hero-more-item-label">
+                {launcherVideoStatus === 'playing' ? <Icons.Pause size={14} /> : <Icons.Film size={14} />}
+                <span>
+                  {launcherVideoStatus === 'playing'
+                    ? '停止背景演示'
+                    : launcherVideoStatus === 'paused_tail'
+                      ? '重播背景演示'
+                      : '播放背景演示'}
+                </span>
+              </span>
+            </button>
+          )}
+
+          <button
+            type="button"
+            className={`hero-more-item ${cfg.inLauncher ? 'is-danger' : ''}`}
+            onClick={handleToggleLauncher}
+          >
+            <span className="hero-more-item-label">
+              {cfg.inLauncher ? <Icons.Trash size={14} /> : <Icons.Plus size={14} />}
+              <span>{cfg.inLauncher ? '从启动页移除' : '添加到启动页'}</span>
+            </span>
+          </button>
+
+          {game.hasNas && !game.hasLocal && (
+            <button
+              type="button"
+              className="hero-more-item"
+              onClick={() => {
+                closeGameMenu();
+                pullGamesToLocal({ gameKeys: [game.id] });
+              }}
+            >
+              <span className="hero-more-item-label">
+                <Icons.Download size={14} />
+                <span>缓存到本地</span>
+              </span>
+            </button>
+          )}
+
+          {game.syncState === 'synced' && (
+            <button
+              type="button"
+              className="hero-more-item is-danger"
+              onClick={async () => {
+                const ok = await confirmAction(
+                  '确认只删除本地 ROM 副本以释放空间？（服务端源仍保留）',
+                  '释放本地缓存'
+                );
+                if (ok) {
+                  closeGameMenu();
+                  removeLocalCopy(game.id);
+                }
+              }}
+            >
+              <span className="hero-more-item-label">
+                <Icons.Trash size={14} />
+                <span>释放本地缓存</span>
+              </span>
+            </button>
+          )}
+
+          {backendOnline && (
+            <button
+              type="button"
+              className="hero-more-item"
+              onClick={() => {
+                closeGameMenu();
+                scrapeGame(game.id);
+              }}
+            >
+              <span className="hero-more-item-label">
+                <Icons.Zap size={14} />
+                <span>刮削更新档案</span>
+              </span>
+            </button>
+          )}
+
+          <div className="hero-more-divider" />
+
+          <button
+            type="button"
+            className="hero-more-item"
+            onClick={() => setTab('config')}
+          >
+            <span className="hero-more-item-label">
+              <Icons.Sliders size={14} />
+              <span>独立参数与元数据</span>
+            </span>
+            <span className="hero-more-meta">+</span>
+          </button>
+        </div>
+      </div>
+    );
+    return auxHost ? createPortal(menuNode, auxHost) : menuNode;
+  }
+
+  const configModalNode = (
     <div className="modal-backdrop" data-nav-scope="game-menu" onClick={closeGameMenu}>
-      <div ref={panelRef} className="modal-panel" style={{ maxWidth: 760 }} onClick={(e) => e.stopPropagation()}>
+      <div ref={panelRef} className="modal-panel" style={{ maxWidth: 740 }} onClick={(e) => e.stopPropagation()}>
         <div className="modal-head">
           <div>
             <div className="modal-head-kicker">
-              {game.platformShort} · 快捷操作与独立配置
+              {game.platformShort} · 独立参数与元数据
             </div>
             <h3 style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 2 }}>
               <span>{game.title}</span>
@@ -158,19 +393,8 @@ export const GameMenuModal: React.FC = () => {
             </h3>
           </div>
           <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-            <button
-              className={`nav-tab ${tab === 'menu' ? 'is-active' : ''}`}
-              style={{ padding: '5px 10px', fontSize: 12.5 }}
-              onClick={() => setTab('menu')}
-            >
-              快捷操作
-            </button>
-            <button
-              className={`nav-tab ${tab === 'config' ? 'is-active' : ''}`}
-              style={{ padding: '5px 10px', fontSize: 12.5 }}
-              onClick={() => setTab('config')}
-            >
-              独立设置
+            <button className="btn-ghost btn-sm" onClick={() => setTab('menu')}>
+              返回菜单
             </button>
             <button className="btn-ghost btn-sm" onClick={closeGameMenu} aria-label="关闭">
               <Icons.Close size={14} />
@@ -178,103 +402,7 @@ export const GameMenuModal: React.FC = () => {
           </div>
         </div>
 
-        {tab === 'menu' ? (
-          <div className="modal-body">
-            <div className="form-grid-2">
-              <button
-                className="btn-primary"
-                onClick={() => {
-                  closeGameMenu();
-                  launchGame(game.id);
-                }}
-              >
-                <Icons.Play size={14} fill="currentColor" />
-                <span>直接启动游戏</span>
-              </button>
-              <button
-                className="btn-secondary"
-                onClick={() => {
-                  closeGameMenu();
-                  openGameDetail(game.id);
-                }}
-              >
-                <Icons.BookOpen size={14} />
-                <span>打开游戏详情页</span>
-              </button>
-              {game.media?.video && route === 'launcher' && (
-                <button
-                  className="btn-secondary"
-                  onClick={() => {
-                    if (launcherVideoStatus === 'playing') {
-                      setLauncherVideoStatus('idle');
-                    } else {
-                      triggerLauncherVideoPlay();
-                    }
-                    closeGameMenu();
-                  }}
-                >
-                  {launcherVideoStatus === 'playing' ? <Icons.Pause size={14} /> : <Icons.Film size={14} />}
-                  <span>
-                    {launcherVideoStatus === 'playing'
-                      ? '停止背景演示'
-                      : launcherVideoStatus === 'paused_tail'
-                        ? '重播背景演示'
-                        : '播放背景演示'}
-                  </span>
-                </button>
-              )}
-              <button className={cfg.inLauncher ? 'btn-danger' : 'btn-secondary'} onClick={handleToggleLauncher}>
-                {cfg.inLauncher ? <Icons.Trash size={14} /> : <Icons.Plus size={14} />}
-                <span>{cfg.inLauncher ? '从启动页移除' : '添加到启动页'}</span>
-              </button>
-              <button className="btn-secondary" onClick={() => setTab('config')}>
-                <Icons.Sliders size={14} />
-                <span>独立参数与元数据</span>
-              </button>
-              {game.hasNas && !game.hasLocal && (
-                <button
-                  className="btn-secondary"
-                  onClick={() => {
-                    closeGameMenu();
-                    pullGamesToLocal({ gameKeys: [game.id] });
-                  }}
-                >
-                  <Icons.Download size={14} />
-                  <span>缓存到本地</span>
-                </button>
-              )}
-              {game.syncState === 'synced' && (
-                <button
-                  className="btn-danger"
-                  onClick={async () => {
-                    const ok = await confirmAction(
-                      '确认只删除本地 ROM 副本以释放空间？（服务端源仍保留）',
-                      '释放本地缓存'
-                    );
-                    if (ok) {
-                      closeGameMenu();
-                      removeLocalCopy(game.id);
-                    }
-                  }}
-                >
-                  <Icons.Trash size={14} />
-                  <span>释放本地缓存</span>
-                </button>
-              )}
-              <button
-                className="btn-ghost"
-                onClick={() => {
-                  closeGameMenu();
-                  scrapeGame(game.id);
-                }}
-              >
-                <Icons.Zap size={14} />
-                <span>刮削更新档案</span>
-              </button>
-            </div>
-          </div>
-        ) : (
-          <>
+        <>
             <div className="modal-body vitrine-scroll">
               <div className="cfg-row">
                 <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}>
@@ -455,8 +583,8 @@ export const GameMenuModal: React.FC = () => {
               </div>
             </div>
           </>
-        )}
       </div>
     </div>
   );
+  return auxHost ? createPortal(configModalNode, auxHost) : configModalNode;
 };

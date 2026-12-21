@@ -16,6 +16,7 @@ import { sound } from '../utils/audioEngine';
 import { clearAllCachedRoms, getCacheBackendKind, listCachedRoms } from '../utils/opfsCache';
 import { type VitrineNavEventDetail, focusFirstInScope } from '../utils/spatialNav';
 import { isAndroidNativeHost } from '../utils/dualScreenBridge';
+import { androidHost as nativeHost } from '../utils/androidHost';
 import {
   getAndroidZoomPercent,
   isAndroidPrimaryScreen,
@@ -25,6 +26,7 @@ import {
 } from '../utils/androidScale';
 import { CardBundleModal } from './CardBundleModal';
 import { Icons } from './Icons';
+import { ScreenSelect } from './ScreenSelect';
 
 export const SettingsModal: React.FC = () => {
   const {
@@ -278,7 +280,9 @@ export const SettingsModal: React.FC = () => {
                 {androidHost && (
                   <button
                     className="btn-secondary btn-sm"
-                    onClick={() => window.VitrineAndroidBridge?.openServerSettings?.()}
+                    onClick={() => {
+                      void nativeHost.openServerSettings();
+                    }}
                   >
                     打开 App 服务端设置
                   </button>
@@ -534,6 +538,20 @@ export const SettingsModal: React.FC = () => {
                   type="checkbox"
                   checked={frontendState.global.spatialBackdrop !== false}
                   onChange={(e) => updateGlobalSettings({ spatialBackdrop: e.target.checked })}
+                />
+              </div>
+
+              <div className="cfg-row">
+                <div>
+                  <strong>掌机轻量渲染模式</strong>
+                  <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
+                    关闭高频毛玻璃模糊与动态 Canvas 背景，降低功耗与发热并提升 120Hz 滑动帧率
+                  </div>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={Boolean(frontendState.global.handheldPerfMode)}
+                  onChange={(e) => updateGlobalSettings({ handheldPerfMode: e.target.checked })}
                 />
               </div>
 

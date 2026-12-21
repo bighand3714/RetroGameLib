@@ -26,10 +26,12 @@ import {
 } from '../api/vitrineClient';
 import { sound } from '../utils/audioEngine';
 import { type DualScreenRole, detectInitialScreenRole, isAndroidNativeHost } from '../utils/dualScreenBridge';
+import { androidHost } from '../utils/androidHost';
 import { makeFallbackCover, makeFallbackFanart, makeFallbackScreenshot } from '../utils/coverArt';
 import { deleteCachedRom, listCachedRoms, putCachedRom } from '../utils/opfsCache';
+import { buildCatalogCacheKey, readCachedCatalog, writeCachedCatalog } from '../utils/catalogCache';
 import type { ParsedCardBundle } from '../utils/cardBundle';
-import { RETRO_WASM_CORES } from '../components/WebRetroPlayer';
+import { RETRO_WASM_CORES } from '../utils/retroWasmCores';
 import { getActiveProfile } from '../api/authStorage';
 import { useAuth } from './authContext';
 
@@ -340,6 +342,7 @@ const DEFAULT_FRONTEND_STATE: FrontendStatePayload = {
     writeNasMetadata: true,
     nsLight: false,
     spatialBackdrop: true,
+    handheldPerfMode: false,
     libraryViewMode: 'list',
     libraryGridDensity: 'medium',
     savedBeforeCenter: { iconSize: 'medium', showText: true },
@@ -452,6 +455,21 @@ interface LaunchOverlayState {
   bundledRomFilename?: string;
 }
 
+export interface GameMenuAnchorRect {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+  width: number;
+  height: number;
+}
+
+export interface GameMenuState {
+  gameId: string;
+  tab: 'menu' | 'config';
+  anchorRect?: GameMenuAnchorRect;
+}
+
 interface VitrineContextValue {
   loading: boolean;
   backendOnline: boolean;
@@ -515,8 +533,8 @@ interface VitrineContextValue {
   closeVersionModal: () => void;
   selectGameRelease: (gameId: string, releaseId: string, launchNow?: boolean) => void;
 
-  gameMenu: { gameId: string; tab: 'menu' | 'config' } | null;
-  openGameMenu: (gameId: string, tab?: 'menu' | 'config') => void;
+  gameMenu: GameMenuState | null;
+  openGameMenu: (gameId: string, tab?: 'menu' | 'config', anchorEl?: HTMLElement | null) => void;
   closeGameMenu: () => void;
 
   settingsModal: { open: boolean; tab: SettingsTab };
@@ -601,7 +619,7 @@ export const VitrineProvider: React.FC<{ children: React.ReactNode }> = ({ child
   );
 
   const [versionModal, setVersionModal] = useState<{ gameId: string; launchAfterPick: boolean } | null>(null);
-  const [gameMenu, setGameMenu] = useState<{ gameId: string; tab: 'menu' | 'config' } | null>(null);
+  const [gameMenu, setGameMenu] = useState<GameMenuState | null>(null);
   const [settingsModal, setSettingsModal] = useState<{ open: boolean; tab: SettingsTab }>({ open: false, tab: 'libraries' });
   const [confirmState, setConfirmState] = useState<ConfirmDialogState | null>(null);
   const confirmResolverRef = useRef<((ok: boolean) => void) | null>(null);
@@ -777,6 +795,16 @@ export const VitrineProvider: React.FC<{ children: React.ReactNode }> = ({ child
     }
   }, []);
 
+  useEffect(() => {
+    const onStorage = (ev: StorageEvent) => {
+      if (ev.key === frontendStateStorageKey()) {
+        setFrontendState(loadLocalFrontendState());
+      }
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, []);
+
   // 同步 body 方案预设与圆角 class
   useEffect(() => {
     document.body.classList.remove(
@@ -797,7 +825,13 @@ export const VitrineProvider: React.FC<{ children: React.ReactNode }> = ({ child
     }
     const rad: IconRadiusTier = frontendState.global.iconRadius || 'small';
     document.body.classList.add(`radius-${rad}`);
-  }, [frontendState.theme, frontendState.global.nsLight, frontendState.global.iconRadius]);
+    document.body.classList.toggle('handheld-perf-mode', Boolean(frontendState.global.handheldPerfMode));
+  }, [
+    frontendState.theme,
+    frontendState.global.nsLight,
+    frontendState.global.iconRadius,
+    frontendState.global.handheldPerfMode,
+  ]);
 
   const refreshScreenScraper = useCallback(async () => {
     try {
@@ -809,9 +843,69 @@ export const VitrineProvider: React.FC<{ children: React.ReactNode }> = ({ child
   }, []);
 
   const initialBootRef = useRef(false);
+  const platformsRef = useRef(platforms);
+  platformsRef.current = platforms;
+  const rawGamesRef = useRef(rawGames);
+  rawGamesRef.current = rawGames;
 
   const refreshAll = useCallback(
     async (scanNow = false) => {
+      const cacheKey = buildCatalogCacheKey(getApiBase(), getActiveProfile()?.id);
+      let hydratedFromCache = false;
+
+      const applyCatalogState = (
+        cat: { platforms?: LibraryPlatformSummary[]; games?: LibraryGameItem[] },
+        st: FrontendStatePayload
+      ) => {
+        const nextPlatforms = cat.platforms || [];
+        const nextGames = cat.games || [];
+        setPlatforms(nextPlatforms);
+        setRawGames(nextGames);
+        setFrontendState(st);
+
+        const loadedIds = new Set(nextGames.map((g) => g.id));
+        setSelectedPlatformId((prev) => {
+          if (nextPlatforms.some((p) => p.id === prev && p.count > 0)) return prev;
+          return nextPlatforms.find((p) => p.count > 0)?.id || nextPlatforms[0]?.id || 'famicom';
+        });
+
+        setSelectedGameId((prev) => {
+          if (prev && loadedIds.has(prev)) return prev;
+          const inLauncherSorted = nextGames
+            .filter((g) => st.gameConfigs?.[g.id]?.inLauncher)
+            .sort((a, b) =>
+              String(st.gameConfigs?.[b.id]?.lastTouchAt || '').localeCompare(
+                String(st.gameConfigs?.[a.id]?.lastTouchAt || '')
+              )
+            );
+          if (inLauncherSorted[0]) return inLauncherSorted[0].id;
+          return nextGames.find((g) => g.platformId === 'famicom')?.id || nextGames[0]?.id || '';
+        });
+      };
+
+      if (!scanNow && rawGamesRef.current.length === 0) {
+        const cached = await readCachedCatalog(cacheKey);
+        if (cached && cached.catalog.games.length > 0) {
+          hydratedFromCache = true;
+          const st = loadLocalFrontendState();
+          applyCatalogState(cached.catalog, st);
+          setLoading(false);
+          if (dualRole === 'auxiliary') {
+            // 副屏由主屏通过 DualScreenBus 同步实时状态，命中本地目录缓存后跳过重复全量拉取
+            try {
+              const health = await vitrineClient.getHealth();
+              const libRes = await vitrineClient.getLibraries(health);
+              setBackendOnline(true);
+              setBackendError(null);
+              setLibraries(libRes.libraries || []);
+            } catch {
+              setBackendOnline(false);
+            }
+            return;
+          }
+        }
+      }
+
       try {
         if (scanNow) {
           await vitrineClient.triggerScan().catch(() => {});
@@ -824,55 +918,54 @@ export const VitrineProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
         setBackendOnline(true);
         setBackendError(null);
-        setPlatforms(cat.platforms || []);
-        setRawGames(cat.games || []);
+        const st = loadLocalFrontendState();
+        applyCatalogState(cat, st);
         setLibraries(libRes.libraries || []);
         setJobs(jobsRes.jobs || []);
-
-        const st = loadLocalFrontendState();
-        setFrontendState(st);
-
-        const loadedIds = new Set((cat.games || []).map((g) => g.id));
-        setSelectedPlatformId((prev) => {
-          if (cat.platforms?.some((p) => p.id === prev && p.count > 0)) return prev;
-          return cat.platforms?.find((p) => p.count > 0)?.id || cat.platforms?.[0]?.id || 'famicom';
-        });
-
-        setSelectedGameId((prev) => {
-          if (prev && loadedIds.has(prev)) return prev;
-          const inLauncherSorted = (cat.games || [])
-            .filter((g) => st.gameConfigs?.[g.id]?.inLauncher)
-            .sort((a, b) =>
-              String(st.gameConfigs?.[b.id]?.lastTouchAt || '').localeCompare(
-                String(st.gameConfigs?.[a.id]?.lastTouchAt || '')
-              )
-            );
-          if (inLauncherSorted[0]) return inLauncherSorted[0].id;
-          return cat.games?.find((g) => g.platformId === 'famicom')?.id || cat.games?.[0]?.id || '';
-        });
+        void writeCachedCatalog(cacheKey, cat);
 
         refreshScreenScraper();
       } catch (err: unknown) {
         setBackendOnline(false);
         setBackendError((err as Error).message || '无法连接服务端');
+        if (hydratedFromCache || rawGamesRef.current.length > 0) {
+          setLibraries([
+            {
+              id: 'web-cached-catalog',
+              name: '本地缓存目录（离线）',
+              kind: 'local',
+              url: getApiBase() || 'http://127.0.0.1:8780',
+              enabled: true,
+              writable: false,
+              status: {
+                online: false,
+                gamesCount: rawGamesRef.current.length,
+                message: '当前离线，正使用最近一次同步的服务端目录缓存',
+              },
+            },
+          ]);
+          return;
+        }
         const restoredState = loadLocalFrontendState();
 
         let activeGames: LibraryGameItem[] = [];
         let activePlatforms: LibraryPlatformSummary[] = [];
-        try {
-          const rawLocal = window.VitrineAndroidBridge?.scanLocalGames?.();
-          if (rawLocal) {
-            const parsedLocal = JSON.parse(rawLocal) as {
-              games?: LibraryGameItem[];
-              platforms?: LibraryPlatformSummary[];
-            };
-            if (Array.isArray(parsedLocal.games) && parsedLocal.games.length > 0) {
-              activeGames = parsedLocal.games;
-              activePlatforms = parsedLocal.platforms || [];
+        if (isAndroidNativeHost()) {
+          try {
+            const rawLocal = await androidHost.scanLocalGames();
+            if (rawLocal) {
+              const parsedLocal = JSON.parse(rawLocal) as {
+                games?: LibraryGameItem[];
+                platforms?: LibraryPlatformSummary[];
+              };
+              if (Array.isArray(parsedLocal.games) && parsedLocal.games.length > 0) {
+                activeGames = parsedLocal.games;
+                activePlatforms = parsedLocal.platforms || [];
+              }
             }
+          } catch {
+            // 原生扫描失败时继续用离线样本兜底。
           }
-        } catch {
-          // ignore
         }
 
         if (activeGames.length === 0) {
@@ -908,7 +1001,7 @@ export const VitrineProvider: React.FC<{ children: React.ReactNode }> = ({ child
         setLoading(false);
       }
     },
-    [refreshScreenScraper]
+    [dualRole, refreshScreenScraper]
   );
 
   useEffect(() => {
@@ -940,11 +1033,6 @@ export const VitrineProvider: React.FC<{ children: React.ReactNode }> = ({ child
     }, 1500);
     return () => window.clearInterval(timer);
   }, [backendOnline, hasActiveServerJobs, refreshAll, showToast]);
-
-  const platformsRef = useRef(platforms);
-  platformsRef.current = platforms;
-  const rawGamesRef = useRef(rawGames);
-  rawGamesRef.current = rawGames;
 
   const loadGameDetail = useCallback(
     async (workKey: string) => {
@@ -1189,9 +1277,23 @@ export const VitrineProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const closeVersionModal = useCallback(() => setVersionModal(null), []);
 
-  const openGameMenu = useCallback((gameId: string, tab: 'menu' | 'config' = 'menu') => {
+  const openGameMenu = useCallback((gameId: string, tab: 'menu' | 'config' = 'menu', anchorEl?: HTMLElement | null) => {
     sound.playModalOpen();
-    setGameMenu({ gameId, tab });
+    let anchorRect: GameMenuAnchorRect | undefined;
+    if (anchorEl && typeof anchorEl.getBoundingClientRect === 'function') {
+      const r = anchorEl.getBoundingClientRect();
+      if (r.width > 0 || r.height > 0) {
+        anchorRect = {
+          left: r.left,
+          top: r.top,
+          right: r.right,
+          bottom: r.bottom,
+          width: r.width,
+          height: r.height,
+        };
+      }
+    }
+    setGameMenu({ gameId, tab, anchorRect });
   }, []);
 
   const closeGameMenu = useCallback(() => setGameMenu(null), []);
@@ -1225,25 +1327,23 @@ export const VitrineProvider: React.FC<{ children: React.ReactNode }> = ({ child
     []
   );
 
-  const ensureAndroidStorageForExternal = useCallback((): boolean => {
-    const bridge = window.VitrineAndroidBridge;
-    if (!bridge) return false;
-    if (!bridge.hasStoragePermission || bridge.hasStoragePermission()) return true;
-    bridge.requestStoragePermission?.();
+  const ensureAndroidStorageForExternal = useCallback(async (): Promise<boolean> => {
+    if (!isAndroidNativeHost()) return false;
+    if (await androidHost.hasStoragePermission()) return true;
+    await androidHost.requestStoragePermission().catch(() => false);
     showToast('请授予 VITRINE「所有文件访问权限」，授权后回来重新启动');
     return false;
   }, [showToast]);
 
   const requestAndroidRomFolderAccess = useCallback((): void => {
-    window.VitrineAndroidBridge?.requestRomFolderAccess?.();
+    void androidHost.requestRomFolderAccess().catch(() => false);
     showToast('请在系统文件夹选择器中选择 VITRINE 文件夹，授权后重新点击启动');
   }, [showToast]);
 
   const launchServerRomExternally = useCallback(
     async (game: LibraryGameItem, release: LibraryReleaseItem): Promise<boolean> => {
-      const bridge = window.VitrineAndroidBridge;
-      if (!bridge?.downloadAndLaunchRom) return false;
-      if (!ensureAndroidStorageForExternal()) return true;
+      if (!isAndroidNativeHost()) return false;
+      if (!(await ensureAndroidStorageForExternal())) return true;
 
       try {
         // 轻量预检只请求文件列表，不触发 ROM/多文件打包；authFetch 会在 401 时刷新当前档案 Token。
@@ -1260,7 +1360,7 @@ export const VitrineProvider: React.FC<{ children: React.ReactNode }> = ({ child
           return false;
         }
         const result = parseAndroidBridgeResult(
-          bridge.downloadAndLaunchRom(
+          await androidHost.downloadAndLaunchRom(
             game.platformId,
             release.id,
             release.filename || 'rom.bin',
@@ -1273,7 +1373,7 @@ export const VitrineProvider: React.FC<{ children: React.ReactNode }> = ({ child
           return true;
         }
         if (result.error === 'storage_permission_required') {
-          ensureAndroidStorageForExternal();
+          void ensureAndroidStorageForExternal();
           return true;
         }
         if (result.error === 'folder_permission_required') {
@@ -1291,37 +1391,34 @@ export const VitrineProvider: React.FC<{ children: React.ReactNode }> = ({ child
   );
 
   const launchLocalRomExternally = useCallback(
-    (game: LibraryGameItem, release: LibraryReleaseItem): boolean => {
-      const bridge = window.VitrineAndroidBridge;
-      if (!bridge) return false;
-      if (bridge.launchExternalRom) {
-        if (!ensureAndroidStorageForExternal()) return true;
-        const result = parseAndroidBridgeResult(bridge.launchExternalRom(game.platformId, release.absPath));
-        if (result.ok) {
-          showToast(result.message || `已启动外部模拟器运行 ${game.title}`);
-          return true;
-        }
-        if (result.error === 'storage_permission_required') {
-          ensureAndroidStorageForExternal();
-          return true;
-        }
-        if (result.error === 'folder_permission_required') {
-          requestAndroidRomFolderAccess();
-          return true;
-        }
-        if (result.error === 'file_outside_saf_tree' && result.message) {
-          showToast(result.message);
-        }
-        // 没有检测到 RetroArch 核心/模拟器时继续尝试旧 standalone Intent；若仍失败则回到内嵌 Web 核心。
+    async (game: LibraryGameItem, release: LibraryReleaseItem): Promise<boolean> => {
+      if (!isAndroidNativeHost()) return false;
+      if (!(await ensureAndroidStorageForExternal())) return true;
+      const result = parseAndroidBridgeResult(
+        await androidHost.launchExternalRom(game.platformId, release.absPath)
+      );
+      if (result.ok) {
+        showToast(result.message || `已启动外部模拟器运行 ${game.title}`);
+        return true;
       }
-      if (bridge.launchExternalEmulator) {
-        const pkg = ANDROID_EMULATOR_PACKAGES[game.platformId] || '';
-        if (pkg) {
-          const launched = bridge.launchExternalEmulator(pkg, release.absPath);
-          if (launched) {
-            showToast(`已拉起模拟器运行 ${game.title}`);
-            return true;
-          }
+      if (result.error === 'storage_permission_required') {
+        void ensureAndroidStorageForExternal();
+        return true;
+      }
+      if (result.error === 'folder_permission_required') {
+        requestAndroidRomFolderAccess();
+        return true;
+      }
+      if (result.error === 'file_outside_saf_tree' && result.message) {
+        showToast(result.message);
+      }
+      // 没有检测到 RetroArch 核心/模拟器时继续尝试旧 standalone Intent；若仍失败则回到内嵌 Web 核心。
+      const pkg = ANDROID_EMULATOR_PACKAGES[game.platformId] || '';
+      if (pkg) {
+        const launched = await androidHost.launchExternalEmulator(pkg, release.absPath);
+        if (launched) {
+          showToast(`已拉起模拟器运行 ${game.title}`);
+          return true;
         }
       }
       return false;
@@ -1353,7 +1450,7 @@ export const VitrineProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
       const romAbs = targetRel?.absPath || '';
       if (isAndroidNativeHost() && targetRel) {
-        if (romAbs && launchLocalRomExternally(game, targetRel)) return;
+        if (romAbs && (await launchLocalRomExternally(game, targetRel))) return;
         if (
           !romAbs &&
           ANDROID_PREFER_EXTERNAL_PLATFORMS.has(game.platformId) &&
@@ -1523,10 +1620,10 @@ export const VitrineProvider: React.FC<{ children: React.ReactNode }> = ({ child
   );
 
   const launchApp = useCallback(
-    (app: AppTileItem) => {
+    async (app: AppTileItem) => {
       sound.playSelect();
-      if (app.packageName && window.VitrineAndroidBridge?.launchExternalEmulator) {
-        const ok = window.VitrineAndroidBridge.launchExternalEmulator(app.packageName, '');
+      if (app.packageName && isAndroidNativeHost()) {
+        const ok = await androidHost.launchExternalEmulator(app.packageName, '').catch(() => false);
         if (ok) {
           showToast(`正在打开 ${app.name}`);
           return;

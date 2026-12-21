@@ -11,10 +11,15 @@ import {
 } from '../utils/spatialNav';
 import { CardBundleModal } from './CardBundleModal';
 import { Icons } from './Icons';
-import { ManualModal } from './ManualModal';
-import { Showcase3D } from './Showcase3D';
 import { SyncBadge } from './SyncBadge';
 import { triggerBlobDownload } from '../utils/download';
+
+const ManualModal = React.lazy(() =>
+  import('./ManualModal').then((m) => ({ default: m.ManualModal }))
+);
+const Showcase3D = React.lazy(() =>
+  import('./Showcase3D').then((m) => ({ default: m.Showcase3D }))
+);
 
 export const GameDetailView: React.FC = () => {
   const {
@@ -268,7 +273,7 @@ export const GameDetailView: React.FC = () => {
             <button className="btn-circle-more" onClick={() => setCardModalOpen(true)} title="卡牌包导出 / 3D 卡片" aria-label="卡牌包">
               <Icons.Card size={15} />
             </button>
-            <button className="btn-circle-more" onClick={() => openGameMenu(game.id, 'config')} title="独立设置与元数据管理" aria-label="独立设置">
+            <button className="btn-circle-more" onClick={(e) => openGameMenu(game.id, 'menu', e.currentTarget)} title="更多操作与独立设置" aria-label="更多操作与独立设置">
               <Icons.More size={16} />
             </button>
           </div>
@@ -279,21 +284,24 @@ export const GameDetailView: React.FC = () => {
             <img
               src={miximageUrl}
               alt={`${game.title} Miximage`}
+              decoding="async"
               style={{ width: '100%', height: 320, objectFit: 'contain', borderRadius: 12 }}
             />
           ) : (
-            <Showcase3D
-              game={game}
-              modelMode={modelMode}
-              interactive={true}
-              frameless={true}
-              showRing={false}
-              spatialBg={false}
-              height={320}
-              onToggleMode={() =>
-                setLocalModelOverride(modelMode === 'box' ? 'cart' : modelMode === 'cart' ? 'vc' : 'box')
-              }
-            />
+            <React.Suspense fallback={null}>
+              <Showcase3D
+                game={game}
+                modelMode={modelMode}
+                interactive={true}
+                frameless={true}
+                showRing={false}
+                spatialBg={false}
+                height={320}
+                onToggleMode={() =>
+                  setLocalModelOverride(modelMode === 'box' ? 'cart' : modelMode === 'cart' ? 'vc' : 'box')
+                }
+              />
+            </React.Suspense>
           )}
 
           {miximageUrl && (
@@ -487,7 +495,11 @@ export const GameDetailView: React.FC = () => {
         </div>
       </section>
 
-      {manualOpen && <ManualModal game={game} onClose={() => setManualOpen(false)} />}
+      {manualOpen && (
+        <React.Suspense fallback={null}>
+          <ManualModal game={game} onClose={() => setManualOpen(false)} />
+        </React.Suspense>
+      )}
       {cardModalOpen && (
         <CardBundleModal
           game={game}

@@ -59,12 +59,17 @@ export function getTopNavScope(): { kind: string; el: HTMLElement } | null {
 }
 
 export function clearNavFocus(): void {
+  let changed = false;
   document.querySelectorAll<HTMLElement>(`[${FOCUS_ATTR}="true"]`).forEach((node) => {
     node.removeAttribute(FOCUS_ATTR);
+    changed = true;
   });
   const active = document.activeElement as HTMLElement | null;
   if (active && active !== document.body && typeof active.blur === 'function') {
     active.blur();
+  }
+  if (changed) {
+    window.dispatchEvent(new CustomEvent('vitrine:knav-change', { detail: { el: null } }));
   }
 }
 
@@ -116,6 +121,7 @@ export function setNavFocus(
   if (scroll) {
     el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }
+  window.dispatchEvent(new CustomEvent('vitrine:knav-change', { detail: { el } }));
   return el;
 }
 

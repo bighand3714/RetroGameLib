@@ -376,6 +376,7 @@ export interface FrontendStatePayload {
     writeNasMetadata: boolean;
     nsLight?: boolean;
     spatialBackdrop?: boolean;
+    handheldPerfMode?: boolean;
     libraryViewMode?: LibraryViewMode;
     libraryGridDensity?: LibraryGridDensity;
     savedBeforeCenter?: {

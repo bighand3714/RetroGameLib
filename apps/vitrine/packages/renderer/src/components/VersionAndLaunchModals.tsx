@@ -4,8 +4,18 @@ import { triggerBlobDownload } from '../utils/download';
 import { useVitrine } from '../store/VitrineContext';
 import { focusFirstInScope } from '../utils/spatialNav';
 import { Icons } from './Icons';
-import { WebNesPlayer } from './WebNesPlayer';
-import { RETRO_WASM_CORES, WebRetroPlayer } from './WebRetroPlayer';
+import { RETRO_WASM_CORES } from '../utils/retroWasmCores';
+
+// 两个播放器都只在真正启动 Web 模拟器时才需要：fflate / jsnes / Nostalgist 不进入首屏。
+const WebNesPlayer = React.lazy(() =>
+  import('./WebNesPlayer').then((m) => ({ default: m.WebNesPlayer }))
+);
+const WebRetroPlayer = React.lazy(() =>
+  import('./WebRetroPlayer').then((m) => ({ default: m.WebRetroPlayer }))
+);
+const playerLoadingFallback = (
+  <div style={{ position: 'fixed', inset: 0, background: '#000' }} />
+);
 
 export const VersionModal: React.FC = () => {
   const { games, versionModal, closeVersionModal, getGameConfig, selectGameRelease } = useVitrine();
@@ -113,29 +123,33 @@ export const LaunchOverlay: React.FC = () => {
 
   if (game && prep?.mode === 'web_fc_wasm') {
     return (
-      <WebNesPlayer
-        game={game}
-        release={activeRelease}
-        backendOnline={backendOnline}
-        initialRomBytes={bundledRomBytes}
-        initialRomFilename={bundledRomFilename}
-        onCached={markReleaseCached}
-        onExit={(playedSeconds) => finishWebPlaySession(game.id, playedSeconds)}
-      />
+      <React.Suspense fallback={playerLoadingFallback}>
+        <WebNesPlayer
+          game={game}
+          release={activeRelease}
+          backendOnline={backendOnline}
+          initialRomBytes={bundledRomBytes}
+          initialRomFilename={bundledRomFilename}
+          onCached={markReleaseCached}
+          onExit={(playedSeconds) => finishWebPlaySession(game.id, playedSeconds)}
+        />
+      </React.Suspense>
     );
   }
 
   if (game && (prep?.mode as string) === 'web_retro_wasm' && RETRO_WASM_CORES[game.platformId]) {
     return (
-      <WebRetroPlayer
-        game={game}
-        release={activeRelease}
-        backendOnline={backendOnline}
-        initialRomBytes={bundledRomBytes}
-        initialRomFilename={bundledRomFilename}
-        onCached={markReleaseCached}
-        onExit={(playedSeconds) => finishWebPlaySession(game.id, playedSeconds)}
-      />
+      <React.Suspense fallback={playerLoadingFallback}>
+        <WebRetroPlayer
+          game={game}
+          release={activeRelease}
+          backendOnline={backendOnline}
+          initialRomBytes={bundledRomBytes}
+          initialRomFilename={bundledRomFilename}
+          onCached={markReleaseCached}
+          onExit={(playedSeconds) => finishWebPlaySession(game.id, playedSeconds)}
+        />
+      </React.Suspense>
     );
   }
 

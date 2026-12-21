@@ -39,3 +39,12 @@ android {
             }
     }
 }
+
+dependencies {
+    // 异步、受来源白名单保护的 JS <-> Kotlin 通道（addWebMessageListener）。
+    implementation("androidx.webkit:webkit:1.12.1")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
+
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20231013")
+}

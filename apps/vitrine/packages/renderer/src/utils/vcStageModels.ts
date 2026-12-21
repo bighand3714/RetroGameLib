@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import type { LibraryGameItem } from '@vitrine/core';
+import { hasLocalModelCached } from './androidHost';
 
 export interface TileLayerEntry {
   mesh: THREE.Mesh;
@@ -437,12 +438,8 @@ export function buildVcConsoleStage(game: LibraryGameItem, tex: VcStageTextures)
 
 export function resolveCustomGlbUrl(game: LibraryGameItem): string | null {
   if (game.media?.modelGlb) return game.media.modelGlb;
-  try {
-    if (window.VitrineAndroidBridge?.hasLocalModel?.(game.platformId)) {
-      return `https://appassets.vitrine.local/android-model/${encodeURIComponent(game.platformId)}.glb`;
-    }
-  } catch {
-    // ignore
+  if (hasLocalModelCached(game.platformId)) {
+    return `https://appassets.vitrine.local/android-model/${encodeURIComponent(game.platformId)}.glb`;
   }
   return null;
 }

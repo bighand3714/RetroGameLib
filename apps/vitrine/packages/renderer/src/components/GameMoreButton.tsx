@@ -35,10 +35,15 @@ export const GameMoreButton: React.FC<GameMoreButtonProps> = ({
   shortcutActive = false,
 }) => {
   const {
+    backendOnline,
     getGameConfig,
     openGameDetail,
     openVersionModal,
     pullGamesToLocal,
+    removeLocalCopy,
+    updateGameConfig,
+    scrapeGame,
+    confirmAction,
     openGameMenu,
   } = useVitrine();
 
@@ -177,17 +182,76 @@ export const GameMoreButton: React.FC<GameMoreButtonProps> = ({
               </span>
             </button>
           )}
+          {game.syncState === 'synced' && (
+            <button
+              type="button"
+              className="hero-more-item is-danger"
+              onClick={async () => {
+                setOpen(false);
+                const ok = await confirmAction(
+                  '确认只删除本地 ROM 副本以释放空间？（服务端源仍保留）',
+                  '释放本地缓存'
+                );
+                if (ok) removeLocalCopy(game.id);
+              }}
+            >
+              <span className="hero-more-item-label">
+                <Icons.Trash size={14} />
+                <span>释放本地缓存</span>
+              </span>
+            </button>
+          )}
+          <button
+            type="button"
+            className="hero-more-item"
+            onClick={async () => {
+              setOpen(false);
+              if (gcfg.inLauncher) {
+                const ok = await confirmAction(
+                  `确认将「${game.title}」从启动页清除吗？（不会删除游戏库记录）`,
+                  '移出启动页'
+                );
+                if (!ok) return;
+                updateGameConfig(game.id, { inLauncher: false });
+              } else {
+                updateGameConfig(game.id, {
+                  inLauncher: true,
+                  lastTouchAt: new Date().toISOString().replace('T', ' ').slice(0, 19),
+                });
+              }
+            }}
+          >
+            <span className="hero-more-item-label">
+              {gcfg.inLauncher ? <Icons.Trash size={14} /> : <Icons.Plus size={14} />}
+              <span>{gcfg.inLauncher ? '从启动页移除' : '添加到启动页'}</span>
+            </span>
+          </button>
+          {backendOnline && (
+            <button
+              type="button"
+              className="hero-more-item"
+              onClick={() => {
+                setOpen(false);
+                scrapeGame(game.id);
+              }}
+            >
+              <span className="hero-more-item-label">
+                <Icons.Zap size={14} />
+                <span>刮削更新档案</span>
+              </span>
+            </button>
+          )}
           <button
             type="button"
             className="hero-more-item"
             onClick={() => {
               setOpen(false);
-              openGameMenu(game.id, 'menu');
+              openGameMenu(game.id, 'config');
             }}
           >
             <span className="hero-more-item-label">
               <Icons.Sliders size={14} />
-              <span>独立设置与操作</span>
+              <span>独立参数与元数据</span>
             </span>
             <span className="hero-more-meta">+</span>
           </button>

@@ -18,6 +18,7 @@ import {
   type LoginResponse,
 } from '../api/authStorage';
 import { AuthContext, type AuthContextValue, type AuthMode } from './authContext';
+import { isNativeHostAvailable } from '../utils/androidHost';
 
 const STATUS_CACHE_KEY = 'vitrine_auth_status_v1';
 
@@ -93,7 +94,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         setMode('accounts');
         setAuthError('暂时无法连接服务端。可先用本机缓存档案进入离线模式，联网后需重新确认登录。');
       } else {
-        if (window.VitrineAndroidBridge) {
+        if (isNativeHostAvailable()) {
           // Android 掌机端始终连服务端账号服务：连接失败时停在登录门禁并提示，不切到本机独立模式
           setStatus(null);
           setProfiles(loadProfiles());
@@ -257,6 +258,26 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }
 
   const gateRequired = mode === 'uninitialized' || (mode === 'accounts' && (!hasEntered || !activeProfile));
+  const isAuxRole =
+    typeof window !== 'undefined' &&
+    new URLSearchParams(window.location.search).get('screen') === 'auxiliary';
+
+  if (gateRequired && isAuxRole) {
+    return (
+      <AuthContext.Provider value={value}>
+        <div className="account-gate is-startup">
+          <div className="account-gate-panel is-narrow">
+            <div className="account-gate-brand">VITRINE <span>DUAL</span></div>
+            <h2>等待上屏账户登录</h2>
+            <p>请在上屏选择或登录玩家档案，完成后下屏控制台将自动同步进入。</p>
+            <button type="button" className="btn-secondary btn-sm" onClick={() => void loadStatus()}>
+              重新检测登录状态
+            </button>
+          </div>
+        </div>
+      </AuthContext.Provider>
+    );
+  }
 
   return (
     <AuthContext.Provider value={value}>

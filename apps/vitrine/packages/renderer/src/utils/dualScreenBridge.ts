@@ -8,10 +8,27 @@ import type {
   LibraryViewMode,
   ModelMode,
 } from '@vitrine/core';
+import {
+  androidHost,
+  getHostSnapshot,
+  isNativeHostAvailable,
+  subscribeNativeDual,
+} from './androidHost';
 
 export type DualScreenRoute = 'launcher' | 'launcher-all' | 'library-platforms' | 'library-list' | 'game-detail';
 export type DualScreenLauncherTab = 'games' | 'apps';
 export type DualScreenRole = 'single' | 'simulated' | 'primary' | 'auxiliary';
+
+export interface DualScreenLibraryItemSummary {
+  id: string;
+  title: string;
+  titleEn?: string;
+  platformShort: string;
+  pinyinInitial?: string;
+  year?: number;
+  scraped?: boolean;
+  hasLocal?: boolean;
+}
 
 export type DualScreenCommand =
   | { type: 'REQUEST_SNAPSHOT'; sender?: string; timestamp: number }
@@ -32,6 +49,7 @@ export type DualScreenCommand =
   | { type: 'OPEN_SETTINGS'; tab?: string; sender?: string; timestamp: number }
   | { type: 'OPEN_ACCOUNT'; sender?: string; timestamp: number }
   | { type: 'UPDATE_GLOBAL_SETTINGS'; patch: Partial<FrontendStatePayload['global']>; theme?: FrontendTheme; sender?: string; timestamp: number }
+  | { type: 'PAUSE_UPPER_VIDEO'; sender?: string; timestamp: number }
   | { type: 'LAUNCH_APP'; app: AppTileItem; sender?: string; timestamp: number }
   | { type: 'ADD_APP'; app: Omit<AppTileItem, 'id'>; sender?: string; timestamp: number }
   | { type: 'REMOVE_APP'; appId: string; sender?: string; timestamp: number };
@@ -41,6 +59,8 @@ export interface DualScreenStateSnapshot {
   launcherTab: DualScreenLauncherTab;
   selectedPlatformId: string;
   selectedGameId: string;
+  /** 上屏当前选中的是启动页「全部」栏：下屏显示应用 Logo 占位而不是上一款游戏。 */
+  allFocused?: boolean;
   focusedGame?: LibraryGameItem;
   focusedGameConfig?: GameConfigEntry;
   apps?: AppTileItem[];
@@ -55,6 +75,7 @@ export interface DualScreenStateSnapshot {
   libraryBoundCount?: number;
   libraryUnboundCount?: number;
   boundStatsByPlatform?: Record<string, { total: number; bound: number }>;
+  libraryGames?: DualScreenLibraryItemSummary[];
 }
 
 export interface DualScreenSyncPayload {
@@ -76,65 +97,25 @@ export interface DualScreenSyncPayload {
   } | null;
 }
 
-export interface AndroidHostConfigSnapshot {
-  standaloneMode: boolean;
-  remoteServerUrl: string;
-  autoStartOnBoot: boolean;
-  homeLauncherEnabled: boolean;
-  hasStoragePermission: boolean;
-  localModelsDir: string;
+const CHANNEL_NAME = 'vitrine-dual-screen-bus-v2';
+
+function resolveBroadcastChannelName(): string {
+  try {
+    const bus = new URLSearchParams(window.location.search).get('bus')?.trim();
+    if (bus) return `${CHANNEL_NAME}:${bus}`;
+  } catch {
+    // ignore
+  }
+  return CHANNEL_NAME;
 }
 
-export interface AndroidHardwareBridge {
-  /** 是否运行在 Android 双屏原生容器内 */
-  isDualScreenSupported?: () => boolean;
-  /** 获取已连接物理副屏信息 JSON */
-  getSecondaryDisplays?: () => string;
-  /** 拉起/关闭 Android Presentation 副屏窗口 */
-  openAuxiliaryPresentation?: (url: string) => boolean;
-  closeAuxiliaryPresentation?: () => boolean;
-  /** 向另一块屏幕 WebView 转发事件 */
-  postToPeerScreen?: (jsonPayload: string) => void;
-  /** 通过 Android Intent 启动外部模拟器 */
-  launchExternalEmulator?: (packageName: string, romPath: string) => boolean;
-  /** 按 ES-DE Android 风格启动已安装的 RetroArch 核心（返回 JSON 字符串） */
-  launchExternalRom?: (platformId: string, romPath: string) => string;
-  /** 下载服务端 ROM 并交给外部模拟器（立即返回 started/错误 JSON） */
-  downloadAndLaunchRom?: (
-    platformId: string,
-    releaseId: string,
-    fileName: string,
-    title: string,
-    accessToken: string
-  ) => string;
-  /** 独立本地模式：扫描本机 ROM 目录并返回 JSON */
-  scanLocalGames?: () => string;
-  /** 检查是否存在本地自定义 .glb 模型 */
-  hasLocalModel?: (platformId: string) => boolean;
-  /** 存储权限状态与申请 */
-  hasStoragePermission?: () => boolean;
-  requestStoragePermission?: () => boolean;
-  /** PPSSPP/Dolphin 需要的 SAF 文件夹授权状态与系统选择器 */
-  hasRomFolderAccess?: () => boolean;
-  requestRomFolderAccess?: () => boolean;
-  /** 可选远程服务端配置与开机自启动 / Home 桌面设置 */
-  getServerUrl?: () => string;
-  setRemoteServerUrl?: (url: string) => void;
-  openServerSettings?: () => void;
-  getHostConfig?: () => string;
-  setAutoStartOnBoot?: (enabled: boolean) => boolean;
-  setHomeLauncherEnabled?: (enabled: boolean) => boolean;
-  openSystemHomeSettings?: () => void;
-}
-
-declare global {
-  interface Window {
-    VitrineAndroidBridge?: AndroidHardwareBridge;
-    __VITRINE_ON_PEER_EVENT__?: (jsonPayload: string) => void;
+export function isSimulatorIframe(): boolean {
+  try {
+    return new URLSearchParams(window.location.search).get('sim') === '1';
+  } catch {
+    return false;
   }
 }
-
-const CHANNEL_NAME = 'vitrine-dual-screen-bus-v2';
 
 export function detectInitialScreenRole(): DualScreenRole {
   try {
@@ -149,39 +130,47 @@ export function detectInitialScreenRole(): DualScreenRole {
 }
 
 export function isAndroidNativeHost(): boolean {
-  return Boolean(window.VitrineAndroidBridge);
+  return isNativeHostAvailable();
 }
 
 export function hasAndroidSecondaryDisplay(): boolean {
-  try {
-    if (window.VitrineAndroidBridge?.isDualScreenSupported) {
-      return Boolean(window.VitrineAndroidBridge.isDualScreenSupported());
-    }
-    if (window.VitrineAndroidBridge?.getSecondaryDisplays) {
-      const list = JSON.parse(window.VitrineAndroidBridge.getSecondaryDisplays() || '[]');
-      return Array.isArray(list) && list.length > 0;
-    }
-  } catch {
-    // ignore
-  }
-  return false;
+  return Boolean(getHostSnapshot()?.hasSecondaryDisplay);
 }
 
 /**
  * RP Duo / 同机双屏实时联动总线：
- * 纯走 BroadcastChannel（同源窗口）与 VitrineAndroidBridge.postToPeerScreen（Android 原生双 WebView），
- * 移除多余 650ms HTTP 轮询，保证主副屏毫秒级同步且零无谓请求开销。
+ * 浏览器 / 桌面多窗口走 BroadcastChannel；Android 原生双 WebView 走
+ * VitrineHost 异步通道 → 原生 DualScreenCoordinator（唯一状态协调者）。
+ * 原生模式下不再同时走 BroadcastChannel，避免命令双发。
  */
 export class DualScreenBus {
   private channel: BroadcastChannel | null = null;
+  private unsubscribeNative: (() => void) | null = null;
   private senderId = `scr-${Math.random().toString(36).slice(2, 8)}`;
   private seqCounter = 0;
   private listeners = new Set<(payload: DualScreenSyncPayload) => void>();
+  private pendingPayloads: DualScreenSyncPayload[] = [];
 
   constructor(_enableRelayPolling = false) {
+    if (isNativeHostAvailable()) {
+      this.unsubscribeNative = subscribeNativeDual((payload) => {
+        const data = payload as DualScreenSyncPayload & { _sender?: string };
+        if (data && data._sender !== this.senderId) {
+          if (this.listeners.size === 0) {
+            // subscribeNativeDual 可能在构造时同步补发 backlog；App 的 listener 是
+            // 构造之后才 subscribe 的，先在 bus 自己这里排一下，避免丢初始 snapshot。
+            this.pendingPayloads.push(data);
+          } else {
+            this.emit(data);
+          }
+        }
+      });
+      return;
+    }
+
     try {
       if (typeof BroadcastChannel !== 'undefined') {
-        this.channel = new BroadcastChannel(CHANNEL_NAME);
+        this.channel = new BroadcastChannel(resolveBroadcastChannelName());
         this.channel.onmessage = (ev) => {
           const data = ev.data as DualScreenSyncPayload & { _sender?: string };
           if (data && data._sender !== this.senderId) {
@@ -193,18 +182,6 @@ export class DualScreenBus {
       this.channel = null;
     }
 
-    // Android 原生双 WebView 直接调用回调
-    window.__VITRINE_ON_PEER_EVENT__ = (rawJson: string) => {
-      try {
-        const parsed = (typeof rawJson === 'string' ? JSON.parse(rawJson) : rawJson) as
-          DualScreenSyncPayload & { _sender?: string };
-        if (parsed && parsed._sender !== this.senderId) {
-          this.emit(parsed);
-        }
-      } catch {
-        // ignore
-      }
-    };
   }
 
   private emit(payload: DualScreenSyncPayload) {
@@ -213,19 +190,25 @@ export class DualScreenBus {
 
   subscribe(cb: (payload: DualScreenSyncPayload) => void): () => void {
     this.listeners.add(cb);
+    if (this.pendingPayloads.length > 0) {
+      const queued = this.pendingPayloads;
+      this.pendingPayloads = [];
+      queued.forEach((payload) => cb(payload));
+    }
     return () => this.listeners.delete(cb);
   }
 
   publish(payload: DualScreenSyncPayload): void {
     this.seqCounter += 1;
     const wrapped = { ...payload, seq: this.seqCounter, _sender: this.senderId };
-    try {
-      this.channel?.postMessage(wrapped);
-    } catch {
-      // ignore
+    if (isNativeHostAvailable()) {
+      void androidHost.publishDual(wrapped).catch((error) => {
+        console.warn('[VitrineHost] 双屏消息发送失败', error);
+      });
+      return;
     }
     try {
-      window.VitrineAndroidBridge?.postToPeerScreen?.(JSON.stringify(wrapped));
+      this.channel?.postMessage(wrapped);
     } catch {
       // ignore
     }
@@ -244,5 +227,7 @@ export class DualScreenBus {
 
   dispose() {
     this.channel?.close();
+    this.unsubscribeNative?.();
+    this.unsubscribeNative = null;
   }
 }

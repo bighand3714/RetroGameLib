@@ -26,7 +26,9 @@ export const ManualModal: React.FC<ManualModalProps> = ({ game, initialPdfUrl, o
 
   const [numPages, setNumPages] = useState(0);
   const [pageNum, setPageNum] = useState(1);
-  const [scale, setScale] = useState(1.25);
+  const [scale, setScale] = useState(() =>
+    typeof window !== 'undefined' && (window.innerHeight <= 600 || window.innerWidth <= 720) ? 0.9 : 1.25
+  );
   const [loading, setLoading] = useState(true);
   const [errMsg, setErrMsg] = useState('');
 

@@ -1,6 +1,7 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { LibraryGameItem } from '@vitrine/core';
 import { LAUNCHER_ALL_ID, useVitrine } from '../store/VitrineContext';
+import { getImageVariantUrl } from '../api/vitrineClient';
 import { makeFallbackCover } from '../utils/coverArt';
 import { useInputHints } from '../utils/inputModality';
 import { resolveDetailTierThresholds } from '../utils/launcherScrollTier';
@@ -413,7 +414,7 @@ export const LauncherView: React.FC = () => {
 
       if (getTopNavScope()) return;
 
-      if (launcherTab === 'apps') return;
+      if (!dualActive && launcherTab === 'apps') return;
 
       if (detail.kind === 'video' && hasRealVideo && !isAllFocused) {
         ev.preventDefault();
@@ -586,8 +587,8 @@ export const LauncherView: React.FC = () => {
     stepGameAndReturnTop,
   ]);
 
-  // ---------------- 应用页（纯净磁贴模式） ----------------
-  if (launcherTab === 'apps') {
+  // ---------------- 应用页（纯净磁贴模式；双屏下仅下屏展示应用页，上屏保持启动页游戏展台） ----------------
+  if (!dualActive && launcherTab === 'apps') {
     return (
       <AppsPanel
         apps={frontendState.apps}
@@ -623,6 +624,34 @@ export const LauncherView: React.FC = () => {
     );
   }
 
+  useEffect(() => {
+    // 预加载相邻焦点作品的封面与背景图，降低手柄左右切换队列时的白闪感
+    if (!focusedGame || visibleGames.length <= 1) return;
+    const targets: string[] = [];
+    const adj = [
+      visibleGames[(activeRailIndex - 1 + visibleGames.length) % visibleGames.length],
+      visibleGames[(activeRailIndex + 1) % visibleGames.length],
+    ];
+    adj.forEach((raw) => {
+      if (!raw) return;
+      const m = getMergedGameDisplay(raw);
+      if (m.media?.wheel) targets.push(m.media.wheel);
+      const bg = m.media?.fanart || m.media?.screenshot || m.media?.miximage;
+      if (bg) targets.push(bg);
+    });
+    const imgs = targets.map((url) => {
+      const img = new Image();
+      img.decoding = 'async';
+      img.src = url;
+      return img;
+    });
+    return () => {
+      imgs.forEach((img) => {
+        img.src = '';
+      });
+    };
+  }, [activeRailIndex, focusedGame, visibleGames, getMergedGameDisplay]);
+
   const gcfg = getGameConfig(focusedGame.id);
   const currentRel = focusedGame.releases.find((r) => r.id === gcfg.selectedReleaseId) || focusedGame.releases[0];
   const wheelUrl = focusedGame.media?.wheel;
@@ -630,7 +659,7 @@ export const LauncherView: React.FC = () => {
   const renderHeroLogo = () =>
     wheelUrl ? (
       <div className="hero-logo-wrap">
-        <img className="hero-wheel-logo" src={wheelUrl} alt={focusedGame.title} />
+        <img className="hero-wheel-logo" src={wheelUrl} alt={focusedGame.title} decoding="async" />
       </div>
     ) : (
       <h1 className="hero-title-lg hero-title-fallback">{focusedGame.title}</h1>
@@ -642,7 +671,7 @@ export const LauncherView: React.FC = () => {
       <div className={`stage-ns pos-${frontendState.global.queuePos}`}>
         <div className="ns-focused-header">
           {wheelUrl ? (
-            <img className="ns-wheel-logo" src={wheelUrl} alt={focusedGame.title} />
+            <img className="ns-wheel-logo" src={wheelUrl} alt={focusedGame.title} decoding="async" />
           ) : (
             <div className="ns-focused-title">{focusedGame.title}</div>
           )}
@@ -664,7 +693,9 @@ export const LauncherView: React.FC = () => {
             {visibleGames.map((raw) => {
               const g = getMergedGameDisplay(raw);
               const focused = !isAllFocused && g.id === focusedGame.id;
-              const cover = g.media?.cover || makeFallbackCover(g.title, g.titleEn, g.platformShort, g.accent);
+              const cover =
+                getImageVariantUrl(g.media?.cover, 'thumb') ||
+                makeFallbackCover(g.title, g.titleEn, g.platformShort, g.accent);
               return (
                 <div
                   key={g.id}
@@ -675,7 +706,7 @@ export const LauncherView: React.FC = () => {
                   onPointerUp={cancelLongPress}
                   onPointerLeave={cancelLongPress}
                 >
-                  <img src={cover} alt={g.title} loading="lazy" />
+                  <img src={cover} alt={g.title} loading="lazy" decoding="async" />
                 </div>
               );
             })}
@@ -711,7 +742,7 @@ export const LauncherView: React.FC = () => {
           <button className="ns-circle-btn" title="全部游戏库" aria-label="全部游戏库" onClick={() => setRoute('library-platforms')}>
             <Icons.Grid size={18} />
           </button>
-          <button className="ns-circle-btn" title="独立设置菜单 (+)" aria-label="独立设置菜单" onClick={() => openGameMenu(focusedGame.id, 'menu')}>
+          <button className="ns-circle-btn" title="独立设置菜单 (+)" aria-label="独立设置菜单" onClick={(e) => openGameMenu(focusedGame.id, 'menu', e.currentTarget)}>
             <Icons.Sliders size={18} />
           </button>
           {focusedGame.hasNas && !focusedGame.hasLocal && (
@@ -748,7 +779,9 @@ export const LauncherView: React.FC = () => {
             {visibleGames.map((raw) => {
               const g = getMergedGameDisplay(raw);
               const focused = !isAllFocused && g.id === focusedGame.id;
-              const cover = g.media?.cover || makeFallbackCover(g.title, g.titleEn, g.platformShort, g.accent);
+              const cover =
+                getImageVariantUrl(g.media?.cover, 'thumb') ||
+                makeFallbackCover(g.title, g.titleEn, g.platformShort, g.accent);
               return (
                 <div
                   key={g.id}
@@ -759,7 +792,7 @@ export const LauncherView: React.FC = () => {
                   onPointerUp={cancelLongPress}
                   onPointerLeave={cancelLongPress}
                 >
-                  <img src={cover} alt={g.title} loading="lazy" />
+                  <img src={cover} alt={g.title} loading="lazy" decoding="async" />
                 </div>
               );
             })}
@@ -811,7 +844,7 @@ export const LauncherView: React.FC = () => {
                   <span>缓存到本地</span>
                 </button>
               )}
-              <button className="btn-circle-more" onClick={() => openGameMenu(focusedGame.id, 'menu')} aria-label="更多操作">
+              <button className="btn-circle-more" onClick={(e) => openGameMenu(focusedGame.id, 'menu', e.currentTarget)} aria-label="更多操作">
                 <Icons.More size={16} />
               </button>
             </div>
@@ -840,7 +873,9 @@ export const LauncherView: React.FC = () => {
             {visibleGames.map((raw) => {
               const g = getMergedGameDisplay(raw);
               const focused = !isAllFocused && g.id === focusedGame.id;
-              const cover = g.media?.cover || makeFallbackCover(g.title, g.titleEn, g.platformShort, g.accent);
+              const cover =
+                getImageVariantUrl(g.media?.cover, 'thumb') ||
+                makeFallbackCover(g.title, g.titleEn, g.platformShort, g.accent);
               return (
                 <div
                   key={g.id}
@@ -851,7 +886,7 @@ export const LauncherView: React.FC = () => {
                   onPointerUp={cancelLongPress}
                   onPointerLeave={cancelLongPress}
                 >
-                  <img src={cover} alt={g.title} loading="lazy" />
+                  <img src={cover} alt={g.title} loading="lazy" decoding="async" />
                 </div>
               );
             })}
@@ -888,7 +923,7 @@ export const LauncherView: React.FC = () => {
             <button className="ps4-side-btn" onClick={() => openGameDetail(focusedGame.id, 'launcher')}>
               进入详情页
             </button>
-            <button className="ps4-side-btn" onClick={() => openGameMenu(focusedGame.id, 'menu')}>
+            <button className="ps4-side-btn" onClick={(e) => openGameMenu(focusedGame.id, 'menu', e.currentTarget)}>
               <Icons.Sliders size={14} />
               <span>独立设置 (+)</span>
             </button>
@@ -896,7 +931,7 @@ export const LauncherView: React.FC = () => {
 
           <div className="ps4-overview">
             {wheelUrl && (
-              <img className="hero-wheel-logo hero-wheel-sm" src={wheelUrl} alt={focusedGame.title} />
+              <img className="hero-wheel-logo hero-wheel-sm" src={wheelUrl} alt={focusedGame.title} decoding="async" />
             )}
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <span style={{ fontSize: 12, color: 'var(--text-muted)', fontWeight: 700 }}>
@@ -960,7 +995,9 @@ export const LauncherView: React.FC = () => {
                 const focused = !isAllFocused && g.id === focusedGame.id;
                 const offRail = idx < railWindow.start;
                 const shiftPx = idx === activeRailIndex ? railExtra : idx > activeRailIndex ? railExtra * 2 : 0;
-                const cover = g.media?.cover || makeFallbackCover(g.title, g.titleEn, g.platformShort, g.accent);
+                const cover =
+                  getImageVariantUrl(g.media?.cover, 'thumb') ||
+                  makeFallbackCover(g.title, g.titleEn, g.platformShort, g.accent);
                 return (
                   <div
                     key={g.id}
@@ -973,7 +1010,7 @@ export const LauncherView: React.FC = () => {
                     onPointerLeave={cancelLongPress}
                   >
                     <div className="c-tile-art">
-                      <img src={cover} alt={g.title} loading="lazy" />
+                      <img src={cover} alt={g.title} loading="lazy" decoding="async" />
                     </div>
                     {eff.showText && <MarqueeTitle text={g.title} active={focused} className="c-tile-title" />}
                   </div>
@@ -1045,7 +1082,9 @@ export const LauncherView: React.FC = () => {
               const focused = !isAllFocused && g.id === focusedGame.id;
               const offRail = idx < railWindow.start;
               const shiftPx = idx === activeRailIndex ? railExtra : idx > activeRailIndex ? railExtra * 2 : 0;
-              const cover = g.media?.cover || makeFallbackCover(g.title, g.titleEn, g.platformShort, g.accent);
+              const cover =
+                getImageVariantUrl(g.media?.cover, 'thumb') ||
+                makeFallbackCover(g.title, g.titleEn, g.platformShort, g.accent);
               return (
                 <div
                   key={g.id}
@@ -1079,7 +1118,7 @@ export const LauncherView: React.FC = () => {
                   onPointerLeave={cancelLongPress}
                 >
                   <div className="c-tile-art">
-                    <img src={cover} alt={g.title} loading="lazy" />
+                    <img src={cover} alt={g.title} loading="lazy" decoding="async" />
                   </div>
                   {eff.showText && <MarqueeTitle text={g.title} active={focused} className="c-tile-title" />}
                 </div>
