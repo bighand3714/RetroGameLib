@@ -410,6 +410,10 @@ class ServerPaths:
         return self.server_dir / "logs"
 
     @property
+    def thumb_cache_dir(self) -> Path:
+        return self.server_dir / "thumb_cache"
+
+    @property
     def db_file(self) -> Path:
         return self.server_dir / "library.db"
 

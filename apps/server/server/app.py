@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import gzip
 import hashlib
 import hmac
 import io
@@ -23,6 +24,7 @@ from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
+from PIL import Image
 
 from server.audit_backfill import (
     audit_work_metadata,
@@ -127,6 +129,81 @@ from server.ss_client import (
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 MIXIMAGE_NAME_RE = re.compile(r"^miximage_([a-z0-9_-]+)\.webp$", re.IGNORECASE)
+_THUMBABLE_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif"}
+_THUMB_LOCK = threading.Lock()
+
+
+def resolve_image_thumbnail(
+    paths: ServerPaths,
+    src: Path,
+    *,
+    width: int,
+    quality: int = 80,
+    fmt: str = "webp",
+) -> Path:
+    """按指定宽度与画质生成并磁盘缓存缩略图；失败或无需缩放时回退原图。"""
+    if not src.exists() or not src.is_file():
+        return src
+    if src.suffix.lower() not in _THUMBABLE_EXTS:
+        return src
+    clamped_w = max(64, min(1920, int(width)))
+    clamped_q = max(40, min(95, int(quality)))
+    norm_fmt = fmt.lower().strip()
+    if norm_fmt not in ("webp", "jpeg", "png"):
+        norm_fmt = "webp"
+    ext = "jpg" if norm_fmt == "jpeg" else norm_fmt
+    try:
+        st = src.stat()
+    except OSError:
+        return src
+    key_src = f"{src.resolve()}|{st.st_mtime_ns}|{st.st_size}|{clamped_w}|{clamped_q}|{norm_fmt}"
+    key = hashlib.sha256(key_src.encode("utf-8")).hexdigest()[:24]
+    out_dir = paths.thumb_cache_dir / key[:2]
+    out_path = out_dir / f"{key}.{ext}"
+    if out_path.exists() and out_path.is_file():
+        return out_path
+
+    with _THUMB_LOCK:
+        if out_path.exists() and out_path.is_file():
+            return out_path
+        try:
+            with Image.open(src) as im:
+                orig_w, orig_h = im.size
+                if orig_w <= 0 or orig_h <= 0:
+                    return src
+                if orig_w <= clamped_w and src.suffix.lower() == f".{ext}" and clamped_q >= 85:
+                    return src
+                if norm_fmt == "jpeg":
+                    work = im.convert("RGB")
+                elif im.mode in ("RGBA", "LA") or (im.mode == "P" and "transparency" in im.info):
+                    work = im.convert("RGBA")
+                else:
+                    work = im.convert("RGB")
+                if work.width > clamped_w:
+                    new_h = max(1, round(work.height * (clamped_w / work.width)))
+                    work = work.resize((clamped_w, new_h), Image.Resampling.LANCZOS)
+                out_dir.mkdir(parents=True, exist_ok=True)
+                fd, tmp_name = tempfile.mkstemp(prefix=f".{key}.", suffix=f".{ext}.tmp", dir=str(out_dir))
+                try:
+                    with os.fdopen(fd, "wb") as fh:
+                        save_kwargs: Dict[str, Any] = {}
+                        if norm_fmt == "webp":
+                            save_kwargs = {"quality": clamped_q, "method": 4}
+                        elif norm_fmt == "jpeg":
+                            save_kwargs = {"quality": clamped_q, "optimize": True}
+                        elif norm_fmt == "png":
+                            save_kwargs = {"optimize": True}
+                        work.save(fh, format=norm_fmt.upper(), **save_kwargs)
+                    os.replace(tmp_name, out_path)
+                    return out_path
+                except BaseException:
+                    try:
+                        os.unlink(tmp_name)
+                    except OSError:
+                        pass
+                    raise
+        except Exception:
+            return src
 
 
 def _to_epoch(value: Any, default: int = 0) -> int:
@@ -1839,9 +1916,16 @@ def make_handler(ctx: ServerContext):
 
         def _send_json(self, payload: Any, status: int = 200) -> None:
             body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+            accept_enc = (self.headers.get("Accept-Encoding") or "").lower()
+            use_gzip = "gzip" in accept_enc and len(body) >= 512
+            if use_gzip:
+                body = gzip.compress(body, compresslevel=5)
             self.send_response(status)
             self._send_cors_headers()
             self.send_header("Content-Type", "application/json; charset=utf-8")
+            if use_gzip:
+                self.send_header("Content-Encoding", "gzip")
+                self.send_header("Vary", "Accept-Encoding")
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Cache-Control", "no-store")
             for cookie in getattr(self, "_pending_cookies", []):
@@ -1926,6 +2010,29 @@ def make_handler(ctx: ServerContext):
                     self.wfile.write(chunk)
                     remaining -= len(chunk)
 
+        def _send_image_maybe_resized(
+            self,
+            filepath: Path,
+            qs: Dict[str, List[str]],
+            *,
+            cache_control: str = "public, max-age=86400",
+        ) -> None:
+            raw_w = (qs.get("w", [""])[0] or "").strip()
+            if raw_w.isdigit() and int(raw_w) > 0 and filepath.suffix.lower() in _THUMBABLE_EXTS:
+                raw_q = (qs.get("q", [""])[0] or "").strip()
+                quality = int(raw_q) if raw_q.isdigit() else 80
+                fmt = (qs.get("fmt", ["webp"])[0] or "webp").strip()
+                served = resolve_image_thumbnail(
+                    ctx.paths,
+                    filepath,
+                    width=int(raw_w),
+                    quality=quality,
+                    fmt=fmt,
+                )
+                effective_cc = "public, max-age=86400" if served != filepath else cache_control
+                return self._send_file_range(served, cache_control=effective_cc)
+            return self._send_file_range(filepath, cache_control=cache_control)
+
         def do_HEAD(self) -> None:
             self.do_GET()
 
@@ -1944,6 +2051,10 @@ def make_handler(ctx: ServerContext):
                     "roms_root_exists": ctx.paths.roms_root.exists(),
                     "data_root": str(ctx.paths.data_root),
                     "ss_configured": bool(creds.get("devid") and creds.get("devpassword") and creds.get("ssid")),
+                    "capabilities": {
+                        "image_resize": True,
+                        "gzip": True,
+                    },
                     "lan": ctx.lan_info(),
                     "stats": ctx.db.stats(),
                 })
@@ -2942,11 +3053,12 @@ def make_handler(ctx: ServerContext):
                     dl_name = f"{dl_name}.zip"
                 return self._send_file_range(fpath, download_name=dl_name)
 
-            # 媒体静态路由：支持 miximage_<region>.webp 懒生成与 Range
+            # 媒体静态路由：支持 miximage_<region>.webp 懒生成、按 ?w=&q=&fmt= 缩略图与 Range
             if path.startswith("/media/"):
                 rel_media = path[len("/media/"):].lstrip("/")
                 parts = rel_media.split("/")
                 is_mix = False
+                target: Optional[Path] = None
                 if len(parts) == 3:
                     plat, gid, fname = parts
                     m = MIXIMAGE_NAME_RE.match(fname)
@@ -2957,12 +3069,13 @@ def make_handler(ctx: ServerContext):
                             return self._send_error_json("Invalid path", 400)
                         generated = ensure_miximage(ctx.paths, plat, gid, m.group(1))
                         if generated and generated.exists():
-                            return self._send_file_range(generated, cache_control="no-cache, must-revalidate")
-                target = safe_child(ctx.paths.media_dir, rel_media)
+                            target = generated
+                if target is None:
+                    target = safe_child(ctx.paths.media_dir, rel_media)
                 if not target or not target.exists():
                     return self._send_error_json("Media not found", 404)
-                cc = "no-cache, must-revalidate" if is_mix else "public, max-age=3600"
-                return self._send_file_range(target, cache_control=cc)
+                cc = "no-cache, must-revalidate" if is_mix else "public, max-age=86400"
+                return self._send_image_maybe_resized(target, qs, cache_control=cc)
 
             # GameFAQs 封面路由（兼容根目录与 covers/ 子目录）
             if path.startswith("/gamefaqs-cover/"):
@@ -2970,7 +3083,7 @@ def make_handler(ctx: ServerContext):
                 target = get_gamefaqs_cover_path(ctx.paths, fname)
                 if not target:
                     return self._send_error_json("Cover not found", 404)
-                return self._send_file_range(target, cache_control="public, max-age=3600")
+                return self._send_image_maybe_resized(target, qs, cache_control="public, max-age=86400")
 
             # Also Playing 封面缓存路由
             if path.startswith("/also-playing-covers/"):
@@ -2978,7 +3091,7 @@ def make_handler(ctx: ServerContext):
                 target = get_also_playing_cover_path(ctx.paths, fname)
                 if not target:
                     return self._send_error_json("Cover not found", 404)
-                return self._send_file_range(target, cache_control="public, max-age=3600")
+                return self._send_image_maybe_resized(target, qs, cache_control="public, max-age=86400")
 
             # 前端静态页面（含独立移动端 /m/）
             if path in ("/m", "/m/"):

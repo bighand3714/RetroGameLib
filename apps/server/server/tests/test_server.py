@@ -3976,6 +3976,51 @@ class RetroServerTests(unittest.TestCase):
                 httpd.shutdown()
                 httpd.server_close()
 
+    def test_gzip_and_image_thumbnail_resize(self) -> None:
+        import gzip as _gzip
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            roms_root = root / "ROMs"
+            data_root = root / "RetroGameLib"
+            (roms_root / "famicom").mkdir(parents=True)
+            _make_png(data_root / "media" / "famicom" / "1001" / "box2dfront_wor.png", (1200, 1600), (220, 40, 60, 255))
+
+            httpd, ctx = create_server("127.0.0.1", 0, roms_root=roms_root, data_root=data_root)
+            t = threading.Thread(target=httpd.serve_forever, daemon=True)
+            t.start()
+            base_url = f"http://127.0.0.1:{httpd.server_address[1]}"
+            try:
+                # 1) health 暴露 capabilities 且支持 gzip 响应压缩
+                req = urllib.request.Request(
+                    f"{base_url}/api/v2/health",
+                    headers={"Accept-Encoding": "gzip"},
+                )
+                with urllib.request.urlopen(req) as resp:
+                    self.assertEqual(resp.headers.get("Content-Encoding"), "gzip")
+                    health = json.loads(_gzip.decompress(resp.read()).decode("utf-8"))
+                self.assertTrue(health["capabilities"]["image_resize"])
+                self.assertTrue(health["capabilities"]["gzip"])
+
+                # 2) 原图与 ?w=360&q=78&fmt=webp 动态缩略图对比
+                with urllib.request.urlopen(f"{base_url}/media/famicom/1001/box2dfront_wor.png") as orig_resp:
+                    orig_bytes = orig_resp.read()
+                with Image.open(io.BytesIO(orig_bytes)) as orig_im:
+                    self.assertEqual(orig_im.size, (1200, 1600))
+
+                with urllib.request.urlopen(
+                    f"{base_url}/media/famicom/1001/box2dfront_wor.png?w=360&q=78&fmt=webp"
+                ) as thumb_resp:
+                    self.assertEqual(thumb_resp.headers.get("Content-Type"), "image/webp")
+                    thumb_bytes = thumb_resp.read()
+                with Image.open(io.BytesIO(thumb_bytes)) as thumb_im:
+                    self.assertEqual(thumb_im.size, (360, 480))
+                self.assertLess(len(thumb_bytes), len(orig_bytes))
+                self.assertTrue(any(ctx.paths.thumb_cache_dir.rglob("*.webp")))
+            finally:
+                httpd.shutdown()
+                httpd.server_close()
+
 
 if __name__ == "__main__":
     unittest.main()
